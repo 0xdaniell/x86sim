@@ -395,6 +395,14 @@ fn used_of_cap(cg: &Path) -> Option<(f64, f64)> {
     Some((used / 1048576.0, max / 1048576.0))
 }
 
+/// Whether the host and every cap ((used, cap), MB) have memory to spare: from over half free on, until 40 % is left
+/// (`was`: the last answer). A host with several phones up often sits at about half free: with one line for both ways,
+/// each small change across it ended the idle daemons of every phone in one sweep, and clients started them again.
+fn to_spare(was: bool, free: f64, total: f64, caps: &[(f64, f64)]) -> bool {
+    let min = if was { 0.4 } else { 0.5 };
+    free > total * min && caps.iter().all(|(used, cap)| cap - used > cap * min)
+}
+
 fn proc_pids() -> Vec<String> {
     std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|p| p.parse::<u32>().is_ok()).collect()
 }
@@ -631,7 +639,7 @@ impl World for Live {
         let (free, total) = crate::limits::mem_free_of_total();
         // the phone's cap (X86SIM_MEM_MAX: every phone has one) and all phones' together (X86SIM_TOTAL_MEM_MAX, their slice)
         let caps: Vec<(f64, f64)> = self.cg.iter().flat_map(|d| d.ancestors().take(2)).filter_map(used_of_cap).collect();
-        let roomy = free > total / 2.0 && caps.iter().all(|(used, cap)| *used < cap / 2.0);
+        let roomy = to_spare(self.room.is_some_and(|r| r.0), free, total, &caps);
         if self.room.replace((roomy, caps.len())) != Some((roomy, caps.len())) {
             let caps: String = caps.iter().map(|(used, cap)| format!(", phone {used:.0} of its {cap:.0} MB cap")).collect();
             let app = self.cfg.k("APP").max(if roomy { self.cfg.k("IDLE_HOT") } else { 0.0 });
@@ -1506,6 +1514,21 @@ mod tests {
         assert!(sweep(1050.0, true).is_empty());
         // memory got short: due at once by IDLE's grace
         assert_eq!(sweep(1052.0, false), [101]);
+    }
+
+    #[test]
+    fn memory_to_spare_does_not_flip_around_half() {
+        // the answers over a series of (host free MB of 96471, phone used MB of 12288)
+        let answers = |series: &[(f64, f64)]| {
+            let mut was = false;
+            series.iter().map(|&(free, used)| { was = to_spare(was, free, 96471.0, &[(used, 12288.0)]); was }).collect::<Vec<_>>()
+        };
+        // four minutes of a phone's log: 6 flips with one line at half
+        assert_eq!(answers(&[(48392.0, 371.0), (47947.0, 424.0), (48412.0, 485.0), (48194.0, 548.0), (48851.0, 702.0), (47734.0, 1208.0), (48713.0, 1190.0)]), [true; 7]);
+        // 40 % free (38588 MB) ends it, and only half free starts it again
+        assert_eq!(answers(&[(47000.0, 0.0), (49000.0, 0.0), (38600.0, 0.0), (38500.0, 0.0), (47000.0, 0.0), (49000.0, 0.0)]), [false, true, true, false, false, true]);
+        // a cap likewise: 60 % used (7373 MB), then half used (6144 MB)
+        assert_eq!(answers(&[(90000.0, 6000.0), (90000.0, 7300.0), (90000.0, 7400.0), (90000.0, 6200.0), (90000.0, 6100.0)]), [true, true, false, false, true]);
     }
 
     #[test]
