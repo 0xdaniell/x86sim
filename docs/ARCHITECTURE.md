@@ -167,9 +167,17 @@ Upkeep is incremental. 90 s after a boot, once the phone is idle (its scope used
 5 min more), the boot runs `x86sim aot maintain` (an image
 for the current placement assembled from the chunks that are up to date, then the cleanup of images, chunks and
 per-process caches nothing uses any more) and `x86sim aot status`, which notes in `$ST/aot-status.txt` how many chunks
-need rebuilding. After a translator update (chunks stale for a new codegen, new code flags or other host CPU features) or with no image, `x86sim aot update` runs
-right away, so headless phones (MCP, CLI, no launcher) do not run without one; `X86SIM_AOT_AUTOUPDATE=1` does that for a partly stale
-image too, `=0` never. A phone taken from a pool (`x86sim pool take`, MCP phone_take) or being reset puts this off
+need rebuilding. `x86sim aot update --if-due` then runs right away, so headless phones (MCP, CLI, no launcher) do not run
+without an image, when the status says `rebuild due`: there is no image for the installed translator, it holds far fewer
+chunks than planned, or it lacks one in a hundred or more of the trained blocks. It lacks those of the chunks a translator
+update (a new codegen, new code flags, other host CPU features) made stale, and those a stopped update built and did not
+assemble. The libsystem stubs, which every process calls, and the phone's own apps count however few blocks they hold. An
+update writes the whole image again however little changes (3.8 GB for iOS 27.2), and running processes keep the old one
+mapped, so less than that is left, and translated live in every process that uses it, until an update runs for another
+reason: by hand, the hub's, or after the next translator update. In one iOS 27.2 cache half of the chunks, the smallest,
+hold less than that together. The update asks again once it holds the cache dir's lock: of phones booted together the
+first builds, and the others leave its image as it is, or go on where the first was stopped.
+`X86SIM_AOT_AUTOUPDATE=1` updates a partly stale image too, `=0` never. A phone taken from a pool (`x86sim pool take`, MCP phone_take) or being reset puts this off
 while it is, also when it is taken during the wait for the quiet moment: a test run goes quiet between its targets and
 while apps install, and the idle check alone landed the upkeep there. That wait is bounded (`X86SIM_AOT_POOL_WAIT`,
 1800 s by default for all of a boot's commands, `0` none), and once it runs out the upkeep still starts at the next
