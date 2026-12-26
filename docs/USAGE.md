@@ -430,10 +430,13 @@ does the same).
   and apps see the time jump, as after `x86sim pause` ([LIMITS.md](LIMITS.md#many-devices-on-one-host)). A command
   aimed at a frozen member without a take answers that it is paused. `pool up --freeze off` keeps a pool's free
   members running (`--freeze on` again; kept for the pool, on for a new one).
-- **KSM**: pool devices opt in to kernel same-page merging (`PR_SET_MEMORY_MERGE`, no root). KSM itself is off
+- **KSM**: a simulator device booted while the kernel's same-page merging is on opts in to it, in a pool or not
+  (`PR_SET_MEMORY_MERGE`, no root; Linux 6.10 or newer; retail devices do not). KSM itself is off
   until root turns it on: `x86sim pool ksm` shows the two commands, `x86sim pool ksm on` runs them with sudo on a
-  terminal, in the open. Once the devices are up, `x86sim pool ksm idle` slows ksmd's scan (100 pages instead of
-  1000: far less CPU, merging goes on); `pool up` says when to ([LIMITS.md](LIMITS.md#many-devices-on-one-host)).
+  terminal, in the open. A device booted before that joins at its next boot. Once the devices are up,
+  `x86sim pool ksm idle` slows ksmd's scan (100 pages instead of 1000: far less CPU, merging goes on); `pool up` does
+  it or says when to; for devices started another way, run it yourself
+  ([LIMITS.md](LIMITS.md#many-devices-on-one-host)).
 - **From a saved state**: `pool up --from NAME` makes the template from a saved device state (`x86sim saved save`),
   with its apps, data and settings.
 - **Paired watches**: `pool up --watch` gives each member a paired watch (`<pool>-<n>-watch`, cloned from

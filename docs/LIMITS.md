@@ -136,10 +136,16 @@ Some cloud images forbid swap to user services (`memory.swap.max=0` on `user.sli
 devices cannot swap whatever this setting says, until that is lifted
 (`sudo systemctl set-property user.slice MemorySwapMax=infinity`).
 
-**KSM.** Devices share identical memory pages through KSM (`x86sim pool ksm on`, see [USAGE.md](USAGE.md#device-pool)).
-ksmd scans 1000 pages every 20 ms while devices boot. Once they are up, little of their memory changes, and 100 pages a
-scan keeps merging going for about a tenth of ksmd's CPU (not measured on x86Sim's own hosts yet). `pool up` slows it after the last boot
-when it may write the setting, and otherwise says to run `x86sim pool ksm idle` (sudo); `pool ksm boot` sets 1000 again.
+**KSM.** Devices share identical memory pages through KSM (`x86sim pool ksm on`, see
+[USAGE.md](USAGE.md#device-pool)). Every simulator device booted while KSM is on takes part, in a pool or not; one
+booted before that joins at its next boot. Merging needs Linux 6.10 or newer. An iPhone 18 Pro (iOS 27.2) had 203-291
+MB of its memory merged 15-20 min after its boot, beside 12-19 other devices: 190-221 MB less for the host
+(2026-12-26, two boots). ksmd scans 1000 pages every 20 ms while devices boot. Once they are up, little of their
+memory changes, and 100 pages a scan keeps merging going for about a tenth of ksmd's CPU (0.02-0.06 of a core on that
+host; 1000 pages not measured on x86Sim's own hosts yet). A page is merged when a second pass finds it unchanged; at
+100 pages a pass took 1 to 6 min there, depending on how much memory the running devices hold. `pool up` slows the
+scan after its last boot when it may write the setting, and otherwise says to run `x86sim pool ksm idle` (sudo).
+Nothing slows it for devices started another way: run that command once they are up. `pool ksm boot` sets 1000 again.
 `X86SIM_KSM_IDLE_SCAN` changes the idle rate.
 
 **inotify instances.** Every guest process that watches a file holds one: 70 per device during its boot, about 40 after

@@ -394,6 +394,17 @@ fn raise_nofile() {
     }
 }
 
+/// Marks this process, and so the whole phone it starts (the flag is inherited across fork and exec), for the kernel's
+/// same-page merging. In the boot, so that a phone shares its memory however it was started, and whoever started it
+/// (a hub, a pool's worker) is not marked with it. Only while KSM is on (root's choice, crate::pool::ksm): before Linux
+/// 6.17 the flag alone keeps the kernel from joining a process's new mappings to their neighbours. Needs no root.
+fn opt_in_ksm() {
+    if crate::pool::ksm().running {
+        // SAFETY: a plain libc call; fails harmlessly on kernels before 6.4
+        unsafe { libc::prctl(libc::PR_SET_MEMORY_MERGE, 1, 0, 0, 0) };
+    }
+}
+
 fn sim_env(dev: &Path) -> Vec<String> {
     std::fs::read_to_string(dev.join("sim.env")).unwrap_or_default().lines().map(str::to_string).collect()
 }
@@ -523,6 +534,7 @@ pub fn start(extra: &[String]) -> Result<i32> {
     // SAFETY: plain libc call with a NUL-terminated name
     unsafe { libc::prctl(libc::PR_SET_NAME, c"x86sim-boot".as_ptr()) };
     raise_nofile();
+    opt_in_ksm();
     if !crate::sim::is_device(&dev) {
         return Err(crate::sim::no_device(&dev));
     }

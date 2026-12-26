@@ -33,10 +33,10 @@
 //!   measured cost of one phone (its processes' PSS plus its share of the GPU helper, re-measured from the pool's
 //!   running phones; 1500 MB until measured). systemd-oomd ends the whole user session when memory runs out, so a
 //!   larger N is cut down rather than risked (--force overrides).
-//! - KSM: pool phones are started from a process with PR_SET_MEMORY_MERGE (Linux 6.4+, no root), inherited by the
-//!   whole phone (Darling, launchd_sim, every app): when /sys/kernel/mm/ksm/run is 1 their identical pages (the same
-//!   runtime, the same translated code) are merged. Turning KSM on needs root: `x86sim pool ksm on` runs the two sudo
-//!   commands in the open (on a terminal only); nothing is ever run with sudo behind the user's back.
+//! - KSM: a phone booted while /sys/kernel/mm/ksm/run is 1 opts in (crate::boot), and the kernel merges its pages with
+//!   the identical ones of the others (the same runtime, the same translated code). Turning KSM on needs root:
+//!   `x86sim pool ksm on` runs the two sudo commands in the open (on a terminal only); nothing is ever run with sudo
+//!   behind the user's back.
 //! - Paired watches (`up N --watch [MODEL]`, a take with `paired_watch`): member "<P>-<n>" gets the watch
 //!   "<P>-<n>-watch", cloned from "<P>-watch-template" (the iPhone's watchOS version, the newest model unless one is
 //!   given) and paired with it (crate::pairs, set to start and stop together). A paired take is a member whose phone and
@@ -641,7 +641,7 @@ fn measure(st: &State, lv: &BTreeMap<String, instance::Summary>) -> f64 {
 
 // ---- KSM ----
 
-/// `x86sim pool ksm --json`: the kernel's same-page merging, which pool devices opt in to
+/// `x86sim pool ksm --json`: the kernel's same-page merging, which simulator devices opt in to at boot
 #[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct Ksm {
     pub schema: crate::json::Schema<1>,
@@ -691,13 +691,6 @@ pub fn ksm() -> Ksm {
         idle_pages: ksm_idle_pages(),
         idle: vec![format!("echo {} | sudo tee /sys/kernel/mm/ksm/pages_to_scan", ksm_idle_pages())],
     }
-}
-
-/// Marks this process (and so every phone it starts: the flag is inherited across fork and exec) for KSM merging.
-/// Unprivileged; does nothing until KSM runs.
-pub fn opt_in_ksm() -> bool {
-    // SAFETY: prctl(PR_SET_MEMORY_MERGE = 67, 1); fails harmlessly on kernels before 6.4
-    unsafe { libc::prctl(67, 1, 0, 0, 0) == 0 }
 }
 
 // ---- clone ----
@@ -1057,7 +1050,6 @@ pub fn prepare_template(tpl: &Instance, wait_s: u64, log: &mut dyn FnMut(&str)) 
         return Ok(());
     }
     log(&format!("preparing {}: first boot (once; its clones skip it)", tpl.name));
-    opt_in_ksm();
     crate::sim::start_as(&tpl.dir, wait_s, &Who::me("pool"))?;
     let r = wait_home(&tpl.id, 1200, log);
     crate::sim::stop(&tpl.dir)?;
@@ -1205,7 +1197,6 @@ pub fn up(pool: &str, n: usize, o: &UpOpts, log: &mut dyn FnMut(&str)) -> Result
         }
     }
     // boot those that are off, one at a time, within memory
-    opt_in_ksm();
     {
         let k = ksm();
         if !o.no_boot && k.running && k.pages_to_scan < KSM_BOOT_PAGES && (1..=n).any(|i| !running(&format!("device-a64-{pool}-{i}"))) {
@@ -1276,7 +1267,7 @@ pub fn up(pool: &str, n: usize, o: &UpOpts, log: &mut dyn FnMut(&str)) -> Result
             log(&format!(
                 "stopping at {} of {n} devices: {avail:.0} MB available, one more needs ~{cost:.0} MB and {reserve:.0} MB stay free (--reserve-mb / --force){}",
                 up.len(),
-                if ksm().running { "" } else { "; KSM is off: `x86sim pool ksm on` lets devices share identical memory" }
+                if ksm().running { "" } else { "; KSM is off: `x86sim pool ksm on` lets devices booted after it share identical memory" }
             ));
             break;
         }
@@ -1825,7 +1816,6 @@ fn tidy(d: &Instance, tpl: Option<&Instance>, say: &dyn Fn(&str)) {
 }
 
 fn reset_member(pool: &str, id: &str, mode: &str, apps_at_take: &[String], watch_apps_at_take: &[String]) -> Result<()> {
-    opt_in_ksm();
     let inst = instance::find(id).context("device vanished")?;
     let member = with_state(pool, |st| Ok(st.members.get(id).cloned()))?;
     // one frozen while free (a hung one recycled, a lease that never thawed it): running before it is reset
