@@ -138,9 +138,9 @@ host-wide debug file `$X86SIM_SCRATCH/a64-penv` (read first; the device's file w
 has it: relaunch the app, or restart the device for its daemons. Each process that took a setting logs
 `translator settings (device): ...` in its translator log (`x86sim logs`, the hub's Translator logs).
 
-Settings that only steer the translator at run time (code cache size and overflow, `INTERP`, `STATS`, `GBT`, logging,
-...: `RUNTIME_ONLY` in `tools/launcher/core/src/jitconf.rs`) keep the shared pre-translated (AOT) image. Any other
-setting may change the translated code: the translator then puts it into its cache key, so that program runs on a key
+Settings that only steer the translator at run time (code cache size and overflow, `INTERP`, `BACKGROUND`, `STATS`,
+`GBT`, logging, ...: `RUNTIME_ONLY` in `tools/launcher/core/src/jitconf.rs`) keep the shared pre-translated (AOT)
+image. Any other setting may change the translated code: the translator then puts it into its cache key, so that program runs on a key
 of its own: without the image (it translates everything it runs: a slower start) and with its own `.bin` files, never
 mixing its code into the shared ones. The CLI and `sim_translator` mark those settings. No image needs rebuilding.
 

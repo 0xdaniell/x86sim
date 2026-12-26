@@ -11,7 +11,7 @@
 //! Background work (downloads, pre-translate runs, the sign-in, setup and toolchain jobs) runs in the server, so it
 //! goes on when the page is closed; the page polls `GET /api/hub/...` for its state. The automatic upkeep (pre-translate
 //! updates, the restart of a stalled first boot, the update check) runs while the hub is in use: a page of it asked for
-//! something in the last 10 minutes.
+//! something in the last 10 minutes. A pool phone whose holder is gone goes back to its pool with no page open too.
 pub mod account;
 pub mod aot;
 
@@ -107,9 +107,10 @@ impl Hub {
         now_s().saturating_sub(self.seen.load(Ordering::Relaxed)) < 600
     }
 
-    /// The upkeep, every second (hub/mod.rs doc): pre-translate, the first-boot restart, the update check
+    /// The upkeep, every second (hub/mod.rs doc): leases, pre-translate, the first-boot restart, the update check
     pub fn tick(&self, srv: &Server) {
-        // a device started from the hub is held by it (crate::queue): its lease runs on while its screen is watched
+        // every 30 s, a page open or not: a device started from the hub is held by it (crate::queue), its lease runs on
+        // while its screen is watched; a pool phone whose holder is gone goes back to its pool
         {
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let now = now_s();
@@ -120,6 +121,7 @@ impl Hub {
                         let _ = crate::queue::watched(&i.dir);
                     }
                 }
+                crate::pool::reap_ended();
             }
         }
         let in_use = self.in_use();
