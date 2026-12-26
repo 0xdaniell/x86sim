@@ -321,6 +321,21 @@ pub(super) fn enable_stop_signal() -> std::io::Result<()> {
     Ok(())
 }
 
+/// `cmd` gets SIGTERM when the thread that starts it ends, or this process does (its execs keep that)
+pub(super) fn end_with_us(cmd: &mut Command) {
+    let me = std::process::id();
+    // SAFETY: async-signal-safe libc calls between fork and exec
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            if libc::getppid() as u32 != me {
+                libc::raise(libc::SIGTERM);
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Starts `cmd` so that it is not this process's child (no zombie, and a stop that ends this process's children
 /// spares it): fork twice, the grandchild runs `cmd`, `setsid` makes it a session of its own, `oom` gives it (and
 /// what it starts) the highest OOM score. Returns its pid.
