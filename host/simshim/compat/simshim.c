@@ -1156,6 +1156,14 @@ __attribute__((constructor)) static void shim_fmt_setup(void)
 	_dyld_register_func_for_add_image(shim_fmt_added);
 }
 
+// iPhone GPUs have heaps in shared memory, MTLSimDevice ends the process for one ("MTLStorageModePrivate is required for
+// heaps"). A device build's MoltenVK puts Vulkan memory into such heaps, unless this setting of its own says not to; one
+// the app sets itself stays.
+__attribute__((constructor)) static void shim_mvk_setup(void)
+{
+	setenv("MVK_CONFIG_USE_MTLHEAP", "0", 0);
+}
+
 // The device's limits (docs/METAL.md, "Device limits"; off by default). MTLSimDriver's MTLSimDevice answers fixed
 // limits whatever the host can do: maxBufferLength 256 MB (`mov w0, #0x10000000`), recommendedMaxWorkingSetSize 0 (not
 // forwarded from the host), featureProfile 1, whose limits table gives maxTotalComputeThreadsPerThreadgroup 512, and
