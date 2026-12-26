@@ -1105,6 +1105,57 @@ __attribute__((constructor)) static void shim_mtlerr_setup(void)
 	_dyld_register_func_for_add_image(shim_mtlerr_added);
 }
 
+// A device build's Metal may ask about any format every iPhone GPU has, without asking for its support first: MoltenVK
+// goes through all of them for vkCreateInstance's limits. The simulator's Metal has no ABGR4, A1BGR5, B5G6R5, R8 sRGB
+// and RG8 sRGB, and MTLSimDevice ends the process for a format it doesn't have ("MTLPixelFormatInvalid is not supported
+// on this device"). For these five it answers the alignment metalhostd gives for every format.
+#define SHIM_FMT_ALIGN 256   // vkmtl.m, minimumLinearTextureAlignmentForPixelFormat:
+static unsigned long (*shim_fmtlin_orig)(id, SEL, unsigned long);
+static unsigned long (*shim_fmtbuf_orig)(id, SEL, unsigned long);
+static bool shim_fmt_device_only(unsigned long format)
+{
+	switch (format) {
+	case 11:  // MTLPixelFormatR8Unorm_sRGB
+	case 31:  // MTLPixelFormatRG8Unorm_sRGB
+	case 40:  // MTLPixelFormatB5G6R5Unorm
+	case 41:  // MTLPixelFormatA1BGR5Unorm
+	case 42:  // MTLPixelFormatABGR4Unorm
+		return true;
+	}
+	return false;
+}
+static unsigned long shim_fmtlin(id self, SEL sel, unsigned long format)
+{
+	return shim_fmt_device_only(format) ? SHIM_FMT_ALIGN : shim_fmtlin_orig(self, sel, format);
+}
+static unsigned long shim_fmtbuf(id self, SEL sel, unsigned long format)
+{
+	return shim_fmt_device_only(format) ? SHIM_FMT_ALIGN : shim_fmtbuf_orig(self, sel, format);
+}
+static bool shim_fmt_done;
+static void shim_fmt_added(const struct mach_header* mh, intptr_t slide)
+{
+	(void) mh; (void) slide;
+	Class d = __atomic_load_n(&shim_fmt_done, __ATOMIC_ACQUIRE) ? Nil : objc_getClass("MTLSimDevice");
+	if (!d || __atomic_exchange_n(&shim_fmt_done, true, __ATOMIC_ACQ_REL))
+		return;
+	struct { const char* sel; IMP mine; void** orig; } h[] = {
+		{"minimumLinearTextureAlignmentForPixelFormat:", (IMP) shim_fmtlin, (void**) &shim_fmtlin_orig},
+		{"minimumTextureBufferAlignmentForPixelFormat:", (IMP) shim_fmtbuf, (void**) &shim_fmtbuf_orig},
+	};
+	for (size_t i = 0; i < sizeof h / sizeof h[0]; i++) {
+		Method m = class_getInstanceMethod(d, sel_registerName(h[i].sel));
+		if (m) {
+			*h[i].orig = (void*) method_getImplementation(m);  // the original first, as for shim_mtllib_init
+			method_setImplementation(m, h[i].mine);
+		}
+	}
+}
+__attribute__((constructor)) static void shim_fmt_setup(void)
+{
+	_dyld_register_func_for_add_image(shim_fmt_added);
+}
+
 // The device's limits (docs/METAL.md, "Device limits"; off by default). MTLSimDriver's MTLSimDevice answers fixed
 // limits whatever the host can do: maxBufferLength 256 MB (`mov w0, #0x10000000`), recommendedMaxWorkingSetSize 0 (not
 // forwarded from the host), featureProfile 1, whose limits table gives maxTotalComputeThreadsPerThreadgroup 512, and
@@ -1308,6 +1359,8 @@ static void* shim_metal_dlopen(const char* path, int mode)
 		shim_mtlerr_added(NULL, 0);
 	if (h && shim_mtllim_on && !__atomic_load_n(&shim_mtllim_done, __ATOMIC_ACQUIRE))
 		shim_mtllim_added(NULL, 0);
+	if (h && !__atomic_load_n(&shim_fmt_done, __ATOMIC_ACQUIRE))
+		shim_fmt_added(NULL, 0);
 #if TARGET_OS_IOS
 	if (h && !__atomic_load_n(&shim_seg_done, __ATOMIC_ACQUIRE))
 		shim_seg_added(NULL, 0);
