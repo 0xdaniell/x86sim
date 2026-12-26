@@ -200,7 +200,9 @@ translator they started with, and every program they start later looks for that 
 translates everything live at its first start there, and from then on has its own copy of the code in memory. So a build
 and the cleanup keep the image of each translator a running phone uses (`translators_in_use` in core `aot.rs`), and the
 first of them after the last such phone stopped deletes it. Until then both are on disk, about 4 GB each for iOS 27.2.
-An image made for another placement table goes at once: no program looks for it any more.
+An image made for another placement table goes at once: no program looks for it any more. After an update,
+`x86sim update` and the hub also name the iOS versions that have no image for the new version's translator yet, with the
+command that builds it before the first phone starts on it (`image_note` in core `update.rs`).
 
 Apps run live: an install does not touch the image. Their own code gains nothing there. Launched in turn from the image
 and live (iOS 27.2 in WSL, 2026-12-24, 12 times each), a small app showed its first picture after 1.49 s and 1.50 s, with

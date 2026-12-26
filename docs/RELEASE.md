@@ -191,7 +191,9 @@ it stays in the sidebar afterwards. The same steps from a terminal: `x86sim.AppI
   with the version that started them: the hub says which to restart, and `x86sim check` / `pool status` flag a phone
   started by another version (or whose payload is gone).
 - AOT images are already invalidated by the translator's codegen version (key.rs reads it from the installed
-  libarm64jit.so; `strip --strip-debug` keeps the symbol). Data-format migrations, when needed, go in AppRun keyed on
+  libarm64jit.so; `strip --strip-debug` keeps the symbol). The self-update reads the new version's out of its AppImage
+  and says when an iOS version has an image now but none that the new translator can use. Phones left running keep the
+  old image until the last of them stops. Data-format migrations, when needed, go in AppRun keyed on
   `setup.json`'s `done_version`.
 
 ### From the command line
@@ -204,6 +206,10 @@ for full releases only or `pre` to include pre-releases. An older release never 
 it, the command installs a newer release, prints its path and names any phones still running the old version.
 It leaves those phones running. Restart each with `x86sim restart NAME` when its work is done. A running
 `x86sim serve` also keeps the previous version until it is started again (`x86sim serve stop`, then `x86sim serve`).
+When the new version's translator can't use an iOS version's pre-translated image, the command also prints the
+`x86sim aot --device DEVICE update` that builds the new one. Run it before you start phones on the new version (in system
+mode once Setup has installed its Darling): until the image is there, every program in them is translated live at its
+first start, which is slow.
 
 | Exit | Meaning |
 | --- | --- |
@@ -215,8 +221,8 @@ It leaves those phones running. Restart each with `x86sim restart NAME` when its
 
 `--json` prints one object on stdout. `current`, `channel`, `latest` and `update_available` describe the check
 before installation. `latest` is null if there is no matching release and `update_available` is null if the check
-could not run or failed. `installed` is the new file's path, `restart_note` the reminder about running phones
-and `error` the failure message, each null when absent.
+could not run or failed. `installed` is the new file's path, `restart_note` the reminder about running phones,
+`image_note` the one about missing images and `error` the failure message, each null when absent.
 
 For a daily unattended update, put these two files in `~/.config/systemd/user/`. The service uses the stable
 link created at first launch in the default data directory, so a versioned AppImage can change names.
