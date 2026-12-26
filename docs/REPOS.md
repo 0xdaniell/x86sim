@@ -468,6 +468,24 @@ without conflicts. Decisions:
   watched.
 - darling-libxpc and darling-sqlite stay at our heads (upstream's pointers are in them).
 
+### Darling upstream sync 2026-12-26, second
+
+The same day again: darling and ten forks merged their upstreams' heads (merge commits, branches
+`t3/upstream-2026-12-26b`): darling (650 commits, darlinghq `3e1f71959`), darling-cocotron (159), darling-foundation
+(47), darlingserver (23), darling-swift (21), darling-xnu (17), darling-corefoundation (16), darling-libxpc (9),
+darling-dyld (3), darling-sqlite (2) and darling-iokitd (2), on top of what the forks merged meanwhile (darling-xnu#37,
+#39, #40, #41; darlingserver#25, #26). Eight merged without conflicts. Decisions:
+- launchd (`runtime.c`, the system launchd in nonroot mode): ours kept. Upstream's fix for the per-user launchd
+  (no bootstrap port) does what ours does by not passing `DARLING_NONROOT` to jobs (launchd.c, x86sim#930).
+- Taken from upstream: server-to-client calls with sequence numbers and a new call number (darlingserver's
+  rpc-supplement.h and darling-xnu's RPC copy from the same upstream change; our adaptive spins stay), messages held for
+  the receive that took them (`held_receives`, replacing the older `pending_receive_*`), the state count of emulated
+  programs' exceptions, and PROC_PIDPATHINFO's buffer size checks in front of our `executable_path()`.
+- Not taken, ours kept: getattrlist and fsgetpath (upstream's extend the code ours replaced), the memory-entry copy
+  snapshots of `mach_vm_copy()`, and the exception messages with protected identities together with upstream's check of
+  exception behaviours (ours copied the check from XNU 10002 into ipc_tt.c and ipc_host.c).
+- darling-libunwind stays at our head (upstream's pointer is in it).
+
 ### Non-root mode after the sync of 2026-12-25
 
 The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system
