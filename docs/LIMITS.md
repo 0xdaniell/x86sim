@@ -215,7 +215,7 @@ Its former holder is told at its next call on it and takes one again. These coun
 
 - a lease that ran out (30 min by default, `ttl_s`): the safeguard for a holder that forgot. A lease from
   `x86sim pool take` still ends with a reset, as before, since nothing renews it by use
-- a holder process that is gone (a pool member of one is reset at once, as before)
+- a holder process that is gone (a pool member of one is reset at the pool's next command, or while it runs by the hub, within 30 s)
 - a pool's free member
 
 Nothing else is ever taken: not a held device, however long unused, and not one started from a terminal. **Keep** (the
