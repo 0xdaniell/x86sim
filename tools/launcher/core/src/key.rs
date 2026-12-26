@@ -25,9 +25,12 @@ pub fn flags() -> u64 {
 /// of another scheme never finds an image or chunk this program names.
 pub const KEY_SCHEME: u64 = 3;
 
+/// The translator in a Darling tree
+pub const TRANSLATOR: &str = "libexec/darling/usr/libexec/darling/libarm64jit.so";
+
 /// The installed translator (what boots and what the builder runs): in the configured Darling (X86SIM_PREFIX, #503)
 pub fn translator() -> PathBuf {
-    crate::config::get("X86SIM_PREFIX").map_or_else(|| crate::aot::repo_root().join("darling-prefix"), PathBuf::from).join("libexec/darling/usr/libexec/darling/libarm64jit.so")
+    crate::config::get("X86SIM_PREFIX").map_or_else(|| crate::aot::repo_root().join("darling-prefix"), PathBuf::from).join(TRANSLATOR)
 }
 
 /// Where the codegen version came from, for status lines.

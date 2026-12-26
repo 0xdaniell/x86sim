@@ -1467,10 +1467,36 @@ fn remove_image_files(jc: &Path, select: impl Fn(&str) -> bool) -> std::io::Resu
     Ok(())
 }
 
-/// Delete superseded images and their derived files. Processes that already mapped one keep their mapping.
+/// Delete superseded images and their derived files. Processes that already mapped one keep their mapping. Another
+/// translator's image stays while a phone runs on that translator: without it, each program translates everything live
+/// at its first start in that phone, and from then on has its own copy of the code in memory.
 pub fn drop_other_images(p: &Paths, keep: &str) {
-    let _ = remove_image_files(&p.jc, |n| {
-        !n.starts_with(keep) && n.len() > 40 && n.as_bytes()[32] == b'-' && (n.ends_with(".aot") || n.contains(".aot."))
+    drop_images(&p.jc, keep, &translators_in_use(&p.jc));
+}
+
+/// The translator each phone running on this cache dir loads into the programs it starts. After an update that is still
+/// the one the phone booted with. launchd_sim's environment names both (its maps do not help: it uses no image itself).
+fn translators_in_use(jc: &Path) -> Vec<key::TranslatorFacts> {
+    use crate::boot::proc::{same_path, Proc};
+    // the translator's own default without the variable (iOS 27.0's boots)
+    let cache = |p: &Proc| p.var("X86SIM_A64_JITCACHE_DIR").map(PathBuf::from).or_else(|| Some(Path::new(&p.var("X86SIM_SCRATCH")?).join("jitcache")));
+    Proc::all()
+        .filter(|p| p.comm() == "launchd_sim" && cache(p).is_some_and(|d| same_path(&d, jc)))
+        .map(|p| p.var("X86SIM_A64_JIT").map(|so| key::read_facts(Path::new(&so))).unwrap_or_default())
+        .collect()
+}
+
+fn drop_images(jc: &Path, keep: &str, in_use: &[key::TranslatorFacts]) {
+    // "<cache uuid>-<placement table and CPU, 8 hex digits><code flags, 4><codegen, 4>.aot" (key::build_id). A program
+    // looks for the table it finds when it starts, so nothing finds another table's image any more. A translator of
+    // another key scheme can write the same table and CPU another way: those digits say nothing then.
+    let used = |n: &str| {
+        let codegen = n.get(45..49).and_then(|c| u64::from_str_radix(c, 16).ok());
+        let table = n.get(..41) == keep.get(..41);
+        in_use.iter().any(|t| (table || t.key_scheme != Some(key::KEY_SCHEME)) && (t.codegen.is_none() || t.codegen == codegen))
+    };
+    let _ = remove_image_files(jc, |n| {
+        !n.starts_with(keep) && n.len() > 40 && n.as_bytes()[32] == b'-' && (n.ends_with(".aot") || n.contains(".aot.")) && !used(n)
     });
 }
 
@@ -2717,6 +2743,35 @@ mod tests {
         assert!(!map.exists() && !idx.exists() && !lock.exists());
         assert!(tmp.exists() && dir.join(keep).exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_image_stays_while_a_phone_runs_on_its_translator() {
+        let jc = crate::dev::testutil::tmp("images-in-use");
+        let uuid = "0112233445566778899aabbccddeeff0";
+        let keep = format!("{uuid}-1bd40a900006005b.aot");
+        let old = format!("{uuid}-1bd40a900006005a.aot");
+        let old_map = format!("{old}.0000000000000001.map");
+        // an older translator's still, and the old one's with another placement table
+        let gone = [format!("{uuid}-1bd40a900006004d.aot"), format!("{uuid}-7702d5fd0006005a.aot")];
+        std::fs::create_dir_all(&jc).unwrap();
+        for f in [&keep, &old, &old_map, &gone[0], &gone[1]] {
+            std::fs::write(jc.join(f), "data").unwrap();
+        }
+        let phone = |codegen, scheme| key::TranslatorFacts { codegen: Some(codegen), key_scheme: Some(scheme), dyld_patches: None };
+        let left = || std::fs::read_dir(&jc).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect::<HashSet<_>>();
+        // a phone whose translator can't be read: in doubt all stay
+        drop_images(&jc, &keep, &[Default::default()]);
+        assert_eq!(left().len(), 5);
+        // a translator that keys the same table another way
+        drop_images(&jc, &keep, &[phone(0x5a, key::KEY_SCHEME - 1)]);
+        assert_eq!(left(), HashSet::from([keep.clone(), old.clone(), old_map.clone(), gone[1].clone()]));
+        drop_images(&jc, &keep, &[phone(0x5b, key::KEY_SCHEME), phone(0x5a, key::KEY_SCHEME)]);
+        assert_eq!(left(), HashSet::from([keep.clone(), old.clone(), old_map.clone()]));
+        // the last phone on the old translator stopped
+        drop_images(&jc, &keep, &[phone(0x5b, key::KEY_SCHEME)]);
+        assert_eq!(left(), HashSet::from([keep]));
+        std::fs::remove_dir_all(jc).unwrap();
     }
 
     #[test]

@@ -441,8 +441,8 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
                     std::thread::spawn(move || {
                         let r = match crate::update::install(&rel, &target, done) {
                             Ok(p) => {
-                                // devices left running across the update need a restart (#296)
-                                if let Some(n) = crate::update::restart_note() {
+                                // devices left running across the update need a restart (#296), new ones an image
+                                for n in [crate::update::restart_note(), crate::update::image_note(&p)].into_iter().flatten() {
                                     say(&msgs, format!("Update {}: {n}", rel.tag));
                                 }
                                 Upd::Ready(rel, p)
