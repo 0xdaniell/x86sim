@@ -181,14 +181,16 @@ pub fn network_extension(path: &Path) -> Result<()> {
 }
 
 /// RAM 14: the container's own macOS daemons (Darling's launchd jobs, x86_64) that the simulator never needs at load.
-/// Mach-service daemons start on demand instead (a lookup from the guest still starts them); eventmonitor (launchd's
+/// Mach-service daemons start on demand instead (a guest's first message still starts them); eventmonitor (launchd's
 /// WatchPaths for the container's own jobs) and settingsd (the Linux desktop's appearance for macOS apps) not at all.
-/// ~35 MB per phone. The copies in the prefix's upper layer are made from the installed ones at every boot.
+/// ~35 MB per phone. mediaremoted is Darling's bridge from macOS apps to the desktop's media controls (MPRIS) and wakes
+/// every 50 ms while it runs, even without a D-Bus connection; a simulated app's Now Playing uses the runtime's own
+/// mediaremoted (boot/jobs.rs). The copies in the prefix's upper layer are made from the installed ones at every boot.
 /// launchd skips a job whose plist (or a folder above it) others can write, as on macOS, and the system bootstrap then
 /// never started shellspawn: no phone booted where the user's umask is 002 (Ubuntu's default for login users).
 pub fn host_daemons(lower: &Path, prefix: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    const ONDEMAND: [&str; 6] = ["com.apple.usernoted", "com.apple.locationd", "com.apple.coreservices.launchservicesd", "com.apple.securityd", "com.apple.aslmanager", "com.apple.diskarbitrationd"];
+    const ONDEMAND: [&str; 7] = ["com.apple.usernoted", "com.apple.locationd", "com.apple.coreservices.launchservicesd", "com.apple.securityd", "com.apple.aslmanager", "com.apple.diskarbitrationd", "com.apple.mediaremoted"];
     const OFF: [&str; 2] = ["org.darlinghq.eventmonitor", "com.darlinghq.settingsd"];
     let (src, dst) = (lower.join("System/Library/LaunchDaemons"), prefix.join("System/Library/LaunchDaemons"));
     std::fs::create_dir_all(&dst)?;

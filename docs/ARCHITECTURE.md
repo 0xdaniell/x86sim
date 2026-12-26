@@ -247,7 +247,8 @@ every change to what a key holds.
    watchdog then.
 
 Darling's own macOS launchd jobs that the simulator never needs at load start on demand (usernoted, the macOS
-locationd, launchservicesd, securityd, aslmanager, diskarbitrationd) or not at all (eventmonitor, settingsd);
+locationd, launchservicesd, securityd, aslmanager, diskarbitrationd, and the macOS mediaremoted: macOS apps in the
+desktop's media controls; simulated apps use the runtime's own) or not at all (eventmonitor, settingsd);
 `A64_HOST_DAEMONS=all` keeps every job as installed. A device whose runtime does not take its model (the runtime
 profile's `unsupportedDeviceTypes` / `restrictedToDeviceTypes`, e.g. the iPhone Duo on iOS 27.2, or a runtime older than
 the device type's `minRuntimeVersion`, kept as `min` in devicetypes-a64.json: the Duo on iOS 26.5) is "unavailable", as
