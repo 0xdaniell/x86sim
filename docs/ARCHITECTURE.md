@@ -195,6 +195,13 @@ change and every 30 min (Pre-translate > Options > Automatic, or `X86SIM_NO_AUTO
 then start only from Start / Update). An automatic run waits while pool devices are taken or resetting (tests run on
 them) and while app installs are still queued for translation (`X86SIM_APP_AOT=1`, below).
 
+A new image replaces the old one, but not while a phone needs that: an update of x86Sim leaves running phones on the
+translator they started with, and every program they start later looks for that translator's image. Without it a program
+translates everything live at its first start there, and from then on has its own copy of the code in memory. So a build
+and the cleanup keep the image of each translator a running phone uses (`translators_in_use` in core `aot.rs`), and the
+first of them after the last such phone stopped deletes it. Until then both are on disk, about 4 GB each for iOS 27.2.
+An image made for another placement table goes at once: no program looks for it any more.
+
 Apps run live: an install does not touch the image. Their own code gains nothing there. Launched in turn from the image
 and live (iOS 27.2 in WSL, 2026-12-24, 12 times each), a small app showed its first picture after 1.49 s and 1.50 s, with
 the same CPU time and memory: most of what runs at a launch is the system's code, which is in the image either way. And
