@@ -335,8 +335,8 @@ rows in the device list carry a pair badge.
 - **Pairing from the hub**: the device page's Pair fold has Pair (on an iPhone a free watch, or New watch: made for
   the iPhone; on a watch an iPhone), Make active, Together and Unpair. They run the same code as `x86sim pair`
   (x86sim ctl pairs, core pairs.rs).
-- **Together** (per pair, default on): starting either device of the iPhone's active pair starts the other (the watch
-  shares the iPhone's GPU helper), stopping one stops the other. Everywhere: the hub, MCP, `x86sim aot sim`.
+- **Together** (per pair, default on): starting either device of the iPhone's active pair starts the other (they
+  share one GPU helper), stopping one stops the other. Everywhere: the hub, MCP, `x86sim aot sim`.
 - **Applying a change**: the pairing is set when a device boots. The hub and MCP restart the booted
   devices a pair / unpair / make active changes; one changed another way shows Restart to apply (`restart_pending` in
   MCP `sim_pairs`).

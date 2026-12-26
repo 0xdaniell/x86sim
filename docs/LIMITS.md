@@ -269,6 +269,8 @@ device's holder as a badge (Held, Parked, Kept).
 - The hub, MCP and CLI check (and claim, for 2 minutes) in their own process before they spawn `x86sim ctl boot`, so a
   refusal comes back at once; the boot checks again, finds that claim for its device and takes it over with its
   own pid. A device that already runs, or holds a claim, always passes (a restart).
+- A claim keeps the time its device was first let through (`since`) when the boot takes it over: devices that start
+  together share the GPU helper of the first of them ([METAL.md](METAL.md#gpu-selection)).
 
 - A device a holder keeps a slot for while it is off counts as well (above).
 

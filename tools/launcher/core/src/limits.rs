@@ -228,6 +228,10 @@ pub struct Claim {
     pub t: f64,
     #[serde(default)]
     pub ttl: f64,
+    /// when the device was first let through: kept as its boot takes the claim over from the launcher (`t` starts anew),
+    /// so phones that start together keep their order (`starting_before`)
+    #[serde(default)]
+    pub since: f64,
 }
 
 impl Claim {
@@ -243,6 +247,24 @@ type Claims = BTreeMap<String, Claim>;
 pub(crate) fn starting() -> std::collections::HashSet<String> {
     let t = crate::now();
     read_claims(&state_dir()).into_iter().filter(|(_, c)| c.valid(t)).map(|(d, _)| d).collect()
+}
+
+/// The devices (real paths) of this checkout let through before `device` and still starting, the first one first: the
+/// phones that start together share what the first of them brings up (crate::instance::helper_starter). They all see
+/// one order, so no two wait for each other. Read without the lock: a claim older than `device`'s was in the file
+/// before `device`'s was written. None when `device` has no claim (X86SIM_LIMITS=0).
+pub(crate) fn starting_before(device: &Path) -> Vec<String> {
+    let mut v = before(read_claims(&state_dir()), &realpath(device).display().to_string(), crate::now());
+    v.retain(|d| ours(d));
+    v
+}
+
+fn before(claims: Claims, device: &str, now: f64) -> Vec<String> {
+    let Some(mine) = claims.get(device).map(|c| c.since) else { return vec![] };
+    let mut v: Vec<(String, Claim)> = claims.into_iter().filter(|(d, c)| (c.since, d.as_str()) < (mine, device) && c.valid(now)).collect();
+    // (stable: devices let through together, a phone with its watch, stay in the order of their paths)
+    v.sort_by(|a, b| a.1.since.total_cmp(&b.1.since));
+    v.into_iter().map(|(d, _)| d).collect()
 }
 
 fn read_claims(d: &Path) -> Claims {
@@ -437,7 +459,8 @@ pub fn try_gate(a: &Ask) -> Result<Gate> {
         if let (true, Some(start)) = (g.why.is_empty(), ProcId::start_of(a.owner)) {
             // (one let through already is taken over: the boot's own gate after the launcher's)
             for x in a.devices {
-                live.insert(x.clone(), Claim { pid: a.owner, start, t, ttl: a.ttl });
+                let since = live.get(x).map_or(t, |c| c.since);
+                live.insert(x.clone(), Claim { pid: a.owner, start, t, ttl: a.ttl, since });
             }
         }
         // (ended claims go)
@@ -931,6 +954,22 @@ mod tests {
         assert!(!valid_value("5G; rm -rf /") && !valid_value("$(id)") && !valid_value("a b"));
     }
 
+    /// Phones that start together: each sees those let through before it, in one order for all; a claim whose owner is
+    /// gone does not count
+    #[test]
+    fn starts_in_one_order() {
+        let me = std::process::id() as i64;
+        let c = |since: f64, start: i64| Claim { pid: me, start, t: 100.0, ttl: 0.0, since };
+        let start = ProcId::start_of(me).unwrap();
+        // b and c together (a phone with its watch), a after them, d's owner gone
+        let claims: Claims = [("/a", c(3.0, start)), ("/b", c(2.0, start)), ("/c", c(2.0, start)), ("/d", c(1.0, start + 1))].into_iter().map(|(d, c)| (d.to_string(), c)).collect();
+        let of = |d: &str| before(claims.clone(), d, 101.0);
+        assert_eq!(of("/a"), ["/b", "/c"]);
+        assert_eq!(of("/c"), ["/b"]);
+        assert!(of("/b").is_empty());
+        assert!(of("/off").is_empty(), "no claim: nothing to wait for");
+    }
+
     #[test]
     fn sizes_and_loads() {
         assert_eq!(size_mb("5G"), Some(5120.0));
@@ -957,7 +996,7 @@ mod tests {
     fn claims() {
         let me = std::process::id() as i64;
         let start = ProcId::start_of(me).unwrap();
-        let c = |ttl: f64, t: f64| Claim { pid: me, start, t, ttl };
+        let c = |ttl: f64, t: f64| Claim { pid: me, start, t, ttl, since: t };
         assert!(c(0.0, 0.0).valid(crate::now()));
         assert!(c(30.0, crate::now() - 10.0).valid(crate::now()));
         assert!(!c(30.0, crate::now() - 40.0).valid(crate::now()));

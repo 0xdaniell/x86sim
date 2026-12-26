@@ -23,7 +23,7 @@
 //! Its knobs are environment variables (as the launcher and the scripts pass them): A64_KEEP, SECS, A64_JOBS
 //! (min|slim|std|full), X86SIM_METAL (0|1|backboardd|all, default all), MTLVK_DEVICE_ID (default: the phone's own GPU
 //! setting, crate::gpu) / MTLVK_DEVICE, A64_MTLVK_SOCKET
-//! (share a running helper), A64_MTLVK_WAIT (a paired partner's state dir: wait for its helper), A64_ENV (extra K=V for
+//! (share a running helper), A64_MTLVK_WAIT (the state dir of a phone starting too: wait for its helper), A64_ENV (extra K=V for
 //! launchd_sim), A64_RUNTIME, A64_DROP, A64_PARK, A64_SLIM, A64_KEEP_WIDGETS, A64_CLONE_FROM, A64_GATE_ONLY,
 //! X86SIM_LIMITS(_WAIT), A64_LAUNCH_WAIT, A64_PREFETCH (0: off; A64_PREFETCH_EARLY_CAPPED, A64_PREFETCH_EARLY_SECS), A64_BOOTWATCH, A64_MTLVK_WATCH, A64_PREFIX_HEAL, A64_HOST_DAEMONS, X86SIM_MDNS,
 //! X86SIM_JETSAM, X86SIM_AUDIO, X86SIM_OS_LOG, X86SIM_FM_RELAY, X86SIM_HID (auto|apple|own|0), X86SIM_BRIDGE (auto|apple|own|standin|0), X86SIM_AOT_AUTOUPDATE, X86SIM_AOT_POOL_WAIT. Everything else comes
@@ -861,22 +861,19 @@ impl Boot {
         if !self.metal() {
             return None;
         }
-        // a paired device booted with its partner (crate::pairs, "boot together"): A64_MTLVK_WAIT=<the partner's state
-        // dir> waits up to 30 s for the partner's boot to bring up its helper for this GPU and shares it (~370 MB less)
+        // booted while another phone that wants this GPU starts too (crate::instance::start_one):
+        // A64_MTLVK_WAIT=<that phone's state dir> waits for its boot to bring up its helper and shares it (with no mtlvk
+        // here that phone has none either)
+        let bin = PathBuf::from(self.cfg.or("MTLVK", &self.cfg.var("X86SIM_MTLVK")));
         let wait = self.cfg.var("A64_MTLVK_WAIT");
-        if !wait.is_empty() && self.cfg.var("A64_MTLVK_SOCKET").is_empty() {
+        if !wait.is_empty() && self.cfg.var("A64_MTLVK_SOCKET").is_empty() && is_exec(&bin) {
             let w = crate::rundir::sockets(Path::new(&wait)).join(format!("mtlvk{key}"));
-            match (0..60).find_map(|i| {
-                if i > 0 {
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-                mtlvk::live(&w)
-            }) {
+            let t0 = Instant::now();
+            match mtlvk::await_live(&w) {
                 Some(_) => self.cfg.set("A64_MTLVK_SOCKET", sock(&w).to_string_lossy()),
-                None => info!("no mtlvk at {} after 30 s: starting this boot's own", w.display()),
+                None => info!("no mtlvk at {} after {} s: starting this boot's own", w.display(), t0.elapsed().as_secs()),
             }
         }
-        let bin = PathBuf::from(self.cfg.or("MTLVK", &self.cfg.var("X86SIM_MTLVK")));
         let shared = self.cfg.var("A64_MTLVK_SOCKET");
         if !shared.is_empty() {
             if std::fs::metadata(&shared).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type())) {
