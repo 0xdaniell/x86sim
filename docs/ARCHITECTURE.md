@@ -91,7 +91,12 @@ Inside libarm64jit (`linux/arm64jit`):
   guest function. Number 0x80 is never a thunk: `svc #0x80` is an app's own XNU system call (x16 = number), which
   `h_xnu_syscall` (`handlers.cpp`) runs with XNU's register and carry-flag convention; `xnulog.cpp` logs those calls
   with their arguments and results (`X86SIM_A64_SYSCALL_LOG`, docs/DEBUGGING.md).
-- `objc.cpp`: an inline x86 `objc_msgSend` cache probe emitted when `_objc_msgSend` is translated.
+- `objc.cpp`: an inline x86 `objc_msgSend` cache probe emitted when `_objc_msgSend` is translated. libobjc's calls of
+  `pthread_getspecific` / `pthread_setspecific` with a constant key (eight of the ten for a returned object its caller
+  claims; also autorelease pools and `@synchronized`) are read as the loads and stores they do, as a device's libobjc has
+  them. A tail call and a call that another path jumps into stay calls: the other two of the ten, so
+  `pthread_setspecific` still shows under these functions in a profile. `X86SIM_A64_OBJC_TLS=0` keeps all of them in code
+  translated live (not in an image); `tests/arm64/autorelret.m` checks the retain counts.
 - `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs. Like every place in Apple's code that x86sim replaces
   or steps into, they are found by their code. `tests/arm64/patches.sh` prints which ones each installed runtime has: run it
   when a new runtime comes out (`X86SIM_A64_PATCHES=1` logs them for one process).

@@ -219,6 +219,7 @@ constexpr u32 kDyldFindSvc = 0xfff8;
 constexpr u32 kObjcHfaSvc = 0xffe9;
 std::optional<u32> objc_hfa_read_code(u64 a);
 void objc_hfa_step(GuestThread &t);
+std::optional<u32> objc_tls_read_code(u64 a);  // libobjc's calls for its thread-local variables as loads and stores (objc.cpp)
 // "svc #0xffe7": a CoreAudio HAL entry libsimaudio stands in for (audio.cpp), substituted by MemoryReadCode;
 // "svc #0xffe8": libsimaudio's constructor registering its replacements (host/simaudio/simaudio.c)
 constexpr u32 kAudioEntrySvc = 0xffe7, kAudioRegSvc = 0xffe8;

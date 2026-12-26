@@ -740,6 +740,7 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
         if (auto w = swiftconf_read_code(a)) return w;
         if (auto w = dyld_scan_read_code(a)) return w;
         if (auto w = objc_hfa_read_code(a)) return w;
+        if (auto w = objc_tls_read_code(a)) return w;
         if (auto w = audio_read_code(a)) return w;
         if (auto w = swifttype_read_code(a)) return w;
         if (auto w = swift_timebase_read_code(a)) return w;

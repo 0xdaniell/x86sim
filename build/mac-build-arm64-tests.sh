@@ -75,6 +75,8 @@ $SIM -Wall -o "$O/machdup.sim" "$S/machdup.c"
 $SIM -Wall -o "$O/sigctxgc.sim" "$S/sigctxgc.c"
 # hw.cpufrequency answers as on Apple's simulator: ENOENT in an arm64 process, and a length query does not crash
 $SIM -Wall -o "$O/cpufreqprobe.sim" "$S/cpufreqprobe.c"
+# libobjc's hand-over of returned objects and its other thread-local variables: the retain counts each path leaves
+xcrun -sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=17.0 -O1 -framework Foundation -o "$O/autorelret.sim" "$S/autorelret.m"
 # proc_pidinfo's platform and UUID of an arm64 program: its own, not arm64host's (installs failed with platform 1)
 $SIM -Wall -o "$O/procident.sim" "$S/procident.c"
 # xpcproxy_sim runs without the injected libraries, the program it becomes has them
