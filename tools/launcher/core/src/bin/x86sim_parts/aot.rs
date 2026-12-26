@@ -5,6 +5,7 @@
 //!   x86sim aot translator [--json]                      can the installed translator use the images x86sim aot names
 //!                                                        (one line; exit 2 when not; the boot logs it)
 //!   x86sim aot [--jc DIR] update [--workers N]          rebuild only stale and missing chunks, then assemble
+//!                                [--if-due]             (the boot's) only when status says "rebuild due"
 //!   x86sim aot [--jc DIR] build [--full] [--workers N] [--only NAME]
 //!   x86sim aot [--jc DIR] measure [--workers N]         every chunk of the scope, unlimited, sizes only
 //!   x86sim aot [--jc DIR] config [KEY VALUE]            scope (hot|loaded|all), budget_mb, follow_features, training
@@ -56,7 +57,8 @@ fn fmt_s(s: f64) -> String {
 const USAGE: &str = "usage: x86sim aot [--jc DIR] [--device D] COMMAND [--json]
   status [--all]          the pre-translated image of the device's iOS version: current, stale or missing chunks
   update | build [--full] | measure [--scope S] [--budget MB] [--workers N] [--only A,B] [--force]
-                          rebuild what is stale or missing (build --full: everything)
+                          rebuild what is stale or missing (build --full: everything; update --if-due: only when
+                          status says rebuild due, as a boot does)
   features [list] | get ID | set ID on|off | preset full|lean|minimal
                           the device's feature toggles (features.json; they apply at its next boot)
   sim status | start [--wait S] | stop | restart
@@ -179,6 +181,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
             if let Some(w) = &st.coverage_low {
                 println!("warning: {w}");
             }
+            if let Some(why) = st.rebuild_due() {
+                println!("{}{why}", aot::REBUILD_DUE);
+            }
             let need = st.stale + st.missing;
             if need > 0 {
                 println!("{need} of {} chunks need rebuilding (x86sim aot update)", st.total);
@@ -202,6 +207,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 o.workers = w.parse()?;
             }
             o.full = cmd == "build" && has(&mut args, "--full");
+            o.if_due = cmd == "update" && has(&mut args, "--if-due");
             o.measure = cmd == "measure";
             o.only = take(&mut args, "--only").map(|s| s.split(',').map(String::from).collect());
             o.force = has(&mut args, "--force");

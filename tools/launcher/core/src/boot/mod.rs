@@ -1276,7 +1276,8 @@ impl Boot {
     /// Speed 18: once the phone is idle, AOT cache upkeep (x86sim aot maintain: an image for the current placement from
     /// the chunks that are up to date, then the cleanup of what nothing uses), then the image checked against this
     /// runtime / placement / codegen (<state>/aot-status.txt, the launcher offers the rebuild). A missing image, one a
-    /// translator update made stale, or one far smaller than planned is rebuilt at once (2 builders, nice 19, idle
+    /// translator update made stale, or one far smaller than planned (aot::Status::rebuild_due, asked again once the
+    /// cache dir's lock is held) is rebuilt at once (2 builders, nice 19, idle
     /// IO); X86SIM_AOT_AUTOUPDATE=1 also a partly stale one, =0 never. RAM 14: the programs running then are this
     /// runtime's residents, ranked higher for the image (hot.rs RESIDENT_WEIGHT): the union over boots. When each
     /// command may start: `upkeep_wait` (a phone taken from a pool puts it off, X86SIM_AOT_POOL_WAIT).
@@ -1345,9 +1346,13 @@ impl Boot {
             run(&["maintain"], "aot-maintain.log");
             run(&["status"], "aot-status.txt");
             let status = std::fs::read_to_string(st.join("aot-status.txt")).unwrap_or_default();
-            let stale = status.lines().any(|l| (l.starts_with("image ") && l.ends_with("(missing)")) || l.contains("[translator update") || l.starts_with("warning: the image holds"));
-            if ((au == "1" && status.contains("need rebuilding")) || (au == "translator" && stale)) && upkeep_wait(false, until, Instant::now, taken, usage, alive, wait).is_some() {
-                run(&["update", "--workers", "2"], "aot-update.log");
+            let update: &[&str] = match au.as_str() {
+                "1" if status.contains("need rebuilding") => &["update", "--workers", "2"],
+                "translator" if status.lines().any(|l| l.starts_with(crate::aot::REBUILD_DUE)) => &["update", "--if-due", "--workers", "2"],
+                _ => return,
+            };
+            if upkeep_wait(false, until, Instant::now, taken, usage, alive, wait).is_some() {
+                run(update, "aot-update.log");
             }
         }))
     }
