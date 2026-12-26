@@ -447,23 +447,27 @@ fn service_of(args: &[String], st: &Path, state: impl FnOnce() -> Option<String>
 /// A phone that ended before lsd saved its changes (killed, or stopped within a second of an install or uninstall that
 /// did not wait for the save, host/openurl saveApps) left lsd's marker beside the old database. lsd went on with that one:
 /// an uninstalled app was still listed, and its next install failed ("Failed to install parallel placeholder for staged
-/// update"). The database goes (not the system seed beside it), and lsd builds it again from installd's apps, as after a
-/// clone. True when it did.
+/// update"). The database goes. True when it did.
 fn drop_unsaved_apps_db(data: &Path) -> bool {
-    let lsd = data.join("var/db/lsd");
-    let marker = lsd.join("com.apple.LaunchServices.dirty");
+    let marker = data.join("var/db/lsd/com.apple.LaunchServices.dirty");
     if !marker.exists() {
         return false;
     }
-    for e in std::fs::read_dir(&lsd).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with("System-") && n.ends_with(".csstore") {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+    drop_apps_db(data);
     // last: a boot killed before this point drops it again
     let _ = std::fs::remove_file(marker);
     true
+}
+
+/// LaunchServices' database removed (its name starts with "System-" on iOS, not on tvOS and watchOS), not the system
+/// seed beside it: lsd builds it again from installd's apps
+pub(crate) fn drop_apps_db(data: &Path) {
+    for e in std::fs::read_dir(data.join("var/db/lsd")).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.ends_with(".csstore") && !n.starts_with("SystemDataOnly-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Ends the boot's host services of state dir `st` (jetsam, mDNS, simaudio, simcam, the FoundationModels relay): every
@@ -1607,15 +1611,16 @@ mod tests {
         let t = crate::dev::testutil::tmp("unsaved-apps-db");
         let lsd = t.join("var/db/lsd");
         std::fs::create_dir_all(&lsd).unwrap();
-        let (db, seed) = (lsd.join("System-com.apple.LaunchServices-35651614-v2.csstore"), lsd.join("SystemDataOnly-com.apple.LaunchServices-35651614-v2.csstore"));
-        std::fs::write(&db, "db").unwrap();
-        std::fs::write(&seed, "seed").unwrap();
+        let [db, tvos, seed] = ["System-", "", "SystemDataOnly-"].map(|kind| lsd.join(format!("{kind}com.apple.LaunchServices-35651614-v2.csstore")));
+        for f in [&db, &tvos, &seed] {
+            std::fs::write(f, "db").unwrap();
+        }
         // saved: nothing goes
         assert!(!drop_unsaved_apps_db(&t));
-        assert!(db.exists());
+        assert!(db.exists() && tvos.exists());
         std::fs::write(lsd.join("com.apple.LaunchServices.dirty"), "").unwrap();
         assert!(drop_unsaved_apps_db(&t));
-        assert!(!db.exists() && seed.exists() && !lsd.join("com.apple.LaunchServices.dirty").exists());
+        assert!(!db.exists() && !tvos.exists() && seed.exists() && !lsd.join("com.apple.LaunchServices.dirty").exists());
         std::fs::remove_dir_all(t).unwrap();
     }
 

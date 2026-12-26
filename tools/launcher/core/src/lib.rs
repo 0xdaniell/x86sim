@@ -156,6 +156,8 @@ pub mod ring;
 /// Web Inspector: Safari and WKWebView pages over webinspectord (RWI)
 pub mod rwi;
 pub mod repath;
+/// lsd's database (LaunchServices' .csstore) with a device's paths rewritten, for repath
+mod csstore;
 /// A booted phone's stuck backboardd or SpringBoard restarted through its own launchd (x86sim recover, sim_recover)
 pub mod recover;
 pub mod repos;

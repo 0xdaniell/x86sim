@@ -209,6 +209,10 @@ pub fn create(model: &str, os: Option<&str>, name: Option<&str>, log: &mut dyn s
         }
         crate::devlife::clean_copy(&dev).map_err(|(p, e)| anyhow::anyhow!("{}: {e}", p.display()))?;
         fresh_keyboard(&dev.join("data"));
+        // another model's lsd may register the apps otherwise (an iPad reads other Info.plist keys): it does that itself
+        if crate::fsx::read(base.join("model")).trim() != model {
+            crate::boot::drop_apps_db(&dev.join("data"));
+        }
         // the copy's stores keep var/device-a64's absolute paths (lsd's csstore: every app's container)
         if let Err(e) = crate::repath::repath(&dev, &base, false, log) {
             writeln!(log, "device-repath: {e:#}")?;
