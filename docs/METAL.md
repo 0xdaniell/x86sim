@@ -223,9 +223,15 @@ and the one a running device renders on.
   still render through. mtlvk writes the device it chose next to its socket (`mtlvk<key>.gpu`), which is how a
   start finds a helper on the same GPU and how a running device's GPU is shown (`phones_list`'s `gpu_name`, the
   hub's device list and overview).
+- **Devices that start together** (a phone and its watch, a pool, several `x86sim start` at once) share one mtlvk too.
+  A start that finds none running takes the first device the host limits let through before it that is still starting
+  and has the same GPU setting (the claims, [LIMITS.md](LIMITS.md)); its boot waits for that device's mtlvk
+  (`A64_MTLVK_WAIT=<that device's state dir>`), at most 30 s and no longer than that device's boot runs, then brings up
+  its own. A start with `X86SIM_LIMITS=0` has no claim, so it neither waits nor is waited for.
 - **Lifetime**: an mtlvk's users are the other devices whose darlingservers or booting `x86sim-boot` processes name
-  its resolved socket path in their environment, and the boot of the state dir it belongs to (a device starts its
-  helper before its container, so no darlingserver names the socket yet); each device counts once, by its prefix. It
+  its resolved socket path in their environment, the boot of the state dir it belongs to (a device starts its
+  helper before its container, so no darlingserver names the socket yet) and the boots that wait for that one's, until
+  their own containers run; each device counts once, by its prefix. It
   is stopped only when none is left, by whichever device's stop comes last: a device's stop (`x86sim stop`, `x86sim
   ctl boot --stop`, the hub, MCP, the pool) ends the helpers of its own state dir and the one it shared, which belongs
   to the device that started it (`boot::mtlvk::stop_all`; the boot records a shared helper's socket as
