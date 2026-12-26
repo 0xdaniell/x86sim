@@ -442,16 +442,7 @@ pub fn join(inst: &Instance, key: StreamKey, tx: SyncSender<Out>) -> (Arc<Stream
         .or_insert_with(|| {
             let s = Arc::new(Streamer { key: key.clone(), subs: Mutex::new(vec![]), want_key: AtomicBool::new(true), stats: Default::default() });
             let (s2, inst2) = (s.clone(), inst.clone());
-            std::thread::Builder::new()
-                .name(format!("stream-{}", key.phone))
-                .spawn(move || {
-                    s2.run(inst2);
-                    // the encoder's smaller blocks, freed with it, lie all over the arenas: the hub grew ~15 MB a
-                    // round of viewers without this
-                    // SAFETY: a plain libc call
-                    unsafe { libc::malloc_trim(0) };
-                })
-                .ok();
+            std::thread::Builder::new().name(format!("stream-{}", key.phone)).spawn(move || s2.run(inst2)).ok();
             s
         })
         .clone();
