@@ -762,7 +762,6 @@ pub fn attachments(raw: &Path, tests: &mut [Test]) -> Vec<Attachment> {
     start_times(raw, tests);
     metrics(raw, tests);
     let mut loose = vec![];
-    let mut used = std::collections::HashSet::new();
     for e in jsonl(&raw.join("index.jsonl")) {
         let Some(file) = e["file"].as_str().filter(|f| !f.is_empty()) else { continue };
         let k = find_test(tests, &e, true);
@@ -773,13 +772,7 @@ pub fn attachments(raw: &Path, tests: &mut [Test]) -> Vec<Attachment> {
         let name = e["name"].as_str();
         let stem = Some(super::safe_name(name.unwrap_or(""))).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("attachment-{}", e["seq"].as_i64().unwrap_or(0)));
         let ext = Path::new(file).extension().map(|x| format!(".{}", x.to_string_lossy())).unwrap_or_default();
-        let mut dst = base.join(&folder).join(format!("{stem}{ext}"));
-        let mut n = 1;
-        while used.contains(&dst) || dst.exists() {
-            n += 1;
-            dst = base.join(&folder).join(format!("{stem}-{n}{ext}"));
-        }
-        used.insert(dst.clone());
+        let dst = super::free_path(&base.join(&folder), &stem, &ext);
         let _ = std::fs::create_dir_all(dst.parent().unwrap());
         if std::fs::rename(raw.join(file), &dst).is_err() {
             continue;

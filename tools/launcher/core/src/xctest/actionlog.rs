@@ -717,12 +717,8 @@ impl Writer<'_> {
                 // Xcode installs before every launch (a logic test's: nothing)
                 let ins = ln.install.clone().filter(|v| v.len() == 2).unwrap_or(vec![start, start]);
                 let env: Vec<String> = ln.env.iter().filter(|(k, _)| !k.starts_with("X86SIM_")).map(|(k, v)| format!("{k}={v}")).collect();
-                let mut args = ln.args.clone();
-                if args.ends_with(&["-DisableDiagnosticScreenshots".to_string(), "YES".to_string()]) {
-                    args.truncate(args.len() - 2); // (x86sim test's own, not Xcode's)
-                }
                 // (always an environment: x86sim test's launches have one)
-                let details = launch_details(&[env.join("\n")], &args);
+                let details = launch_details(&[env.join("\n")], &ln.args);
                 let msgs = launching(ln.bid.as_deref().unwrap_or(&tg.name), &ln.path, &tg.name, ln.pid);
                 let kids = vec![installing(ins[0], ins[1] - ins[0]), section(format!("Launching {}", tg.name), start, ln.duration, details, msgs)];
                 let first = start.min(ins[0]);

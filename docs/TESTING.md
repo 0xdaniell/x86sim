@@ -67,8 +67,11 @@ x86sim test qa --xctestrun F.xctestrun --result-bundle R.xcresult   # also an Xc
   `UserAttachmentLifetime` / `SystemAttachmentLifetime` say (Xcode's default, deleteOnSuccess: only a failed test's
   are kept, unless an attachment sets its own `lifetime`). UI tests are screen-recorded test by test,
   as Xcode does (`PreferredScreenCaptureFormat` screenRecording, its default): a failed test keeps its
-  `Screen_Recording.mp4` (`SystemAttachmentLifetime` deleteOnSuccess; keepAlways keeps all), `--no-screen-recording`
-  turns it off.
+  `Screen_Recording.mp4` (`SystemAttachmentLifetime` deleteOnSuccess; keepAlways keeps all). With
+  `--no-screen-recording`, or without ffmpeg, a failed test keeps `Screenshot_at_failure.png` instead: the screen at
+  its first failure (of each repetition that failed). The tests' own screenshots (`XCUIScreen`,
+  `XCUIElement.screenshot()`) are taken either way. A file whose name is taken in the test's folder (by another
+  repetition, a test plan configuration, an earlier run into the same `--out`) becomes `<name>-2`, `-3`, ...
 - **Parallel testing** (`--parallel-testing`, `--parallel-workers N`; the stand-in's `-parallel-testing-enabled YES`
   and `-parallel-testing-worker-count N`; an `.xctestrun` target's `ParallelizationEnabled`): a target's XCTest
   classes are split over workers (the biggest first, each to the least loaded), each a test process of its own, as
@@ -349,7 +352,10 @@ What still differs from Xcode 27.2 on a Mac, measured with the fixtures above (n
   metrics (XCTest sends those only to an IDE).
 - **Screen recordings** are made by x86Sim from the device's frame ring (`x86sim io recordVideo`), not by
   Xcode; the runner is told so (`-DisableDiagnosticScreenshots YES`), and XCTest then records the UI snapshot Xcode's
-  run has instead of screenshots.
+  run has instead of screenshots. The runner is told the same when nothing is recorded (`--no-screen-recording`, no
+  ffmpeg), unless the target's own arguments hold `-DisableDiagnosticScreenshots`. Only the `screenshots` format has
+  XCTest take its own at every step; they are not kept yet: XCTest leaves them in the phone (testmanagerd's
+  `tmp/Attachments`) for Xcode to fetch.
 - **Result bundles**: tests, attachments and targets carry the times they really ran (`started` in `results.json`,
   from `libsimshim` and `libsimswt`). The build action is "not requested" in `test-without-building`; after the
   `xcodebuild` stand-in's `test` it is the build's. Its build log and the build's console are made the way Xcode
@@ -387,6 +393,9 @@ What still differs from Xcode 27.2 on a Mac, measured with the fixtures above (n
   installed beside it, which has no libLTO.dylib, is a Mac's own), and a Swift Testing test's summary is its own last line
   (Xcode's, as Swift Testing runs tests in parallel, is often another test's). How often a UI test's "Waiting …" activity re-checks before it times out
   depends on timing, so a slow host can record a different count than Apple's.
+- **Repetitions in one process** in a result bundle: each has its own failures with their attachments, but the
+  activities and screen recordings of all the test's repetitions (Xcode: its own; so here with
+  `--test-repetition-relaunch`).
 - **Durations**: a test's time is how long it ran here. One thing shows in a result bundle: a test's first failure
   takes about 1.6 s on a Mac (Xcode 27.2's first issue in a test process; a few ms here), so xcresulttool's "Longest
   Test Runs" insight, which reports runs more than three standard deviations above the mean, names that run on a Mac

@@ -708,9 +708,15 @@ impl<'a> Writer<'a> {
             }
         }
         let mut issue_atts: HashMap<usize, Vec<Val>> = HashMap::new();
+        // (Attachment::issue counts a repeated test's failures through its runs: this run's begin at `before`)
+        let before = run.map_or(0, |r| t.iterations.iter().take_while(|x| x.iteration != r.iteration).map(|x| x.failures.len()).sum());
         for (k, a) in rest.iter().enumerate() {
+            let n = a.issue.map(|x| x as usize).filter(|x| *x < t.failures.len());
+            if run.is_some() && n.is_some_and(|x| !(before..before + v.failures.len()).contains(&x)) {
+                continue; // (another run's failure's)
+            }
             let mine = a.from.as_deref() == Some("issue") && !v.failures.is_empty();
-            let n = a.issue.filter(|x| *x >= 0 && (*x as usize) < v.failures.len()).map(|x| x as usize).unwrap_or(0);
+            let n = n.map(|x| x - before).filter(|x| *x < v.failures.len()).unwrap_or(0);
             let slot = mine.then(|| (issue_atts.get(&n).map_or(0, Vec::len), None));
             let Some((att, when)) = self.attachment(a, start, start + dur, lifetime, slot)? else { continue };
             if mine {
@@ -876,7 +882,10 @@ impl<'a> Writer<'a> {
                     Some(r) if r.iteration != 1 => clock,
                     _ => when(t.started, clock),
                 };
-                let x = self.test_summary(target, t, at, &skips, None, r)?;
+                // (a repetition in a process of its own has its own attachments and activities)
+                let own = r.and_then(|r| target.runs.get(r.iteration as usize - 1)?.tests.iter().find(|x| x.class == t.class && x.name == t.name));
+                let own = own.map(|x| Test { repetition: t.repetition.clone(), ..x.clone() });
+                let x = self.test_summary(target, own.as_ref().unwrap_or(t), at, &skips, None, r)?;
                 clock = at + x.1;
                 classes[&cls].push(x);
             }
@@ -1377,5 +1386,34 @@ mod tests {
         assert_eq!(guess_project(&["XCTestDemoTests".into(), "XCTestDemoUITests".into()]), "XCTestDemo");
         assert_eq!(guess_project(&["CalcTests".into()]), "Calc");
         assert_eq!(text_location("/p/A.swift", Some(3), Some(5), None), "file:///p/A.swift#EndingColumnNumber=4&EndingLineNumber=2&StartingColumnNumber=4&StartingLineNumber=2");
+    }
+
+    /// a test that failed in both of its repetitions: each has the attachment of its own failure
+    #[test]
+    fn repetition_attachments() {
+        let d = std::env::temp_dir().join(format!("xct-reps-{}", std::process::id()));
+        let s = Summary::default();
+        let mut w = Writer::new(&s, &d, None, &d).unwrap();
+        let mut t = Test::new("M.C", "a");
+        let mut ids = vec![];
+        for k in 0..2 {
+            let p = d.join(format!("{k}.png"));
+            std::fs::write(&p, [k as u8]).unwrap();
+            ids.push(w.st.file(&p).unwrap().0);
+            let f = Issue::new(None, None, format!("run {k}"));
+            t.failures.push(f.clone());
+            t.iterations.push(Iteration { iteration: k + 1, result: "failed".into(), failures: vec![f], ..Default::default() });
+            t.attachments.push(Attachment { path: p.display().to_string(), from: Some("issue".into()), issue: Some(k), ..Default::default() });
+        }
+        for (k, r) in t.iterations.iter().enumerate() {
+            let (md, _) = w.test_summary(&Target::default(), &t, 0.0, &HashMap::new(), None, Some(r)).unwrap();
+            let Some(Val::Ref(sum, _)) = md.as_obj().unwrap().get("summaryRef") else { panic!("no summary") };
+            // (refs.<id>: each reference's length, 0 and its hash)
+            let refs = std::fs::read(d.join(format!("Data/refs.{sum}"))).unwrap();
+            let hash = |id: &str| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE, &id[2..]).unwrap();
+            let has: Vec<bool> = ids.iter().map(|id| refs.windows(64).any(|x| x == hash(id))).collect();
+            assert_eq!(has, [k == 0, k == 1]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

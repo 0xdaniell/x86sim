@@ -77,14 +77,17 @@ impl<W: std::io::Write> Unmarked<W> {
 }
 
 /// UI tests' screen recordings, as Xcode makes them (each test case's screen from the device's frame ring; kept when
-/// its lifetime says so)
+/// its lifetime says so). Without `video` (--no-screen-recording, no ffmpeg) a picture of a failed test: the screen at
+/// its first failure
 struct Recorder {
+    video: bool,
     ring: PathBuf,
     dir: PathBuf,
     folder: PathBuf,
     /// the recording going on: its stop flag, its thread, its test, its file
     cur: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>, TestKey, PathBuf)>,
-    done: Vec<(TestKey, PathBuf)>,
+    /// the files made: a test, a picture's failure (Attachment::issue), the file
+    done: Vec<(TestKey, Option<i64>, PathBuf)>,
 }
 
 /// (class, name) of a test
@@ -93,6 +96,9 @@ type TestKey = (String, String);
 impl Recorder {
     fn start(&mut self, key: TestKey) {
         self.stop();
+        if !self.video {
+            return;
+        }
         let path = self.folder.join(format!("{}.mp4", self.done.len()));
         let (stop, ring, dir, out) = (Arc::new(AtomicBool::new(false)), self.ring.clone(), self.dir.clone(), path.clone());
         let s2 = stop.clone();
@@ -108,26 +114,48 @@ impl Recorder {
         stop.store(true, Relaxed); // (the recording finishes its mp4)
         let _ = h.join();
         if path.metadata().is_ok_and(|m| m.len() > 0) {
-            self.done.push((key, path));
+            self.done.push((key, None, path));
         }
     }
 
-    /// The recordings to keep moved into attachments/<Class>.<test>/ and listed on their tests
+    /// `t` failed, or its process ended or hung in it: the screen now, once for each of its repetitions
+    fn failed(&mut self, t: &Test) {
+        // (the first failure of this repetition: they are counted through all of them)
+        let issue = Some(t.iterations.iter().map(|r| r.failures.len() as i64).sum());
+        let key = (t.class.clone(), t.name.clone());
+        if self.video || self.done.iter().any(|d| d.0 == key && d.1 == issue) {
+            return;
+        }
+        let path = self.folder.join(format!("{}.png", self.done.len()));
+        match crate::simctl::screenshot(&self.ring, &path) {
+            Ok(()) => self.done.push((key, issue, path)),
+            Err(e) => eprintln!("x86sim test: no screenshot of the failed {}.{}: {e:#}", key.0, key.1),
+        }
+    }
+
+    /// The files to keep moved into attachments/<Class>.<test>/ and listed on their tests
     fn keep(&mut self, base: &Path, lifetime: &str, tests: &mut [Test]) {
         self.stop();
-        for (key, mp4) in std::mem::take(&mut self.done) {
+        let (name, ext, kind, from) = match self.video {
+            true => ("Screen Recording", ".mp4", "public.mpeg-4", "x86sim"),
+            false => ("Screenshot at failure", ".png", "public.png", "issue"),
+        };
+        for (key, issue, path) in std::mem::take(&mut self.done) {
             let Some(t) = tests.iter_mut().find(|t| t.class == key.0 && t.name == key.1) else { continue };
-            if !(lifetime == "keepAlways" || (lifetime != "keepNever" && t.result == "failed")) {
+            // (a picture is of a run that failed, though a retry passed)
+            let failed = t.result == "failed" || issue.is_some();
+            if !(lifetime == "keepAlways" || (lifetime != "keepNever" && failed)) {
                 continue;
             }
-            let dst = base.join(format!("{}.{}", t.short_class(), t.name)).join("Screen_Recording.mp4");
+            let dst = super::free_path(&base.join(format!("{}.{}", t.short_class(), t.name)), &safe_name(name), ext);
             let _ = std::fs::create_dir_all(dst.parent().unwrap());
-            if super::move_file(&mp4, &dst).is_ok() {
+            if super::move_file(&path, &dst).is_ok() {
                 t.attachments.push(Attachment {
-                    name: Some("Screen Recording".into()),
+                    name: Some(name.into()),
                     path: dst.display().to_string(),
-                    kind: Some("public.mpeg-4".into()),
-                    from: Some("x86sim".into()),
+                    kind: Some(kind.into()),
+                    from: Some(from.into()),
+                    issue,
                     ..Default::default()
                 });
             }
@@ -1100,16 +1128,20 @@ impl<'c> Runner<'c> {
         res.started = Some(super::round(t_wall, 3));
         let mut parser = Parser::default();
         let spin = self.work.join(format!("{stem}.spindump.txt"));
-        let mut record = kind == "ui" && t.s("PreferredScreenCaptureFormat").unwrap_or("screenRecording".into()) == "screenRecording" && !self.a.no_screen_recording;
-        if let Some(m) = record.then(|| crate::hosttools::missing("ffmpeg")).flatten() {
+        // (`screenshots`: XCTest's own at every step instead)
+        let capture = kind == "ui" && t.s("PreferredScreenCaptureFormat").unwrap_or("screenRecording".into()) == "screenRecording";
+        let mut video = capture && !self.a.no_screen_recording;
+        if let Some(m) = video.then(|| crate::hosttools::missing("ffmpeg")).flatten() {
             eprintln!("x86sim test: {name}: no screen recordings: {m}");
-            record = false;
+            video = false;
         }
-        let mut rec = record.then(|| Recorder { ring: crate::simctl::device_ring(&self.d), dir: self.d.dir.clone(), folder: self.work.join(format!("rec-{stem}")), cur: None, done: vec![] });
+        let mut rec = capture.then(|| Recorder { video, ring: crate::simctl::device_ring(&self.d), dir: self.d.dir.clone(), folder: self.work.join(format!("rec-{stem}")), cur: None, done: vec![] });
         if let Some(rc) = &rec {
             let _ = std::fs::create_dir_all(&rc.folder);
-            // SAFETY: signal() with SIG_IGN, for the rest of the run (simctl::record)
-            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            if video {
+                // SAFETY: signal() with SIG_IGN, for the rest of the run (simctl::record)
+                unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            }
         }
         let log = self.out.join(format!("{stem}.log"));
         res.log = Some(log.display().to_string());
@@ -1270,15 +1302,18 @@ impl<'c> Runner<'c> {
                     ide_apps = Some(IdeLaunches::start(self.dev.clone(), i.launch_dir.clone(), self.out.join(format!("{stem}.ide-launches.log"))));
                 }
                 ide = i;
-                let mut args = config::launch_words(&t.strs("CommandLineArguments"));
-                if rec.is_some() {
+                let args = config::launch_words(&t.strs("CommandLineArguments"));
+                let mut all = args.clone(); // (with x86sim test's own, which Xcode's log has not)
+                if rec.as_ref().is_some_and(|r| r.video || !args.iter().any(|a| a == "-DisableDiagnosticScreenshots")) {
                     // XCTest takes no diagnostic screenshots while a screen recording is on; x86sim records the screen
-                    // itself, so XCTest's own recording never starts: its DisableDiagnosticScreenshots does the same
-                    args.extend(["-DisableDiagnosticScreenshots".into(), "YES".into()]);
+                    // itself, so XCTest's own recording never starts: its DisableDiagnosticScreenshots does the same.
+                    // Without a recording too (unless the scheme says otherwise): XCTest would take several a tap, a
+                    // second of testmanagerd's CPU, and leave them in the phone for an IDE to fetch
+                    all.extend(["-DisableDiagnosticScreenshots".into(), "YES".into()]);
                 }
                 let t_launch = crate::now();
                 // (a UI-test runner in the background, as Xcode 27.2 starts it)
-                let mut kw = json!({"bundle": b, "env": env, "args": args, "stdout": rel(&outf, &self.data), "stderr": rel(&outf, &self.data), "terminate": true});
+                let mut kw = json!({"bundle": b, "env": env, "args": all, "stdout": rel(&outf, &self.data), "stderr": rel(&outf, &self.data), "terminate": true});
                 if kind == "ui" {
                     kw["suspended"] = true.into();
                 }
@@ -1337,6 +1372,9 @@ impl<'c> Runner<'c> {
                         }
                     }
                     Ev::FirstFailure(k) => {
+                        if let Some(rc) = rec_ref.as_mut() {
+                            rc.failed(&p.tests[*k]);
+                        }
                         if let Some(c) = caps {
                             c.lock().unwrap().failed(&p.tests[*k], &logp);
                         }
@@ -1366,6 +1404,10 @@ impl<'c> Runner<'c> {
                     l.shown_env = Some(l.env.iter().filter(|(k, v)| tenv.get(*k) != Some(v) && !k.starts_with("X86SIM_") && !k.starts_with("DYLD_")).map(|(k, v)| (k.clone(), v.clone())).collect());
                 }
                 res.ide_launches = ls;
+            }
+            // (a test the process ended in, or that hung, prints no failure)
+            if let (Some(rc), Some(x)) = (rec.as_mut(), parser.tests.iter().find(|x| x.result == "running")) {
+                rc.failed(x);
             }
             swt_read = true;
             parser.swift_testing(&swt_events, Some(&self.out.join(format!("{stem}.swt.jsonl"))), Some(&self.root), &self.sym);
