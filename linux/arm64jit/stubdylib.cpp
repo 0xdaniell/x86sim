@@ -510,8 +510,10 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         while (dseg.size() % 16) dseg.push_back(0);
         entries.push_back({d.name, 0, text_size + dseg.size()});
         // Tables of per-library state start empty in the guest (its own libc/libdispatch fill them through the
-        // native _os_alloc_once); copying Darling's would hand the guest the host libraries' state.
-        if (d.name == "__os_alloc_once_table" || d.name == "_port_obj_table") dseg.insert(dseg.end(), size, 0);
+        // native _os_alloc_once); copying Darling's would hand the guest the host libraries' state. bootstrap_port too:
+        // the guest's libxpc sets it, except in launchd_sim, where it stays 0. With Darling's in it, launchd_sim's libc
+        // counted on notifyd to hear of a new time zone, and read the zone file again for every line of its log.
+        if (d.name == "__os_alloc_once_table" || d.name == "_port_obj_table" || d.name == "_bootstrap_port") dseg.insert(dseg.end(), size, 0);
         else dseg.insert(dseg.end(), (const uint8_t *)d.src, (const uint8_t *)d.src + size);
     }
     u64 data_size = (dseg.size() + kPage - 1) & ~(kPage - 1);
