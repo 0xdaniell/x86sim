@@ -408,7 +408,8 @@ does the same).
   as a first `snapshot` does), so a `tap` on an icon by name works at once. The boot
   watch restarts a device whose input has not come up 60 s after its home screen (`A64_INPUT_WAIT`), once per 10 minutes.
 - **Fast creation**: members are clones of `<pool>-template`, a device of the pool's model booted once and stopped,
-  copied with `cp --reflink=auto` (instant and sharing disk on btrfs / XFS) and given their own paths and UDID. A
+  copied with `cp --reflink=auto` (instant and sharing disk on btrfs / XFS) and given their own paths (also in
+  LaunchServices' database, so their first boot does not register every app again: core `csstore.rs`) and UDID. A
   copy is made beside the device folders (`var/.device-a64-<member>.clone-*`) and moved into place whole, so one cut
   short never leaves a half-made device; a re-clone (erase, a clean reset) waits for the old phone to be all gone,
   swaps the new folder in, and has the member's Darling prefix set up anew at its next boot. On a file system without
