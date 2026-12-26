@@ -1064,6 +1064,7 @@ GuestThread::GuestThread() {
     }
     // Perf 25: the code that was checked for functions which return the flags of a compare that they branched on: these stub
     // dylibs, the dyld cache (placed files start at 0x2ac000000) and dyld_sim. Not an app's or its frameworks': Dart has one.
+    // A new runtime's cache and dyld_sim are checked by core/src/flagscan.rs.
     c.no_flags_returned[1] = {0x180000000ull, 0x2ac000000ull};
     if (const Placement *p = placement_find("/usr/lib/dyld_sim")) c.no_flags_returned[2] = {p->addr, p->addr + p->slot};
     // #676: pointer authentication as an arm64 (not arm64e) process has it on Apple silicon (tests/arm64/pauth.c on

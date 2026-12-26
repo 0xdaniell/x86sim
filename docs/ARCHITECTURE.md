@@ -86,6 +86,10 @@ Inside libarm64jit (`linux/arm64jit`):
 
 - `jit.cpp`: each native thread running guest code has its own dynarmic Jit and an 8 MB guest stack; translated code
   is shared by all threads of the process. Native code can call back into guest code (nested `Jit::Run`).
+  In Apple's code (`no_flags_returned`: the dyld cache, dyld_sim, our stub dylibs) a compare before an early return
+  stores no guest flags, as no caller there reads flags that a function returned from behind a branch. That was checked
+  in the runtimes of iOS, tvOS and watchOS 27.2; the ignored test in core's `flagscan.rs` checks a runtime: run it when
+  a new one comes out.
 - `boundary.cpp`: the `svc` boundary. Guest calls into native Darwin functions go through numbered `svc` thunks that
   move arguments between the arm64 and System V conventions; `guest_callable()` gives native code a trampoline into a
   guest function. Number 0x80 is never a thunk: `svc #0x80` is an app's own XNU system call (x16 = number), which
