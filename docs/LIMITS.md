@@ -86,6 +86,11 @@ under `x86sim.slice`: its memory counts toward `X86SIM_TOTAL_MEM_MAX` but never 
 one device reaching its cap cannot take Metal from the others (issue #307). Without a systemd user manager it runs
 where the boot that started it runs.
 
+A boot's upkeep of the pre-translated image ([ARCHITECTURE.md](ARCHITECTURE.md#pre-translation-toolslauncher-x86sim-aot))
+also runs in a scope of its own, `x86sim-upkeep-<boot pid>.scope` under `x86sim.slice`, with the device's caps once more:
+what it takes counts toward `X86SIM_TOTAL_MEM_MAX` but not toward the device's `mem_max` and CPU quota, so while it runs
+the two together may take twice those.
+
 The device's state dir keeps its scope's name (`var/run-a64-NAME/scope`) until x86Sim stops it. A device found off with
 it still there died another way: when the user journal says the kernel's OOM killer killed processes in that scope,
 `phones_list` (`oom`) and every tool that finds the device off say when, which process, and whether the host ran out of
@@ -221,7 +226,7 @@ Its former holder is told at its next call on it and takes one again. These coun
 
 - a lease that ran out (30 min by default, `ttl_s`): the safeguard for a holder that forgot. A lease from
   `x86sim pool take` still ends with a reset, as before, since nothing renews it by use
-- a holder process that is gone (a pool member of one is reset at once, as before)
+- a holder process that is gone (a pool member of one is reset at the pool's next command, or while it runs by the hub, within 30 s)
 - a pool's free member
 
 Nothing else is ever taken: not a held device, however long unused, and not one started from a terminal. **Keep** (the
@@ -275,6 +280,8 @@ device's holder as a badge (Held, Parked, Kept).
 - The hub, MCP and CLI check (and claim, for 2 minutes) in their own process before they spawn `x86sim ctl boot`, so a
   refusal comes back at once; the boot checks again, finds that claim for its device and takes it over with its
   own pid. A device that already runs, or holds a claim, always passes (a restart).
+- A claim keeps the time its device was first let through (`since`) when the boot takes it over: devices that start
+  together share the GPU helper of the first of them ([METAL.md](METAL.md#gpu-selection)).
 
 - A device a holder keeps a slot for while it is off counts as well (above).
 

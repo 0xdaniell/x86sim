@@ -13,7 +13,8 @@
 //!   (two agents never get one phone), and the lock is held only for the read-modify-write, never across a boot.
 //! - Leases: holder (text), holder pid + its start time (a reused pid is not the holder), expiry. Any pool command
 //!   first reaps leases whose holder process is gone or whose time is up: the phone is reset with the lease's mode and
-//!   then free again. The MCP server takes with its own pid: an agent session that ends frees its phones.
+//!   then free again; a hub does it every 30 s for the phones that run (`reap_ended`). The MCP server takes with its own
+//!   pid: an agent session that ends frees its phones.
 //! - Holders and the queue (crate::queue, docs/LIMITS.md): a lease is a hold of the device, renewed by its holder's
 //!   use; a member its holder parked, or whose MCP lease ran out, stays as it is until a take waits: then it is reset
 //!   and handed over. A free member is the pool's own hold, parked: a boot that waits for a device slot may have its
@@ -216,7 +217,10 @@ fn default_cost(st: &State) -> f64 {
 
 /// The pool's state under its lock: `f` reads and changes it; it is saved when `f` returns Ok and changed it.
 pub fn with_state<T>(pool: &str, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
-    let lock = lock_pool(pool)?;
+    with_lock(lock_pool(pool, libc::LOCK_EX)?, pool, f)
+}
+
+fn with_lock<T>(lock: std::fs::File, pool: &str, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     let path = dir().join(format!("{pool}.json"));
     let saved = std::fs::read(&path).ok();
     let mut st: State = saved.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_else(|| State { pool: pool.into(), ..Default::default() });
@@ -244,10 +248,10 @@ fn hold_key(id: &str) -> String {
     crate::devlife::realpath(&var_dir(id)).display().to_string()
 }
 
-/// The pool's lock, held (exclusive) until the file is dropped. The lock file can be removed (down --delete, holding
-/// it): a waiter that then gets the lock on the removed file sees it is no longer the one at the path and opens again,
-/// so two processes never both "hold" it.
-fn lock_pool(pool: &str) -> Result<std::fs::File> {
+/// The pool's lock, held (exclusive) until the file is dropped; `how`: LOCK_EX, with LOCK_NB an error when another
+/// process has it. The lock file can be removed (down --delete, holding it): a waiter that then gets the lock on the
+/// removed file sees it is no longer the one at the path and opens again, so two processes never both "hold" it.
+fn lock_pool(pool: &str, how: i32) -> Result<std::fs::File> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     check_name(pool)?;
@@ -256,7 +260,7 @@ fn lock_pool(pool: &str) -> Result<std::fs::File> {
     for _ in 0..100 {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
         // SAFETY: flock on an fd we own; released when `lock` is dropped
-        anyhow::ensure!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0, "locking the pool");
+        anyhow::ensure!(unsafe { libc::flock(lock.as_raw_fd(), how) } == 0, "locking the pool");
         let (held, now) = (lock.metadata()?, std::fs::metadata(&path));
         if now.is_ok_and(|n| n.ino() == held.ino() && n.dev() == held.dev()) {
             return Ok(lock);
@@ -543,10 +547,11 @@ fn spawn_reset(st: &mut State, id: &str, mode: &str, why: &str) -> Result<()> {
     let apps = m.lease.as_ref().map(|l| l.apps_at_take.join(",")).unwrap_or_default();
     let watch_apps = m.lease.as_ref().map(|l| l.watch_apps_at_take.join(",")).unwrap_or_default();
     let log = std::fs::File::create(dir().join(format!("{}.{id}.reset.log", st.pool)))?;
-    let mut cmd = Command::new(crate::aot::bin());
+    let mut cmd = crate::sim::own_scope(None);
     cmd.args(["pool", "_reset", &st.pool, id, mode, &apps, &watch_apps]).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     use std::os::unix::process::CommandExt;
-    // SAFETY: setsid in the child before exec: the worker outlives the caller (an MCP server, a CLI)
+    // SAFETY: setsid in the child before exec: the worker outlives the caller (an MCP server, a CLI; the hub, whose
+    // service ends with all it started: a scope of its own)
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();
@@ -582,9 +587,14 @@ fn end_lease(st: &mut State, id: &str, why: &str, mode: Option<&str>) {
 
 /// Frees leases whose holder is gone or whose time is up, and settles members whose reset worker ended. Under the lock.
 fn reap(st: &mut State) {
+    reap_where(st, |_| true)
+}
+
+/// `reap` for the members `which` picks
+fn reap_where(st: &mut State, which: impl Fn(&Member) -> bool) {
     let t = crate::now_s();
     let holds = queue::with(|q| q.holds.clone()).unwrap_or_default();
-    let ids: Vec<String> = st.members.keys().cloned().collect();
+    let ids: Vec<String> = st.members.iter().filter(|(_, m)| which(m)).map(|(id, _)| id.clone()).collect();
     for id in ids {
         let m = st.members[&id].clone();
         match m.state.as_str() {
@@ -604,9 +614,38 @@ fn reap(st: &mut State) {
                     end_lease(st, &id, &format!("lease of {} expired", l.holder), None);
                 }
             }
-            "resetting" if !worker_running(&m) => settle_reset(st.members.get_mut(&id).unwrap()),
+            // its worker was killed: as far as that got, and frozen as at a worker's own end (reset_worker)
+            "resetting" if !worker_running(&m) => {
+                settle_reset(st.members.get_mut(&id).unwrap());
+                freeze_idle(st, &id);
+            }
             _ => {}
         }
+    }
+}
+
+/// Its holder is gone, its time is up, or the worker resetting it died. (Not one whose hold went because its holder
+/// stopped it: that one may be starting it again.)
+fn ended(m: &Member) -> bool {
+    match m.state.as_str() {
+        "leased" => m.lease.as_ref().is_some_and(|l| !holder_alive(l) || !l.parks && crate::now_s() >= l.expires),
+        "resetting" => !worker_running(m),
+        _ => false,
+    }
+}
+
+/// The hub's upkeep: reaps the members that `ended`, looked for without the pools' locks. Only a pool command did it
+/// before, so a phone whose holder died ran on, taken and unfrozen, for as long as nobody used its pool.
+pub fn reap_ended() {
+    // a taken phone that is off stays as it is until the pool's next command: it uses nothing, and a reset may boot it
+    let due = |m: &Member| ended(m) && (m.state != "leased" || running(&m.id));
+    for st in states().filter(|st| st.members.values().any(due)) {
+        // a pool whose lock is taken is left for the next look: a stuck process may have it (#294)
+        let Ok(lock) = lock_pool(&st.pool, libc::LOCK_EX | libc::LOCK_NB) else { continue };
+        let _ = with_lock(lock, &st.pool, |st| {
+            reap_where(st, due);
+            Ok(())
+        });
     }
 }
 
@@ -2291,7 +2330,7 @@ pub fn down(pool: &str, delete: bool, force: bool, log: &mut dyn FnMut(&str)) ->
             }
         }
         // removed while holding the lock (lock_pool: a waiter on the old file opens the path again)
-        let lock = lock_pool(pool)?;
+        let lock = lock_pool(pool, libc::LOCK_EX)?;
         let _ = std::fs::remove_file(dir().join(format!("{pool}.json")));
         let _ = std::fs::remove_file(dir().join(format!("{pool}.lock")));
         drop(lock);
@@ -2328,6 +2367,33 @@ mod tests {
         let gone = Lease { holder_pid: Some(0x3fff_fff0), holder_start: Some(1), ..Default::default() };
         assert!(!holder_alive(&gone));
         assert!(holder_alive(&Lease::default()));
+    }
+
+    /// what the hub reaps by itself: never a phone whose holder lives and has time left, nor one that parks
+    #[test]
+    fn ended_leases_and_resets() {
+        let me = std::process::id();
+        let start = ProcId::of(me).map(|p| p.start);
+        let (past, later) = (1, crate::now_s() + 600);
+        let leased = |pid: Option<u32>, expires, parks| Member { state: "leased".into(), lease: Some(Lease { holder_pid: pid, holder_start: pid.and(start), expires, parks, ..Default::default() }), ..Default::default() };
+        assert!(!ended(&leased(Some(me), later, false)) && !ended(&leased(None, later, false)));
+        assert!(ended(&leased(Some(0x3fff_fff0), later, false)) && ended(&leased(Some(0x3fff_fff0), later, true)));
+        assert!(ended(&leased(Some(me), past, false)) && !ended(&leased(Some(me), past, true)));
+        let resetting = |worker_start| Member { state: "resetting".into(), worker: Some(me), worker_start, ..Default::default() };
+        assert!(!ended(&resetting(start)) && ended(&resetting(Some(1))));
+        assert!(!ended(&Member { state: "free".into(), ..Default::default() }));
+        // only those: another holder's phone that has no hold (it stopped it) stays its own, as `reap` would not leave it
+        let member = |id: &str, pid| {
+            let mut m = Member { id: id.into(), ..leased(Some(pid), later, false) };
+            m.lease.as_mut().unwrap().held = true;
+            m.lease.as_mut().unwrap().reset = "none".into();
+            (m.id.clone(), m)
+        };
+        let mut st = State { members: [member("gone", 0x3fff_fff0), member("stopped", me)].into(), ..Default::default() };
+        reap_where(&mut st, ended);
+        assert_eq!((&*st.members["gone"].state, &*st.members["stopped"].state), ("free", "leased"));
+        reap(&mut st);
+        assert_eq!(st.members["stopped"].state, "free");
     }
 
     #[test]
@@ -2368,12 +2434,13 @@ mod tests {
     fn a_removed_lock_file_is_not_held_twice() {
         // a pool name of this test's own; its lock and state live in var/pool
         let pool = format!("t{}", std::process::id() % 100000);
-        let a = lock_pool(&pool).unwrap();
+        let a = lock_pool(&pool, libc::LOCK_EX).unwrap();
+        assert!(lock_pool(&pool, libc::LOCK_EX | libc::LOCK_NB).is_err());
         let p = dir().join(format!("{pool}.lock"));
         let (tx, rx) = std::sync::mpsc::channel();
         let pool2 = pool.clone();
         let waiter = std::thread::spawn(move || {
-            let l = lock_pool(&pool2).unwrap();
+            let l = lock_pool(&pool2, libc::LOCK_EX).unwrap();
             use std::os::unix::fs::MetadataExt;
             tx.send(l.metadata().unwrap().ino()).unwrap();
             l

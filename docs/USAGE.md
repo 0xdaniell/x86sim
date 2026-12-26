@@ -335,8 +335,8 @@ rows in the device list carry a pair badge.
 - **Pairing from the hub**: the device page's Pair fold has Pair (on an iPhone a free watch, or New watch: made for
   the iPhone; on a watch an iPhone), Make active, Together and Unpair. They run the same code as `x86sim pair`
   (x86sim ctl pairs, core pairs.rs).
-- **Together** (per pair, default on): starting either device of the iPhone's active pair starts the other (the watch
-  shares the iPhone's GPU helper), stopping one stops the other. Everywhere: the hub, MCP, `x86sim aot sim`.
+- **Together** (per pair, default on): starting either device of the iPhone's active pair starts the other (they
+  share one GPU helper), stopping one stops the other. Everywhere: the hub, MCP, `x86sim aot sim`.
 - **Applying a change**: the pairing is set when a device boots. The hub and MCP restart the booted
   devices a pair / unpair / make active changes; one changed another way shows Restart to apply (`restart_pending` in
   MCP `sim_pairs`).
@@ -364,8 +364,12 @@ build, else iOS 27.2 when it is installed, else the newest that takes the model 
 does the same).
 
 - **Leases** end at their TTL (`--ttl`, default 30 min; `pool renew`) or when the holder process exits (`--pid`,
-  `--hold-parent`; the MCP server holds with its own process, so a session that ends frees its devices). Any pool
-  command reaps them. Taking is atomic across processes (a lock around the pool's state in `var/pool/`).
+  `--hold-parent`; the MCP server holds with its own process, so a session that ends frees its devices). The device is
+  then reset and free (frozen) again. The reset starts at the next command on its pool, or within 30 s where a hub
+  (`x86sim serve`) runs (not for a device that is off: it waits for that command). Without either the device runs on,
+  still taken. So name a process that lives as long as you use the device, not a shell that ends with the command
+  (with a pipe inside `$(...)`, `--hold-parent` names such a one). Taking is atomic across processes (a lock around
+  the pool's state in `var/pool/`).
 - **Sharing a full pool** ([LIMITS.md](LIMITS.md#holders-and-the-queue)): a take that waits (`--wait S`, MCP
   `wait_s`) is in the pool's queue, served fairly between groups of agents. An MCP session's lease is renewed by its
   use of the device and, when it runs out, parks the device instead of resetting it; a holder also parks it itself

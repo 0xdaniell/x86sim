@@ -1,7 +1,8 @@
 //! Pausing a running device: every process of its boot runs in one systemd scope (boot::container::scope; the guests
 //! and Darling's loaders are moved in by join_scope), and cgroup v2 freezes a cgroup as a whole. A paused phone takes
 //! no CPU and keeps its memory, so it resumes where it was, at once, with no boot. The GPU helper (mtlvk) runs outside
-//! the scope (one helper may serve several phones) and keeps serving the others.
+//! the scope (one helper may serve several phones) and keeps serving the others, and so does the boot's AOT upkeep
+//! (boot::Boot::start_upkeep), which works on the cache every phone of the runtime shares.
 //!
 //! The freeze is the cgroup's own `cgroup.freeze` (not `systemctl freeze`, which needs systemd 254), so the state
 //! lives in the kernel: whoever asks sees it, and it ends with the scope. A stop thaws first (instance::stop_container):
