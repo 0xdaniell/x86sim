@@ -174,7 +174,9 @@ while it is, also when it is taken during the wait for the quiet moment: a test 
 while apps install, and the idle check alone landed the upkeep there. That wait is bounded (`X86SIM_AOT_POOL_WAIT`,
 1800 s by default for all of a boot's commands, `0` none), and once it runs out the upkeep still starts at the next
 quiet moment, not at once; the update after the check waits the same way if the phone is taken then. A phone only held (the hub's Start and MCP `sim_start` hold it for 30
-min, used or not; docs/LIMITS.md) is not put off. A boot whose phone stopped meanwhile (its launchd_sim, by pid and
+min, used or not; docs/LIMITS.md) is not put off. The upkeep is a process of the boot in a systemd scope of its own
+(`x86sim ctl boot upkeep`, `x86sim-upkeep-<boot pid>.scope`, the phone's caps): a pause freezes the phone's scope and the
+boot in it, and a pool freezes its members while they are free, so it runs then, on a phone that is frozen. A boot whose phone stopped meanwhile (its launchd_sim, by pid and
 start time) leaves the upkeep to the next boot, and `x86sim stop` ends a command it runs (it gets SIGTERM when the
 boot ends: an update then stops its builders and keeps what they finished, which the next boot's resumes). Only stale chunks are rebuilt, each
 into its own slot; a library chunk that finds no room (colder than every chunk in the slab, such as one evicted before a
@@ -239,7 +241,8 @@ every change to what a key holds.
 4. runs `x86sim ctl boot inner` inside a systemd scope (`boot/container.rs`: IO cap, memory cap
    `X86SIM_MEM_MAX`, CPU cap `X86SIM_CPU_QUOTA`, under `x86sim.slice`: docs/LIMITS.md; without a systemd user manager, uncapped and outside any scope), which moves this phone's Darling processes into the scope and runs `darling shell` with
    `host/simhost/simhost`, which execs the runtime's `launchd_sim` with the device's environment;
-5. watches the phone: it restarts its mtlvk if it goes, checks the AOT image once the phone is idle, records the
+5. watches the phone: it restarts its mtlvk if it goes, checks the AOT image once the phone is idle (in a process and
+   scope of its own, [Pre-translation](#pre-translation-toolslauncher-x86sim-aot)), records the
    page-cache ranges for the next boot's prefetch (core `services/prefetch.rs`: the next boot reads the early ones in
    first-touch order, less what is in the page cache already), and restarts a boot that stalls before home (core
    bootwatch.rs). On a loaded host, or while the phone waits on its scope's disk cap (its `io.pressure`), its clocks

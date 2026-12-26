@@ -86,6 +86,11 @@ under `x86sim.slice`: its memory counts toward `X86SIM_TOTAL_MEM_MAX` but never 
 one device reaching its cap cannot take Metal from the others (issue #307). Without a systemd user manager it runs
 where the boot that started it runs.
 
+A boot's upkeep of the pre-translated image ([ARCHITECTURE.md](ARCHITECTURE.md#pre-translation-toolslauncher-x86sim-aot))
+also runs in a scope of its own, `x86sim-upkeep-<boot pid>.scope` under `x86sim.slice`, with the device's caps once more:
+what it takes counts toward `X86SIM_TOTAL_MEM_MAX` but not toward the device's `mem_max` and CPU quota, so while it runs
+the two together may take twice those.
+
 The device's state dir keeps its scope's name (`var/run-a64-NAME/scope`) until x86Sim stops it. A device found off with
 it still there died another way: when the user journal says the kernel's OOM killer killed processes in that scope,
 `phones_list` (`oom`) and every tool that finds the device off say when, which process, and whether the host ran out of

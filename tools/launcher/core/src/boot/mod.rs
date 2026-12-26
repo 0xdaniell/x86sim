@@ -744,9 +744,7 @@ impl Boot {
                 watches.push(std::thread::spawn(move || mtlvk::watch(&bin, Path::new(sock.strip_suffix(".sock").unwrap_or(&sock)), &p, &env, &log)));
             }
         }
-        if let Some(t) = self.aot_upkeep(&dev, &st, &prefix, &jc) {
-            watches.push(t);
-        }
+        watches.push(self.start_upkeep(&dev, &st, &prefix, &jc));
         if prefetch {
             watches.push(self.prefetch_record(&st, &dev, &jc));
         }
@@ -1273,6 +1271,30 @@ impl Boot {
         Ok(())
     }
 
+    /// `aot_upkeep` in a process of its own (`x86sim ctl boot upkeep`), in a scope beside the phone's with the same
+    /// caps. A pause freezes the phone's scope with this boot in it, and a pool freezes its members between leases
+    /// (crate::pool): in here the upkeep, put off while the phone is taken, stood still as soon as it was given back. A
+    /// runtime only pool phones boot stayed without an image after a translator update (2.3 GB of code translated by one
+    /// phone's own processes), and an update caught half-way kept the cache dir locked for every other phone.
+    fn start_upkeep(&self, dev: &Path, st: &Path, prefix: &Path, jc: &Path) -> std::thread::JoinHandle<()> {
+        let mut c = Self::upkeep_command(&self.cfg, dev, st, prefix, jc);
+        proc::end_with_us(&mut c);
+        std::thread::spawn(move || {
+            if let Err(e) = c.status() {
+                warn!(component = "aot", "no AOT upkeep for this boot: {e}");
+            }
+        })
+    }
+
+    fn upkeep_command(cfg: &Cfg, dev: &Path, st: &Path, prefix: &Path, jc: &Path) -> Command {
+        let me = crate::aot::bin();
+        let argv = [me.as_os_str(), "ctl".as_ref(), "boot".as_ref(), "upkeep".as_ref(), dev.as_ref(), st.as_ref(), prefix.as_ref(), jc.as_ref()];
+        let mut c = container::scope(&|k| cfg.var(k), &format!("x86sim-upkeep-{}", std::process::id()), &argv, false);
+        // (without the prefix, by which the phone's scope takes in what runs outside it: container::join_scope)
+        c.env_clear().envs(cfg.env.iter().filter(|(k, _)| !matches!(k.as_str(), "DPREFIX" | "A64_DPREFIX"))).stdin(Stdio::null());
+        c
+    }
+
     /// Speed 18: once the phone is idle, AOT cache upkeep (x86sim aot maintain: an image for the current placement from
     /// the chunks that are up to date, then the cleanup of what nothing uses), then the image checked against this
     /// runtime / placement / codegen (<state>/aot-status.txt, the launcher offers the rebuild). A missing image, one a
@@ -1280,7 +1302,7 @@ impl Boot {
     /// IO); X86SIM_AOT_AUTOUPDATE=1 also a partly stale one, =0 never. RAM 14: the programs running then are this
     /// runtime's residents, ranked higher for the image (hot.rs RESIDENT_WEIGHT): the union over boots. When each
     /// command may start: `upkeep_wait` (a phone taken from a pool puts it off, X86SIM_AOT_POOL_WAIT).
-    fn aot_upkeep(&self, dev: &Path, st: &Path, prefix: &Path, jc: &Path) -> Option<std::thread::JoinHandle<()>> {
+    fn aot_upkeep(cfg: &Cfg, dev: &Path, st: &Path, prefix: &Path, jc: &Path) -> Option<std::thread::JoinHandle<()>> {
         let aot = crate::aot::bin();
         if !is_exec(&aot) {
             return None;
@@ -1289,9 +1311,9 @@ impl Boot {
         if let Some(w) = crate::key::translator_mismatch() {
             warn!("NO AOT IMAGE for this phone's processes: {w}");
         }
-        let (dev, st, prefix, jc, env) = (dev.to_path_buf(), st.to_path_buf(), prefix.to_path_buf(), jc.to_path_buf(), self.cfg.env.clone());
-        let au = self.cfg.or("X86SIM_AOT_AUTOUPDATE", "translator");
-        let pool_wait = Duration::from_secs(self.cfg.or("X86SIM_AOT_POOL_WAIT", "1800").parse().unwrap_or(1800));
+        let (dev, st, prefix, jc, env) = (dev.to_path_buf(), st.to_path_buf(), prefix.to_path_buf(), jc.to_path_buf(), cfg.env.clone());
+        let au = cfg.or("X86SIM_AOT_AUTOUPDATE", "translator");
+        let pool_wait = Duration::from_secs(cfg.or("X86SIM_AOT_POOL_WAIT", "1800").parse().unwrap_or(1800));
         // this boot's phone: its launchd_sim as the launch found it (pid and start time; a reused pid is not it)
         let phone = crate::devlife::launchd_pid(&dev).and_then(ProcId::of);
         Some(std::thread::spawn(move || {
@@ -1329,17 +1351,7 @@ impl Boot {
                 // the upkeep is this boot's: `x86sim stop` ends the boot (SIGTERM), and with it the command (nice and
                 // ionice exec it: the same process), which then stops its builders and keeps what they finished for
                 // the next boot's upkeep to resume. Before, an update ran on after the stop (#592)
-                let boot = std::process::id();
-                // SAFETY: async-signal-safe libc calls between fork and exec
-                unsafe {
-                    c.pre_exec(move || {
-                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                        if libc::getppid() as u32 != boot {
-                            libc::raise(libc::SIGTERM);
-                        }
-                        Ok(())
-                    });
-                }
+                proc::end_with_us(&mut c);
                 let _ = c.env_clear().envs(&env).stdin(Stdio::null()).stdout(out.try_clone().expect("log")).stderr(out).status();
             };
             run(&["maintain"], "aot-maintain.log");
@@ -1434,6 +1446,15 @@ fn summary(st: &Path, prefix: &Path) {
         let r = |f: &str| std::fs::read_to_string(format!("/sys/fs/cgroup{cg}/{f}")).unwrap_or_default().trim().to_string();
         println!("== scope {}: memory.current={} memory.max={}", cg.rsplit('/').next().unwrap_or(""), r("memory.current"), r("memory.max"));
     }
+}
+
+/// `x86sim ctl boot upkeep DEVICE STATE PREFIX JITCACHE` (Boot::start_upkeep), until the upkeep is done
+pub fn upkeep_cli(a: &[String]) -> Result<i32> {
+    let [dev, st, prefix, jc] = a else { anyhow::bail!("x86sim ctl boot upkeep DEVICE STATE PREFIX JITCACHE") };
+    if let Some(t) = Boot::aot_upkeep(&Cfg::load(&[])?, dev.as_ref(), st.as_ref(), prefix.as_ref(), jc.as_ref()) {
+        let _ = t.join();
+    }
+    Ok(0)
 }
 
 /// `x86sim ctl boot scope [--device DIR] CMD...`: CMD in the systemd scope a boot of DIR would get (its own caps, then
@@ -1746,6 +1767,19 @@ mod tests {
         assert_eq!(live_on(end, vec![stuck]), Some(End::Own));
         assert!(t0.elapsed() < Duration::from_secs(5));
         drop(tx);
+    }
+
+    /// The boot's sweep moves every process whose environment names the phone's prefix into the phone's scope
+    /// (container::join_scope), which a pause freezes: the upkeep must not be one of them
+    #[test]
+    fn the_upkeep_stays_out_of_the_phones_scope() {
+        let (dev, st, prefix, jc) = (Path::new("/v/device-a64-x"), Path::new("/v/run-a64-x"), Path::new("/c/a64prefix-x"), Path::new("/c/jc-24B8117"));
+        let env = [("DPREFIX", "/c/a64prefix-x"), ("A64_DPREFIX", "/c/a64prefix-x"), ("A64_DEVICE", "/v/device-a64-x")].map(|(k, v)| (k.to_string(), v.to_string()));
+        // (no scope: a unit test starts none, nor sets x86sim.slice's limits)
+        let cfg = Cfg { all: [("X86SIM_IO_MAX".to_string(), "0".to_string())].into(), env: env.into() };
+        let c = Boot::upkeep_command(&cfg, dev, st, prefix, jc);
+        assert_eq!(c.get_envs().map(|(k, _)| k).collect::<Vec<_>>(), ["A64_DEVICE"]);
+        assert_eq!(c.get_args().skip(2).collect::<Vec<_>>(), ["upkeep".as_ref(), dev.as_os_str(), st.as_os_str(), prefix.as_os_str(), jc.as_os_str()]);
     }
 
     #[test]
