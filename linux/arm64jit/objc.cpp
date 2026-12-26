@@ -11,6 +11,8 @@
 //   isa mask 0x7ffffffffffff8; cache at class+0x10; HIGH_16_BIG_ADDRS (mask<<48 | buckets);
 //   bucket = {imp^class, sel}; scan decrements; no SEL_HASH_SHIFT_XOR on this build.
 #include "a64.h"
+#include "macho.h"
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -504,6 +506,86 @@ void objc_hfa_step(GuestThread &t) {
         return;
     }
     t.jit->SetSP(t.sp() - 0x40);  // a header it could not read: Apple's code from its second instruction
+}
+
+// libobjc's thread-local variables (the returned object objc_autoreleaseReturnValue leaves for its caller and the address it
+// returns to, the hot autorelease page, ...) are loads and stores next to tpidrro_el0 on a device. The simulator's build
+// calls pthread_getspecific / pthread_setspecific for each, with a constant key, through an import stub: ten calls for a
+// returned object that its caller claims, eight of which are read differently here. Both are guest code on the guest's own
+// array (emit_guest_code), so such a call reads as the load or store it does, in its own words:
+//   mov w0, #k; bl get               as  mrs x0, tpidrro_el0; ldr x0, [x0, #8k]
+//   mov w0, #k; (mov x1, v); bl set  as  mrs x0, tpidrro_el0; (mov x1, v); str x1, [x0, #8k]
+// Nothing else changes but the registers a call may change, and x0 after a set (0 before, which libobjc never reads: its
+// tls_set_direct returns nothing). Found by what the code does, not by its place: the stubs by the function they jump to,
+// a call only with exactly these words and no jump in between them, so every libobjc gets the same meaning. The others stay
+// calls, two of the ten among them: the last one in moveTLSAutoreleaseToPool is a tail call, and another path jumps into
+// the one that stores the return address in objc_autoreleaseReturnValue.
+// In the AOT image as _headerForAddress is; X86SIM_A64_OBJC_TLS=0 keeps every call in code translated live.
+namespace {
+std::unordered_map<u64, u32> g_tls_words;
+std::once_flag g_tls_once;
+// Where a branch at pc goes; 0: none, or a register's
+u64 branch_target(u64 pc) {
+    const uint32_t w = *(const uint32_t *)pc;
+    if ((w & 0x7c000000u) == 0x14000000u) return bl_target(pc);  // b, bl
+    if ((w & 0xff000000u) == 0x54000000u || (w & 0x7e000000u) == 0x34000000u)  // b.cond, cbz, cbnz
+        return pc + ((int64_t)(w >> 5 & 0x7ffff) << 45 >> 43);
+    if ((w & 0x7e000000u) == 0x36000000u) return pc + ((int64_t)(w >> 5 & 0x3fff) << 50 >> 48);  // tbz, tbnz
+    return 0;
+}
+void tls_find() {  // libobjc is mapped and bound: a block of it is being translated
+    if (const char *e = getenv("X86SIM_A64_OBJC_TLS"); e && atoi(e) == 0) return;
+    // the __text section alone: strings and method lists in the segment read as branches into a call by chance
+    u64 lo = 0, hi = 0;
+    const auto *mh = (const mach_header_64 *)g_objc_text_lo;
+    const auto *lc = (const uint8_t *)(mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++, lc += ((const load_command *)lc)->cmdsize) {
+        const auto *sg = (const segment_command_64 *)lc;
+        const auto *sc = (const section_64 *)(sg + 1);
+        for (uint32_t k = 0; sg->cmd == LC_SEGMENT_64 && k < sg->nsects; k++)
+            if (!strncmp(sc[k].sectname, "__text", sizeof sc[k].sectname)) lo = sc[k].addr, hi = lo + sc[k].size;
+    }
+    uint32_t get[64], set[64];
+    const size_t nget = emit_guest_code("_pthread_getspecific", get, 0), nset = emit_guest_code("_pthread_setspecific", set, 0);
+    u64 get_stub = 0, set_stub = 0;
+    for (u64 a = g_objc_text_lo; a + 12 <= g_objc_text_hi; a += 4) {
+        const auto *w = (const uint32_t *)a;
+        if ((w[0] & kAdrpMask) != 0x90000010u || (w[1] & kLdrMask) != 0xf9400210u || w[2] != 0xd61f0200u) continue;  // x16
+        const u64 fn = *(const u64 *)(adrp_page(a) + ldr_off(a + 4));
+        if (fn < kStubBase || fn + sizeof set > kStubBase + 3 * kStubSlot) continue;
+        if (!memcmp((const void *)fn, get, 4 * nget)) get_stub = a;
+        if (!memcmp((const void *)fn, set, 4 * nset)) set_stub = a;
+    }
+    struct Site { u64 mov, call; u32 to_mov, to_call; };
+    std::vector<Site> sites;
+    for (u64 a = lo + 8; a + 4 <= hi; a += 4) {
+        const auto *w = (const uint32_t *)a;
+        if ((*w & kBlMask) != 0x94000000u) continue;
+        const u64 to = bl_target(a);
+        if (to != get_stub && to != set_stub) continue;
+        u64 mov = a - 4;
+        if (to == set_stub && ((w[-1] & 0x3fe0001fu) == 0x12800001u ||  // mov x1, #v (or #-v, or w1); mov x1, x19 (x20, ...)
+                               ((w[-1] & 0xffe0ffffu) == 0xaa0003e1u && (w[-1] >> 16 & 31) >= 19)))
+            mov = a - 8;
+        const uint32_t m = *(const uint32_t *)mov, key = m >> 5 & 0xffff;
+        if ((m & 0x7fe0001fu) == 0x52800000u && key < 768)  // mov w0, #key (or x0)
+            sites.push_back({mov, a, 0xd53bd060u, (to == get_stub ? 0xf9400000u : 0xf9000001u) | key << 10});
+    }
+    for (u64 a = lo; a + 4 <= hi && !sites.empty(); a += 4)
+        if (const u64 to = branch_target(a)) {
+            auto it = std::lower_bound(sites.begin(), sites.end(), to, [](const Site &s, u64 t) { return s.call < t; });
+            if (it != sites.end() && to > it->mov) sites.erase(it);
+        }
+    for (const Site &s : sites) g_tls_words[s.mov] = s.to_mov, g_tls_words[s.call] = s.to_call;
+    patch_found("libobjc thread-local calls", !sites.empty());
+}
+}  // namespace
+
+std::optional<u32> objc_tls_read_code(u64 a) {
+    if (a < g_objc_text_lo || a >= g_objc_text_hi) return std::nullopt;
+    std::call_once(g_tls_once, tls_find);
+    const auto it = g_tls_words.find(a);
+    return it == g_tls_words.end() ? std::nullopt : std::optional<u32>(it->second);
 }
 
 void native_objc_configure_jit(Dynarmic::A64::UserConfig &c) {
