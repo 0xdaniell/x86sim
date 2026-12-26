@@ -71,7 +71,7 @@ Layout (little-endian), written by simfb in SFBSwapchainSwapSubmit's copy:
 simfb writes a slot other than the latest, then sets its slot seq and the header's latest/seq. A reader copies the
 latest slot and checks the slot's seq is unchanged afterwards (it only changes once nslots-1 newer frames came, or
 when the idle trim gives the slot back); the seq words are read as atomics, the check after an acquire fence.
-Fallback: the old framebuffer.bgra file ({w, h, stride, seq} + rows), which simfb still writes every 2 s.
+Fallback: the framebuffer.bgra file ({w, h, stride, seq} + rows), which simfb writes only when it has no ring.
 ```
 
 (The block above is also `ring.rs`'s header: change both with `simfb.c`.) A slot record's `age_us` is the publish
@@ -85,6 +85,10 @@ republished at most once a second (its seq and time only), for readers waiting o
 latest are given back to the system (`MADV_REMOVE` on the tmpfs range; a later write takes new zeroed pages). Their
 slot records' seq is set to 0 first, so a reader still on one of them sees it rewritten instead of taking zeroed rows.
 A still screen costs one frame of shared memory per display.
+
+**Timers.** simfb's two checks run only while they have work: the one for held presents (every 100 ms) while a display
+holds one, the idle trim's (every half of `SIMFB_RING_IDLE_MS`) until every display's slots are given back. A still
+screen wakes nothing here.
 
 **Watchdog copies.** A present whose GPU work has not completed after 1 s is copied anyway (statistics: watchdog);
 once that work completes, simfb copies the same present again if it is still the display's newest, so the ring does
@@ -105,7 +109,10 @@ polling for a version-1 ring), so nothing wakes while the screen is still.
 The ring is recreated by each boot's simfb (a new file per process, renamed into place, so readers of an older ring
 see its inode go away); the boot deletes the old file first so a stale frame is never taken for the new boot's.
 
-## framebuffer.bgra (legacy)
+## framebuffer.bgra (no ring)
 
 `$SIMFB_OUT` (default `$HOME/framebuffer.bgra`, i.e. `<device>/data/framebuffer.bgra` for backboardd): 16-byte header
-`{u32 w, h, stride, seq}` + BGRA rows, written at most every 2 s. Kept for tools that predate the ring.
+`{u32 w, h, stride, seq}` + BGRA rows. Written, for every published frame of the first display, only when simfb could
+not make its ring; the command-line readers take it, up to 10 s old, when the ring has no frame (`ring.rs`
+`latest_frame`). With a ring there is no such file: a tool of your own reads the ring, or a picture from
+`x86sim screenshot`.

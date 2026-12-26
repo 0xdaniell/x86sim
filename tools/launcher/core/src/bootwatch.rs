@@ -274,15 +274,10 @@ pub fn guard(dev: &Path, st: &Path, prefix: &Path, at_home: impl FnOnce()) {
         }
     }
     tracing::warn!("{}: boot stalled ({why}): restarting it once (diagnostics in {})", inst.name, out.display());
-    let aot = crate::aot::bin();
     let ph = dev.file_name().unwrap_or_default().to_string_lossy();
-    let unit = format!("--unit=x86sim-bootwatch-{}-{now}", ph.strip_prefix("device-a64-").unwrap_or(&ph));
-    let mut c = std::process::Command::new("systemd-run");
-    c.args(["--user", "--quiet", "--scope", &unit]).arg(&aot).arg("aot");
-    if !crate::sim::user_systemd() {
-        c = crate::aot::tool("aot");
-    }
-    c.arg("--device").arg(dev).args(["sim", "restart"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let unit = format!("x86sim-bootwatch-{}-{now}", ph.strip_prefix("device-a64-").unwrap_or(&ph));
+    let mut c = crate::sim::own_scope(Some(&unit));
+    c.args(["aot", "--device"]).arg(dev).args(["sim", "restart"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let _ = crate::boot::proc::spawn_detached(&mut c, true, false);
 }
 

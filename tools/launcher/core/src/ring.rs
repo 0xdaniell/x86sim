@@ -1,7 +1,8 @@
 //! Reader for host/simfb's shared-memory frame ring (<rundir>/x86sim-<device>-simfb.ring, linked as $SIMFB_RING_LINUX;
 //! layout: docs/protocols/SIMFB.md and host/simfb/simfb.c). Frames are BGRA; `latest` copies the newest slot and checks
 //! its seq afterwards (torn read -> None). `wait` sleeps on the header's seq word with a futex (version-2 rings). The
-//! fallback is the framebuffer.bgra dump ({w, h, stride, seq} u32 + rows) simfb writes every 2 s ([`latest_frame`]).
+//! fallback is the framebuffer.bgra dump ({w, h, stride, seq} u32 + rows) simfb writes when it could not make its ring
+//! ([`latest_frame`]).
 //!
 //! The seq words simfb writes while a reader copies (the header's seq and latest, a slot record's seq) are read as
 //! atomics, the slot's seq again after an acquire fence once its pixels are copied (a seqlock): read as plain bytes of
@@ -478,8 +479,8 @@ pub fn default_path() -> PathBuf {
     std::env::var_os("SIMFB_RING_LINUX").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/dev/shm/x86sim-a64-simfb.ring"))
 }
 
-/// The ring's newest frame, else the old framebuffer.bgra dump ({w, h, stride, seq} u32 +
-/// BGRA rows, which simfb still writes every 2 s) if written in the last 10 s (an old dump is a dead sim's, or another
+/// The ring's newest frame, else the framebuffer.bgra dump ({w, h, stride, seq} u32 + BGRA rows, which simfb writes
+/// only when it could not make its ring) if written in the last 10 s (an old dump is a dead sim's, or another
 /// device's); None if neither. A frame from the dump has t_ns 0.
 pub fn latest_frame(ring: &Path, dump: &Path) -> Option<Frame> {
     if let Some(f) = Ring::new(ring).latest() {

@@ -167,14 +167,24 @@ Upkeep is incremental. 90 s after a boot, once the phone is idle (its scope used
 5 min more), the boot runs `x86sim aot maintain` (an image
 for the current placement assembled from the chunks that are up to date, then the cleanup of images, chunks and
 per-process caches nothing uses any more) and `x86sim aot status`, which notes in `$ST/aot-status.txt` how many chunks
-need rebuilding. After a translator update (chunks stale for a new codegen, new code flags or other host CPU features) or with no image, `x86sim aot update` runs
-right away, so headless phones (MCP, CLI, no launcher) do not run without one; `X86SIM_AOT_AUTOUPDATE=1` does that for a partly stale
-image too, `=0` never. A phone taken from a pool (`x86sim pool take`, MCP phone_take) or being reset puts this off
+need rebuilding. `x86sim aot update --if-due` then runs right away, so headless phones (MCP, CLI, no launcher) do not run
+without an image, when the status says `rebuild due`: there is no image for the installed translator, it holds far fewer
+chunks than planned, or it lacks one in a hundred or more of the trained blocks. It lacks those of the chunks a translator
+update (a new codegen, new code flags, other host CPU features) made stale, and those a stopped update built and did not
+assemble. The libsystem stubs, which every process calls, and the phone's own apps count however few blocks they hold. An
+update writes the whole image again however little changes (3.8 GB for iOS 27.2), and running processes keep the old one
+mapped, so less than that is left, and translated live in every process that uses it, until an update runs for another
+reason: by hand, the hub's, or after the next translator update. In one iOS 27.2 cache half of the chunks, the smallest,
+hold less than that together. The update asks again once it holds the cache dir's lock: of phones booted together the
+first builds, and the others leave its image as it is, or go on where the first was stopped.
+`X86SIM_AOT_AUTOUPDATE=1` updates a partly stale image too, `=0` never. A phone taken from a pool (`x86sim pool take`, MCP phone_take) or being reset puts this off
 while it is, also when it is taken during the wait for the quiet moment: a test run goes quiet between its targets and
 while apps install, and the idle check alone landed the upkeep there. That wait is bounded (`X86SIM_AOT_POOL_WAIT`,
 1800 s by default for all of a boot's commands, `0` none), and once it runs out the upkeep still starts at the next
 quiet moment, not at once; the update after the check waits the same way if the phone is taken then. A phone only held (the hub's Start and MCP `sim_start` hold it for 30
-min, used or not; docs/LIMITS.md) is not put off. A boot whose phone stopped meanwhile (its launchd_sim, by pid and
+min, used or not; docs/LIMITS.md) is not put off. The upkeep is a process of the boot in a systemd scope of its own
+(`x86sim ctl boot upkeep`, `x86sim-upkeep-<boot pid>.scope`, the phone's caps): a pause freezes the phone's scope and the
+boot in it, and a pool freezes its members while they are free, so it runs then, on a phone that is frozen. A boot whose phone stopped meanwhile (its launchd_sim, by pid and
 start time) leaves the upkeep to the next boot, and `x86sim stop` ends a command it runs (it gets SIGTERM when the
 boot ends: an update then stops its builders and keeps what they finished, which the next boot's resumes). Only stale chunks are rebuilt, each
 into its own slot; a library chunk that finds no room (colder than every chunk in the slab, such as one evicted before a
@@ -239,7 +249,8 @@ every change to what a key holds.
 4. runs `x86sim ctl boot inner` inside a systemd scope (`boot/container.rs`: IO cap, memory cap
    `X86SIM_MEM_MAX`, CPU cap `X86SIM_CPU_QUOTA`, under `x86sim.slice`: docs/LIMITS.md; without a systemd user manager, uncapped and outside any scope), which moves this phone's Darling processes into the scope and runs `darling shell` with
    `host/simhost/simhost`, which execs the runtime's `launchd_sim` with the device's environment;
-5. watches the phone: it restarts its mtlvk if it goes, checks the AOT image once the phone is idle, records the
+5. watches the phone: it restarts its mtlvk if it goes, checks the AOT image once the phone is idle (in a process and
+   scope of its own, [Pre-translation](#pre-translation-toolslauncher-x86sim-aot)), records the
    page-cache ranges for the next boot's prefetch (core `services/prefetch.rs`: the next boot reads the early ones in
    first-touch order, less what is in the page cache already), and restarts a boot that stalls before home (core
    bootwatch.rs). On a loaded host, or while the phone waits on its scope's disk cap (its `io.pressure`), its clocks
@@ -247,7 +258,8 @@ every change to what a key holds.
    watchdog then.
 
 Darling's own macOS launchd jobs that the simulator never needs at load start on demand (usernoted, the macOS
-locationd, launchservicesd, securityd, aslmanager, diskarbitrationd) or not at all (eventmonitor, settingsd);
+locationd, launchservicesd, securityd, aslmanager, diskarbitrationd, and the macOS mediaremoted: macOS apps in the
+desktop's media controls; simulated apps use the runtime's own) or not at all (eventmonitor, settingsd);
 `A64_HOST_DAEMONS=all` keeps every job as installed. A device whose runtime does not take its model (the runtime
 profile's `unsupportedDeviceTypes` / `restrictedToDeviceTypes`, e.g. the iPhone Duo on iOS 27.2, or a runtime older than
 the device type's `minRuntimeVersion`, kept as `min` in devicetypes-a64.json: the Duo on iOS 26.5) is "unavailable", as
@@ -381,8 +393,10 @@ state; those of processes that ended are removed every 60 s). An app is killed o
 role, RunningBoard's state as the openurl job reports it) and never while it is visible or was in front at the last
 touch. While more than half of the host's memory is available and the phone uses less than half of its cap
 (`X86SIM_MEM_MAX`; all phones of theirs, `X86SIM_TOTAL_MEM_MAX`), background apps and idle daemons stay
-`X86SIM_JETSAM_IDLE_HOT` (10 min) instead of 30-90 s, so going back to an app resumes it; once memory gets short, the
-short grace times apply at the next sweep. An app going to the background also raises the simulator's memory warning.
+`X86SIM_JETSAM_IDLE_HOT` (10 min) instead of 30-90 s, so going back to an app resumes it. Once under 40 % of the host's
+memory is available, or over 60 % of a cap used, the short grace times apply at the next sweep, until both are back at
+half: with one line for both ways, a host that sits at about half free had every phone end its idle daemons at each
+small change. An app going to the background also raises the simulator's memory warning.
 Daemons every app launch talks to get a longer grace, as do all daemons while an app is in front; something relaunched
 right after a kill doubles its
 grace each time. While an `x86sim test` run holds a device (a shared lock on its `tmp/x86sim-xctest`), the test and
@@ -394,8 +408,9 @@ widget renderer runs as an app and is not taken for the app in front; the Live A
 
 Other memory measures: the frame ring's idle trim and skipped repeated frames (below), the translator's file trim and
 shared AOT image pages (above), pool devices
-opting in to kernel same-page merging (`PR_SET_MEMORY_MERGE`; [USAGE.md](USAGE.md#device-pool)), and the per-device
-memory cap `X86SIM_MEM_MAX` of the boot's systemd scope.
+opting in to kernel same-page merging (`PR_SET_MEMORY_MERGE`; [USAGE.md](USAGE.md#device-pool)), the freed heap of a
+boot, the hub and an MCP server going back to the system at once (`boot::proc::free_to_system`; mtlvk's own is in
+[METAL.md](METAL.md)), and the per-device memory cap `X86SIM_MEM_MAX` of the boot's systemd scope.
 
 ## Display: simfb and the frame ring
 

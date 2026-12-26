@@ -386,6 +386,9 @@ pub struct ChunkStatus {
     pub bytes: u64,
     pub slot_mb: f64,
     pub feature: Option<String>,
+    /// built, but not in the image on disk: the update that built it stopped before it assembled one
+    #[serde(skip)]
+    pub built_since: bool,
 }
 
 /// `x86sim aot status --json`: the pre-translated image of a runtime and its chunks
@@ -465,6 +468,7 @@ pub fn shipped_texts(p: &Paths, cache: &Cache) -> Vec<(String, u64, u64)> {
 /// of the image key recorded in `<image key>.stubs`.
 pub(crate) const STUB_BASE: u64 = crate::placement::HI;
 const STUB_SLOT: u64 = 0x4_0000;
+const STUB_CHUNKS: &str = "x86sim-stubs/";
 fn stub_sources(p: &Paths, uuid: &str) -> Vec<discover::Source> {
     let image = key::image_name(uuid, key::build_id(&p.placement()));
     let mut hash = std::fs::read_to_string(p.jc.join(image.replace(".aot", ".stubs"))).unwrap_or_default();
@@ -495,7 +499,7 @@ fn stub_sources(p: &Paths, uuid: &str) -> Vec<discover::Source> {
         .enumerate()
         .map(|(i, n)| {
             let addr = STUB_BASE + i as u64 * STUB_SLOT;
-            discover::Source { name: format!("x86sim-stubs/{n}.dylib"), kind: Kind::Placed, ident: hash.to_string(), addr, ranges: vec![(addr, addr + STUB_SLOT)], code_bytes: STUB_SLOT }
+            discover::Source { name: format!("{STUB_CHUNKS}{n}.dylib"), kind: Kind::Placed, ident: hash.to_string(), addr, ranges: vec![(addr, addr + STUB_SLOT)], code_bytes: STUB_SLOT }
         })
         .collect()
 }
@@ -891,6 +895,8 @@ impl Plan {
             st.process_room_mb = process_room_mb(st.image_mb);
             st.room_low = st.process_room_mb < FULL_LIVE_ROOM_MB;
         }
+        let image = m.image.as_ref().filter(|i| st.image_present && i.file == self.image_name);
+        let built_since = |r: &ChunkRec| image.is_some_and(|i| r.built_at > i.built_at);
         for c in &self.chunks {
             if c.want == 0 {
                 st.dropped += 1;
@@ -919,10 +925,11 @@ impl Plan {
                 bytes: rec.map(|r| r.bytes).unwrap_or(0),
                 slot_mb: rec.map(|r| r.slot_size).unwrap_or(c.want) as f64 / 1048576.0,
                 feature: c.feature.clone(),
+                built_since: rec.is_some_and(|r| r.key == c.key && r.file.is_some() && built_since(r)),
             });
         }
         st.total = st.chunks.len();
-        st.image_chunks = m.image.as_ref().filter(|i| st.image_present && i.file == self.image_name).map(|i| i.chunks).unwrap_or(0);
+        st.image_chunks = image.map(|i| i.chunks).unwrap_or(0);
         // chunks with real training (32+ hot blocks, as chunk_state counts an empty build a fault) are expected in the
         // image, except those an up-to-date build left out on purpose (evicted past the room limit, empty); the rest
         // are rightly empty and have no file
@@ -941,16 +948,47 @@ impl Plan {
         // and only if the installed translator keys images as this program names them: a translator from before the host
         // CPU features went into the key (a663a2dd) never found the image every app install re-keyed, while this said
         // "current" (2026-12-01: no process of any phone booted from main mapped an image)
-        st.image_current = st.image_present
-            && st.translator_mismatch.is_none()
+        st.image_current = st.translator_mismatch.is_none()
             && st.stale == 0
             && st.missing == 0
-            && m.image.as_ref().is_some_and(|i| i.file == self.image_name && i.chunks == recs.len() && recs.iter().all(|r| r.built_at <= i.built_at));
+            && image.is_some_and(|i| i.chunks == recs.len())
+            && !recs.iter().any(|r| built_since(r));
         st
     }
 
     fn built_records<'a>(&self, m: &'a Manifest) -> Vec<&'a ChunkRec> {
         self.chunks.iter().filter(|c| c.want > 0).filter_map(|c| m.chunks.get(&c.src.name).filter(|r| r.key == c.key && r.file.is_some())).collect()
+    }
+}
+
+/// `x86sim aot status` prints this and `Status::rebuild_due`'s reason on a line of its own: the boot looks for it
+pub const REBUILD_DUE: &str = "rebuild due: ";
+
+impl Status {
+    /// Why a boot rebuilds the image by itself (docs/ARCHITECTURE.md, Pre-translation); None: it leaves it as it is.
+    /// An update writes the whole image again however little it changes (3.8 GB for iOS 27.2, and running processes keep
+    /// the old copy mapped), so what the image lacks counts by the trained blocks it holds, from one in a hundred on.
+    /// One chunk of an older translator was enough before, and every library that comes back into the plan has one, its
+    /// old record: on 2026-12-26 boots rewrote the image four times in half an hour, for 0.33% of the blocks and less.
+    pub fn rebuild_due(&self) -> Option<String> {
+        if !self.image_present {
+            return Some("no image for this translator and placement table".into());
+        }
+        if self.coverage_low.is_some() {
+            return Some(format!("the image holds {} of {} chunks", self.image_chunks, self.total));
+        }
+        // what a translator update made stale, and what an update that was then stopped had built of it (the biggest
+        // chunks first: by the ones still stale alone, no boot would finish an update stopped near its end)
+        let old = |c: &ChunkStatus| c.state == "stale" && c.reasons.iter().any(|r| r.starts_with("translator update"));
+        let lacks: Vec<&ChunkStatus> = self.chunks.iter().filter(|c| c.built_since || old(c)).collect();
+        // few blocks that matter all the same: every process calls the stubs (stub_sources), and no other phone's
+        // update builds this phone's apps
+        if let Some(c) = lacks.iter().find(|c| c.kind == Kind::App || c.name.starts_with(STUB_CHUNKS)) {
+            return Some(format!("the image lacks {}", c.name));
+        }
+        let lacking: usize = lacks.iter().map(|c| c.hot_blocks).sum();
+        let all: usize = self.chunks.iter().map(|c| c.hot_blocks).sum();
+        (lacking > 0 && lacking * 100 >= all).then(|| format!("the image lacks {lacking} of {all} trained blocks (from an older translator, or a stopped update)"))
     }
 }
 
@@ -1079,12 +1117,14 @@ pub struct BuildOpts {
     /// AOT cache 1: build nothing, assemble the image for the current placement from the chunks that are up to date
     /// (seconds: brings back an image after its key changed without one, e.g. a placement edit)
     pub assemble_only: bool,
+    /// a boot's update: build only if `Status::rebuild_due` says so once the cache dir's lock is held
+    pub if_due: bool,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
         let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-        BuildOpts { workers: (n / 2).max(1), full: false, measure: false, cancel: Arc::new(AtomicBool::new(false)), only: None, force: false, assemble_only: false }
+        BuildOpts { workers: (n / 2).max(1), full: false, measure: false, cancel: Arc::new(AtomicBool::new(false)), only: None, force: false, assemble_only: false, if_due: false }
     }
 }
 
@@ -1122,10 +1162,33 @@ pub fn build(p: &Paths, cfg: &Config, opts: &BuildOpts, on_progress: &mut dyn Fn
         bail!("{why}");
     }
     let _lock = Lock::acquire(&jc_lock_path(p), "the AOT cache")?;
-    let without = if opts.measure { None } else { crate::appcache::without_apps(p, cfg, |sp| build_locked(sp, cfg, opts, on_progress))? };
+    let mut first = None;
+    if opts.if_due {
+        // the check that asked for this update ran without the lock: phones booted together all found the same image
+        // stale, and each wrote it again after the first had done the work
+        let pl = plan(p, cfg)?;
+        let st = pl.status(p);
+        let Some(why) = st.rebuild_due() else {
+            let message = format!("image {} is good for this translator, left as it is ({} chunks wait for the next update)", st.image, st.stale + st.missing);
+            let r = Progress { state: "done".into(), message, chunks_skipped: st.total, workers: opts.workers, pid: std::process::id(), updated: crate::now_s(), ..Default::default() };
+            on_progress(&r);
+            return Ok(r);
+        };
+        eprintln!("x86sim-aot: {REBUILD_DUE}{why}");
+        first = Some(pl);
+    }
+    let without = if opts.measure {
+        None
+    } else {
+        crate::appcache::without_apps(p, cfg, |sp| {
+            // (another table: another plan)
+            first = None;
+            build_locked(sp, cfg, opts, on_progress)
+        })?
+    };
     let r = match without {
         Some(r) => r,
-        None => build_locked(p, cfg, opts, on_progress)?,
+        None => build_with_plan(p, cfg, opts, first, on_progress)?,
     };
     // AOT cache 1: every finished update collects what no image, placement or phone uses any more (appcache.rs)
     if r.state == "done" && !opts.measure && !p.is_staged() {
@@ -2878,7 +2941,7 @@ mod tests {
     #[test]
     fn a_key_changed_by_the_translator_alone_reads_as_a_translator_update() {
         // same file, address and codegen, another key: the translator's flags or the host CPU features changed (as
-        // every chunk did with a663a2dd). The boot rebuilds on "[translator update" by itself.
+        // every chunk did with a663a2dd). Status::rebuild_due looks for these words.
         let d = std::env::temp_dir().join(format!("aot-keychg-test-{}", std::process::id()));
         let p = Paths::new(&d);
         std::fs::create_dir_all(p.chunks()).unwrap();
@@ -2901,6 +2964,44 @@ mod tests {
         let (state, why) = chunk_state(&p, &m, &c);
         assert_eq!(state, "stale");
         assert!(why[0].starts_with("translator update"), "{why:?}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_boot_rebuilds_the_image_for_a_hundredth_of_its_trained_blocks() {
+        let d = std::env::temp_dir().join(format!("aot-due-test-{}", std::process::id()));
+        let p = Paths::new(&d);
+        std::fs::create_dir_all(p.chunks()).unwrap();
+        for f in [d.join("i.aot"), p.chunks().join("c.aotc")] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        // chunks as (name, their build's key: "k" is this translator's, when they were built, trained blocks) with an
+        // image assembled at 10
+        let due = |chunks: &[(&str, &str, u64, usize)]| {
+            let mut m = Manifest { image: Some(Image { file: "i.aot".into(), chunks: chunks.len(), built_at: 10, ..Default::default() }), ..Default::default() };
+            let mut pl = Plan { cfg: Config::default(), cache_uuid: String::new(), build: 0, image_name: "i.aot".into(), chunks: vec![], hot: Hot { blocks: vec![], files: 0, total: 0, live: vec![] } };
+            for &(name, key, built_at, hot) in chunks {
+                m.chunks.insert(name.into(), ChunkRec { name: name.into(), key: key.into(), ident: "u.1".into(), file: Some("c.aotc".into()), state: "built".into(), built_at, ..Default::default() });
+                let kind = if name.starts_with("Containers/") { Kind::App } else { Kind::Cache };
+                let src = Source { name: name.into(), kind, ident: "u.1".into(), addr: 0, ranges: vec![], code_bytes: 0 };
+                let rank = if name == "live" { hot::LIVE_RANK } else { 1 };
+                pl.chunks.push(PlanChunk { key: "k".into(), src, hot: vec![(0, rank); hot], est_hot: 0, est_full: 0, want: 1 << 20, feature: None, placed_path: None, foreign: false });
+            }
+            write_json(&p.manifest(), &m).unwrap();
+            pl.status(&p).rebuild_due()
+        };
+        assert_eq!(due(&[("a", "k", 5, 99_000), ("b", "old", 5, 900)]), None);
+        assert!(due(&[("a", "k", 5, 99_000), ("b", "old", 5, 1000)]).is_some());
+        // blocks phones translated live never do it (X86SIM_AOT_AUTOUPDATE=1 does)
+        assert_eq!(due(&[("a", "k", 5, 99_000), ("live", "k", 5, 50_000)]), None);
+        // an update stopped near its end, or while it assembled the image: what it built is not in there either
+        assert!(due(&[("a", "k", 5, 97_000), ("b", "k", 20, 2900), ("c", "old", 5, 100)]).is_some());
+        assert!(due(&[("a", "k", 5, 97_000), ("b", "k", 20, 3000)]).is_some());
+        // the libsystem stubs and this phone's apps: however few blocks they hold
+        assert!(due(&[("a", "k", 5, 99_000), ("x86sim-stubs/libsystem_platform.dylib", "old", 5, 1)]).is_some());
+        assert!(due(&[("a", "k", 5, 99_000), ("Containers/X/A.app/A", "old", 5, 1)]).is_some());
+        std::fs::remove_file(d.join("i.aot")).unwrap();
+        assert!(due(&[("a", "k", 5, 99_000)]).is_some());
         std::fs::remove_dir_all(&d).ok();
     }
 

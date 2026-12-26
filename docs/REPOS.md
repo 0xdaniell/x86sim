@@ -21,7 +21,7 @@ the x86sim fork (SSH for the ones in the first part of the table, HTTPS for the 
 | `external/darling/src/external/libunwind` | git@github.com:x86sim/darling-libunwind.git | darlinghq/darling-libunwind (`main`) | `a91da1a0` |
 | `external/darling/src/external/objc4` | git@github.com:x86sim/darling-objc4.git | darlinghq/darling-objc4 (`master`) | `1a12df76` |
 | `external/darling/src/external/sqlite` | git@github.com:x86sim/darling-sqlite.git | darlinghq/darling-sqlite (`master`) | `3472e256` |
-| `external/metal2vulkan` | git@github.com:x86sim/metal2vulkan.git | steelbrain/metal2vulkan (`master`) | `a5b0e6e5` |
+| `external/metal2vulkan` | git@github.com:x86sim/metal2vulkan.git | steelbrain/metal2vulkan (`master`) | `43e08512` |
 | `external/dynarmic` | git@github.com:x86sim/dynarmic.git | azahar-emu/dynarmic | - |
 | `external/idroid` | git@github.com:x86sim/iDroid.git | tiann/iDroid (`main`) | `d88e53e` |
 | `external/darling/src/external/foundation` | https://github.com/x86sim/darling-foundation.git | darlinghq/darling-foundation (`master`) | - |
@@ -444,6 +444,29 @@ darling-objc4 (4), darling-sqlite (4) and darling-libkqueue (3). Eleven merged w
 - darling-libkqueue: write.c keeps our EVFILT_WRITE hang-up handling without the `epoll_event_dump()` call upstream
   dropped.
 - src/CMakeLists.txt: our removal of the Classic image tests stays; upstream's `include(PipeWire)` is added.
+
+### Darling upstream sync 2026-12-26
+
+The daily sync: darling and twelve forks merged their upstreams' heads (merge commits, branches
+`t3/upstream-2026-12-26`): darling (520 commits, darlinghq `b4a9eaf95`), darling-cocotron (114), darling-swift (52),
+darling-xnu (31), darlingserver (21), darling-metal (18), darling-foundation (16), darling-corefoundation (13),
+darling-iokitd (4), darling-dyld (2), darling-libkqueue (2), darling-objc4 (2) and darling-libunwind (2). Ten merged
+without conflicts. Decisions:
+- Upstream took in several of our fixes with reworded comments (darling-xnu: RENAME_EXCL / RENAME_SWAP emulation;
+  darlingserver: COREAUDIO real-time threads, CA_CLIENT work intervals, immovable special ports, NOTE_EXITSTATUS,
+  voucher ledger billing, temporary kernel async runners, a thread entry replaced by a newer thread with its TID). Ours
+  is kept in each.
+- Not taken, ours kept: upstream's madvise (its free hints for huge pages, 5dce6631, extend the code our madvise.c
+  replaced), its interface ioctls with the new NAT64 / CLAT46 answers and IPv6 neighbour discovery settings (macOS
+  `ifconfig` warnings; ours is sockextra), posix_spawn exception ports (`posix_spawnattr_setexceptionports_np`, built
+  on upstream's port-action ticket, which ours does not use), its memory-entry copy sharing (#311: ours shares memfd
+  pieces; its `dtape_copied_range` and `hasLockedMemory` leftovers are removed) and its x86_64 auto-join answer for
+  work intervals (ours answers as arm64 macOS).
+- Taken from upstream: the launcher uses a nonroot container that answers on the prefix's socket from outside this PID
+  namespace (Flatpak) instead of starting a second one, with our `retryKernelOverlay()` kept in the start path;
+  `host_info` gives a translated ARM64 program an ARM64 host; kqchan reports a process that dies as it starts to be
+  watched.
+- darling-libxpc and darling-sqlite stay at our heads (upstream's pointers are in them).
 
 ### Non-root mode after the sync of 2026-12-25
 

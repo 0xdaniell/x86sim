@@ -1511,8 +1511,7 @@ fn shared_mtlvk(inst: &Instance, others: &[Status], gpu: &str) -> Option<PathBuf
 const SOCKADDR_PATH_MAX: usize = 104;
 
 /// Boots a phone in its own prefix / state dir / ring. `others`: the current statuses (to share a running mtlvk).
-/// A device of a pair set to go together (crate::pairs) also boots its partner when that one is off, sharing this
-/// boot's GPU helper.
+/// A device of a pair set to go together (crate::pairs) also boots its partner when that one is off.
 pub fn start(inst: &Instance, others: &[Status]) -> Result<u32> {
     start_wait(inst, others, 0)
 }
@@ -1544,20 +1543,26 @@ pub fn start_as(inst: &Instance, others: &[Status], wait_s: u64, who: &crate::qu
     // goes together gets both slots or none.
     let devs: Vec<&Path> = std::iter::once(inst.dir.as_path()).chain(partner.as_ref().map(|p| p.dir.as_path())).collect();
     crate::limits::gate(&devs, wait_s, who).with_context(|| format!("not starting {}", inst.name))?;
-    let pid = start_one(inst, others, None)?;
+    let pid = start_one(inst, others)?;
     if let Some(p) = partner {
-        let (a, b) = (load_settings(&inst.dir), load_settings(&p.dir));
-        // the same GPU wanted: the partner's boot waits for this one's helper and shares it (crate::boot
-        // A64_MTLVK_WAIT), unless this boot itself shares a running one (then the partner finds that one too)
-        let wait = (a.gpu == b.gpu && a.share_mtlvk && b.share_mtlvk && a.metal != "0").then(|| inst.state_dir.clone());
-        if let Err(e) = start_one(&p, others, wait.as_deref()) {
+        if let Err(e) = start_one(&p, others) {
             tracing::warn!(device = %inst.name, "starting {} with {}: {e:#}", p.name, inst.name);
         }
     }
     Ok(pid)
 }
 
-fn start_one(inst: &Instance, others: &[Status], mtlvk_wait: Option<&Path>) -> Result<u32> {
+/// The phone whose boot brings up the GPU helper this one is to share: of those let through before it and still starting
+/// (its pair's other device too), the first that wants the same GPU. Phones that started at the same moment found no
+/// helper running, brought up one each, and kept it for as long as they ran.
+fn helper_starter(inst: &Instance, s: &BootSettings) -> Option<Instance> {
+    crate::limits::starting_before(&inst.dir).iter().map(|d| load(Path::new(d))).find(|o| {
+        let o = load_settings(&o.dir);
+        o.gpu == s.gpu && o.share_mtlvk && o.metal != "0"
+    })
+}
+
+fn start_one(inst: &Instance, others: &[Status]) -> Result<u32> {
     let s = load_settings(&inst.dir);
     let log_path = boot_log(inst);
     crate::boot::rotate_log(&log_path);
@@ -1575,6 +1580,8 @@ fn start_one(inst: &Instance, others: &[Status], mtlvk_wait: Option<&Path>) -> R
         .env("A64_DPREFIX", &inst.prefix)
         .env_remove("A64_RUNTIME")
         .env_remove("X86SIM_A64_JITCACHE_DIR")
+        // (set below; a stalled phone is restarted from its boot's environment, crate::bootwatch)
+        .env_remove("A64_MTLVK_WAIT")
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -1593,10 +1600,12 @@ fn start_one(inst: &Instance, others: &[Status], mtlvk_wait: Option<&Path>) -> R
         cmd.env("SIMFB_RING_LINUX", format!("/dev/shm/{}", ring.file_name().unwrap_or_default().to_string_lossy()));
     }
     if s.share_mtlvk && s.metal != "0" {
+        // (looked up first: a phone that ends its start meanwhile has its helper up, which shared_mtlvk then finds)
+        let starter = helper_starter(inst, &s);
         if let Some(sock) = shared_mtlvk(inst, others, &s.gpu) {
             cmd.env("A64_MTLVK_SOCKET", sock);
-        } else if let Some(w) = mtlvk_wait {
-            cmd.env("A64_MTLVK_WAIT", std::fs::canonicalize(w).unwrap_or_else(|_| w.to_path_buf()));
+        } else if let Some(o) = starter {
+            cmd.env("A64_MTLVK_WAIT", std::fs::canonicalize(&o.state_dir).unwrap_or(o.state_dir));
         }
     }
     let mut child = cmd.spawn().context("starting x86sim ctl boot")?;
