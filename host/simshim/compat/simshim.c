@@ -1164,6 +1164,59 @@ __attribute__((constructor)) static void shim_mvk_setup(void)
 	setenv("MVK_CONFIG_USE_MTLHEAP", "0", 0);
 }
 
+// When a drawable was shown: a device's CAMetalDrawable has addPresentedHandler:, presentedTime and
+// presentAfterMinimumDuration:, the simulator's has none of them (a device build's MoltenVK adds a handler to every frame:
+// "unrecognized selector"). The handlers run one frame of 60 Hz after they were added, with that time: apps add them
+// right before they present.
+static char shim_drw_key;
+static double shim_drw_time(id self, SEL sel)
+{
+	(void) sel;
+	CFNumberRef n = (CFNumberRef) objc_getAssociatedObject(self, &shim_drw_key);
+	double t = 0;
+	if (n)
+		CFNumberGetValue(n, kCFNumberDoubleType, &t);
+	return t;
+}
+static void shim_drw_handler(id self, SEL sel, void (^handler)(id))
+{
+	(void) sel;
+	if (!handler)
+		return;
+	void (^kept)(id) = Block_copy(handler);
+	CFRetain((CFTypeRef) self);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 60), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+		double now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;   // CACurrentMediaTime()
+		CFNumberRef n = CFNumberCreate(NULL, kCFNumberDoubleType, &now);
+		objc_setAssociatedObject(self, &shim_drw_key, (id) n, OBJC_ASSOCIATION_RETAIN);
+		CFRelease(n);
+		kept(self);
+		Block_release(kept);
+		CFRelease((CFTypeRef) self);
+	});
+}
+static void shim_drw_after(id self, SEL sel, double duration)
+{
+	(void) sel; (void) duration;
+	((void (*)(id, SEL)) objc_msgSend)(self, sel_registerName("present"));
+}
+static bool shim_drw_done;
+static void shim_drw_added(const struct mach_header* mh, intptr_t slide)
+{
+	(void) mh; (void) slide;
+	Class c = __atomic_load_n(&shim_drw_done, __ATOMIC_ACQUIRE) ? Nil : objc_getClass("CAMetalDrawable");
+	if (!c || __atomic_exchange_n(&shim_drw_done, true, __ATOMIC_ACQ_REL))
+		return;
+	// class_addMethod leaves a method the class has alone
+	class_addMethod(c, sel_registerName("addPresentedHandler:"), (IMP) shim_drw_handler, "v24@0:8@?16");
+	class_addMethod(c, sel_registerName("presentedTime"), (IMP) shim_drw_time, "d16@0:8");
+	class_addMethod(c, sel_registerName("presentAfterMinimumDuration:"), (IMP) shim_drw_after, "v24@0:8d16");
+}
+__attribute__((constructor)) static void shim_drw_setup(void)
+{
+	_dyld_register_func_for_add_image(shim_drw_added);
+}
+
 // The device's limits (docs/METAL.md, "Device limits"; off by default). MTLSimDriver's MTLSimDevice answers fixed
 // limits whatever the host can do: maxBufferLength 256 MB (`mov w0, #0x10000000`), recommendedMaxWorkingSetSize 0 (not
 // forwarded from the host), featureProfile 1, whose limits table gives maxTotalComputeThreadsPerThreadgroup 512, and
@@ -1369,6 +1422,8 @@ static void* shim_metal_dlopen(const char* path, int mode)
 		shim_mtllim_added(NULL, 0);
 	if (h && !__atomic_load_n(&shim_fmt_done, __ATOMIC_ACQUIRE))
 		shim_fmt_added(NULL, 0);
+	if (h && !__atomic_load_n(&shim_drw_done, __ATOMIC_ACQUIRE))
+		shim_drw_added(NULL, 0);
 #if TARGET_OS_IOS
 	if (h && !__atomic_load_n(&shim_seg_done, __ATOMIC_ACQUIRE))
 		shim_seg_added(NULL, 0);
