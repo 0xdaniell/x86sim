@@ -502,7 +502,8 @@ that GPU. Details: [METAL.md](METAL.md).
 IOSurfaces shared between processes (CoreAnimation layers, video, WebKit) are served on a Mac by CoreSimulator's
 SimRenderServer as `com.apple.IOSurface.Remote`. `host/iosurfaced` implements that service inside the simulator;
 surfaces are shared anonymous memory (memfds in darlingserver) handed out as `xpc_shmem`
-([protocols/IOSURFACE.md](protocols/IOSURFACE.md)).
+([protocols/IOSURFACE.md](protocols/IOSURFACE.md)). libsimshim answers the two requests backboardd would make for every
+frame without changing anything, a repeated lookup and the removal of an attachment that is not there, in the process.
 
 ## Network: mdnsresponder and netconfig
 
