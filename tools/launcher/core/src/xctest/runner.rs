@@ -120,7 +120,7 @@ impl Recorder {
             if !(lifetime == "keepAlways" || (lifetime != "keepNever" && t.result == "failed")) {
                 continue;
             }
-            let dst = base.join(format!("{}.{}", t.short_class(), t.name)).join("Screen_Recording.mp4");
+            let dst = super::free_path(&base.join(format!("{}.{}", t.short_class(), t.name)), "Screen_Recording", ".mp4");
             let _ = std::fs::create_dir_all(dst.parent().unwrap());
             if super::move_file(&mp4, &dst).is_ok() {
                 t.attachments.push(Attachment {
