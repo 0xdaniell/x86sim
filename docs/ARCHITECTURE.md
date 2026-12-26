@@ -407,10 +407,10 @@ widget renderer runs as an app and is not taken for the app in front; the Live A
 `X86SIM_JETSAM_*` variables listed in `core/src/services/jetsam.rs`. `X86SIM_JETSAM=0` turns it off.
 
 Other memory measures: the frame ring's idle trim and skipped repeated frames (below), the translator's file trim and
-shared AOT image pages (above), pool devices
-opting in to kernel same-page merging (`PR_SET_MEMORY_MERGE`; [USAGE.md](USAGE.md#device-pool)), the freed heap of a
-boot, the hub and an MCP server going back to the system at once (`boot::proc::free_to_system`; mtlvk's own is in
-[METAL.md](METAL.md)), and the per-device memory cap `X86SIM_MEM_MAX` of the boot's systemd scope.
+shared AOT image pages (above), every simulator device's boot opting in to kernel same-page merging where KSM is on
+(`PR_SET_MEMORY_MERGE`; [USAGE.md](USAGE.md#device-pool)), the freed heap of a boot, the hub and an MCP server going
+back to the system at once (`boot::proc::free_to_system`; mtlvk's own is in [METAL.md](METAL.md)), and the per-device
+memory cap `X86SIM_MEM_MAX` of the boot's systemd scope.
 
 ## Display: simfb and the frame ring
 
