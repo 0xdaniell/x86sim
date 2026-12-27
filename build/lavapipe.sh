@@ -25,8 +25,8 @@
 # loader of the build machine, for a computer that has none), dest/LICENSE, dest/VERSION.
 set -e
 X=$(cd "$(dirname "$0")/.." && pwd)
-MESA_VER=${MESA_VER:-26.2.8}
-MESA_SHA=${MESA_SHA:-58878dbad3a4bf7ec29639f5db8e2905631a52169729282a2f2614adf3cecbcf}
+MESA_VER=${MESA_VER:-26.3.3}
+MESA_SHA=${MESA_SHA:-36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025}
 MESA_URL=https://archive.mesa3d.org/mesa-$MESA_VER.tar.xz
 DEST=${1:-$X/linux/mtlvk/target/lavapipe}
 DL=${LAVAPIPE_DL:-$(dirname "$DEST")/lavapipe-build}
