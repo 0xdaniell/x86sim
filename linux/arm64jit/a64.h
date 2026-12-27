@@ -5,6 +5,7 @@
 // a64_host_main(). Guest and host share one identity-mapped address space: guest pointer == host pointer.
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <atomic>
 #include <optional>
+#include <immintrin.h>
 #include <dynarmic/interface/A64/a64.h>
 #include <dynarmic/interface/A64/config.h>
 #include <dynarmic/interface/exclusive_monitor.h>
@@ -137,17 +139,29 @@ struct GuestThread final : Dynarmic::A64::UserCallbacks {
     static constexpr u64 kTbi = 0x00ffffffffffffffull;
     template <typename T> static T rd(u64 a) { T v; __builtin_memcpy(&v, (void *)(a & kTbi), sizeof v); return v; }
     template <typename T> static void wr(u64 a, T v) { __builtin_memcpy((void *)(a & kTbi), &v, sizeof v); }
+    // 16 bytes in one access, as the translated code does them (dynarmic's STP_LDP_gen): as two registers' worth the compiler
+    // makes two of 8. The empty asm keeps the value in its one register.
+    static Dynarmic::A64::Vector rd16(u64 a) {
+        __m128i q = _mm_loadu_si128((const __m128i *)(a & kTbi));
+        asm volatile("" : "+x"(q));
+        return std::bit_cast<Dynarmic::A64::Vector>(q);
+    }
+    static void wr16(u64 a, Dynarmic::A64::Vector v) {
+        __m128i q = std::bit_cast<__m128i>(v);
+        asm volatile("" : "+x"(q));
+        _mm_storeu_si128((__m128i *)(a & kTbi), q);
+    }
     std::optional<uint32_t> MemoryReadCode(u64 a) override;
     uint8_t MemoryRead8(u64 a) override { return rd<uint8_t>(a); }
     uint16_t MemoryRead16(u64 a) override { return rd<uint16_t>(a); }
     uint32_t MemoryRead32(u64 a) override { return rd<uint32_t>(a); }
     u64 MemoryRead64(u64 a) override { return rd<u64>(a); }
-    Dynarmic::A64::Vector MemoryRead128(u64 a) override { return rd<Dynarmic::A64::Vector>(a); }
+    Dynarmic::A64::Vector MemoryRead128(u64 a) override { return rd16(a); }
     void MemoryWrite8(u64 a, uint8_t v) override { wr(a, v); }
     void MemoryWrite16(u64 a, uint16_t v) override { wr(a, v); }
     void MemoryWrite32(u64 a, uint32_t v) override { wr(a, v); }
     void MemoryWrite64(u64 a, u64 v) override { wr(a, v); }
-    void MemoryWrite128(u64 a, Dynarmic::A64::Vector v) override { wr(a, v); }
+    void MemoryWrite128(u64 a, Dynarmic::A64::Vector v) override { wr16(a, v); }
     bool MemoryWriteExclusive8(u64 a, uint8_t v, uint8_t e) override { return __atomic_compare_exchange_n((uint8_t *)(a & kTbi), &e, v, false, 5, 5); }
     bool MemoryWriteExclusive16(u64 a, uint16_t v, uint16_t e) override { return __atomic_compare_exchange_n((uint16_t *)(a & kTbi), &e, v, false, 5, 5); }
     bool MemoryWriteExclusive32(u64 a, uint32_t v, uint32_t e) override { return __atomic_compare_exchange_n((uint32_t *)(a & kTbi), &e, v, false, 5, 5); }

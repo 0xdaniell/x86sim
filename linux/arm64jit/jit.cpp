@@ -770,12 +770,12 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
         if (v < lo || v >= hi) return std::nullopt;
         return v;
     }
-    Dynarmic::A64::Vector MemoryRead128(u64 a) override { return GuestThread::rd<Dynarmic::A64::Vector>(a); }
+    Dynarmic::A64::Vector MemoryRead128(u64 a) override { return GuestThread::rd16(a); }
     void MemoryWrite8(u64 a, uint8_t v) override { GuestThread::wr(a, v); }
     void MemoryWrite16(u64 a, uint16_t v) override { GuestThread::wr(a, v); }
     void MemoryWrite32(u64 a, uint32_t v) override { GuestThread::wr(a, v); }
     void MemoryWrite64(u64 a, u64 v) override { GuestThread::wr(a, v); }
-    void MemoryWrite128(u64 a, Dynarmic::A64::Vector v) override { GuestThread::wr(a, v); }
+    void MemoryWrite128(u64 a, Dynarmic::A64::Vector v) override { GuestThread::wr16(a, v); }
     bool MemoryWriteExclusive8(u64 a, uint8_t v, uint8_t e) override { return T().MemoryWriteExclusive8(a, v, e); }
     bool MemoryWriteExclusive16(u64 a, uint16_t v, uint16_t e) override { return T().MemoryWriteExclusive16(a, v, e); }
     bool MemoryWriteExclusive32(u64 a, uint32_t v, uint32_t e) override { return T().MemoryWriteExclusive32(a, v, e); }
