@@ -25,8 +25,8 @@ mkdir -p "$DL"
 
 IPSW_VER=3.1.741
 IPSW_SHA=${IPSW_SHA:-992a93c708861c14118ebd69c3493d2f5d0af08f57fb345839630ece3e227b20}
-SZ_VER=2604
-SZ_SHA=${SZ_SHA:-fc0327ba27e89bd086cf426dff17d77de582953cdbbc10a6576540a06853ffcd}
+SZ_VER=2606
+SZ_SHA=${SZ_SHA:-2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e}
 RCS_VER=0.29.0
 RCS_SHA=${RCS_SHA:-dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002}
 
@@ -81,7 +81,7 @@ fetch "https://github.com/blacktop/ipsw/releases/download/v$IPSW_VER/ipsw_${IPSW
 mkdir -p "$OUT/tmp-ipsw" && tar xzf "$DL/ipsw.tar.gz" -C "$OUT/tmp-ipsw" && cp "$(find "$OUT/tmp-ipsw" -name ipsw -type f | head -1)" "$S/bin/ipsw"
 cp "$(find "$OUT/tmp-ipsw" -iname 'LICENSE*' | head -1)" "$S/bin/LICENSE.ipsw" 2>/dev/null || true
 rm -rf "$OUT/tmp-ipsw"
-fetch "https://www.7-zip.org/a/7z$SZ_VER-linux-x64.tar.xz" 7z.tar.xz "$SZ_SHA"
+fetch "https://github.com/ip7z/7zip/releases/download/${SZ_VER%??}.${SZ_VER#??}/7z$SZ_VER-linux-x64.tar.xz" 7z.tar.xz "$SZ_SHA"
 mkdir -p "$OUT/tmp-7z" && tar xJf "$DL/7z.tar.xz" -C "$OUT/tmp-7z" && cp "$OUT/tmp-7z/7zz" "$S/bin/7zz" && cp "$OUT/tmp-7z/License.txt" "$S/bin/LICENSE.7zip"
 rm -rf "$OUT/tmp-7z"
 # rcodesign: ad-hoc re-signing of device builds converted for the simulator (x86sim install X.ipa, core/src/devapp.rs)
