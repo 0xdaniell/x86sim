@@ -1,8 +1,8 @@
 //! Xcode's App Intents build steps, on Linux: what appintentsmetadataprocessor (Metadata.appintents/
-//! extract.actionsdata, version.json) and appintentsnltrainingprocessor (root.ssu.yaml, nlu/<md5>.version,
-//! nlu/nlu.lzfse) write and what appshortcutstringsprocessor reports of an AppShortcuts.xcstrings, from the same
-//! inputs: the .swiftconstvalues swiftc writes (-emit-const-values -const-gather-protocols-list), the module name,
-//! bundle id, Info.plist, and Xcode's SiriSSUKitModel resources.
+//! extract.actionsdata, extract.packagedata, version.json) and appintentsnltrainingprocessor (root.ssu.yaml,
+//! nlu/<md5>.version, nlu/nlu.lzfse) write and what appshortcutstringsprocessor reports of an AppShortcuts.xcstrings,
+//! from the same inputs: the .swiftconstvalues swiftc writes (-emit-const-values -const-gather-protocols-list), the
+//! module name, bundle id, Info.plist, and Xcode's SiriSSUKitModel resources.
 //! Byte for byte Xcode 27's output; a construct not reproduced exactly is an error naming it, never guessed metadata.
 //! Platform-neutral (ship-mac uses it; App Shortcuts are trained for iOS only, as Xcode does).
 use crate::macho::{be32, be64, le32, Fat, LoadCommands, MH_MAGIC, MH_MAGIC_64};
@@ -746,7 +746,7 @@ fn auto_shortcuts(m: &Module, provider: &Value) -> Result<Vec<Value>> {
 }
 
 fn actions_data(m: &Module, xcode: &str, uts: &[(String, String)]) -> Result<Value> {
-    let unsupported = "TransientAppEntity AppIntentsPackage AppUnionValue _AssistantIntentsProvider AssistantSchemaIntent AssistantSchemaEntity \
+    let unsupported = "TransientAppEntity AppUnionValue _AssistantIntentsProvider AssistantSchemaIntent AssistantSchemaEntity \
         AssistantSchemaEnum IndexedEntity";
     for e in &m.entries {
         if let Some(p) = unsupported.split_whitespace().map(|p| format!("AppIntents.{p}")).find(|p| Module::conforms(e, p)) {
@@ -775,6 +775,25 @@ fn actions_data(m: &Module, xcode: &str, uts: &[(String, String)]) -> Result<Val
         }
     }
     Ok(data)
+}
+
+/// extract.packagedata of a module that declares an AppIntentsPackage (one at most, as Xcode): the mangled names of the
+/// packages it includes, in order
+fn package_data(m: &Module) -> Result<Option<Value>> {
+    let packages = m.of("AppIntents.AppIntentsPackage");
+    let names: Vec<String> = packages.iter().map(|e| format!("'{}'", st(e, "typeName"))).collect();
+    ensure!(packages.len() <= 1, "Each target must have only one symbol conforming to 'AppIntentsPackage', but found {}", names.join(" and "));
+    let Some(e) = packages.first() else { return Ok(None) };
+    let mut includes = vec![];
+    if let Some(p) = static_value(e, "includedPackages")? {
+        let what = format!("{}.includedPackages", st(e, "typeName"));
+        ensure!(st(p, "valueKind") == "Array", "{what} must be a compile-time constant array, got {}", st(p, "valueKind"));
+        for t in p["value"].as_array().into_iter().flatten() {
+            ensure!(st(t, "valueKind") == "Type", "{what}: unsupported element {}", st(t, "valueKind"));
+            includes.push(t["value"]["mangledName"].as_str().with_context(|| format!("{what}: {} has no mangled name", st(&t["value"], "type")))?);
+        }
+    }
+    Ok(Some(json!({"includes": includes, "version": 1})))
 }
 
 /// Swift JSONEncoder(.sortedKeys): compact, '/' escaped, UTF-8, integral doubles bare
@@ -1473,8 +1492,8 @@ pub enum Extraction {
     Skipped,
     /// nothing App Intents reads
     Empty,
-    /// the metadata, and where the module's App Shortcuts are declared (file, line)
-    Found(Value, Option<(String, i64)>),
+    /// the metadata, where the module's App Shortcuts are declared (file, line), and its AppIntentsPackage's data
+    Found(Value, Option<(String, i64)>, Option<Value>),
 }
 
 pub const SKIPPED: &str = "warning: Metadata extraction skipped, no AppIntents.framework dependency found";
@@ -1504,20 +1523,28 @@ pub fn extract(o: &Opts) -> Result<Extraction> {
     ensure!(foreign.is_empty(), "const values are not from module {}: {foreign:?}", o.module_name);
     let m = Module { entries };
     let data = actions_data(&m, &o.xcode_version, &uttypes(o.sdk_root.as_deref()))?;
-    if ["actions", "entities", "queries", "enums", "autoShortcuts"].iter().all(|k| count(&data, k) == 0) {
+    let package = package_data(&m)?;
+    // (a module with only an AppIntentsPackage has its metadata written, with no actions)
+    if package.is_none() && ["actions", "entities", "queries", "enums", "autoShortcuts"].iter().all(|k| count(&data, k) == 0) {
         return Ok(Extraction::Empty);
     }
     let at = m.of("AppIntents.AppShortcutsProvider").first().and_then(|p| prop(p, "appShortcuts")).map(|p| (st(p, "file").to_string(), p["line"].as_i64().unwrap_or(0)));
-    Ok(Extraction::Found(data, at))
+    Ok(Extraction::Found(data, at, package))
 }
 
 fn count(data: &Value, k: &str) -> usize {
     data[k].as_object().map(|x| x.len()).or(data[k].as_array().map(|x| x.len())).unwrap_or(0)
 }
 
-/// ROOT (a Metadata.appintents): extract.actionsdata and version.json
-pub fn write_metadata(root: &Path, data: &Value, xcode_version: &str) -> Result<()> {
+/// ROOT (a Metadata.appintents): extract.actionsdata, version.json and, with an AppIntentsPackage, extract.packagedata
+pub fn write_metadata(root: &Path, data: &Value, package: Option<&Value>, xcode_version: &str) -> Result<()> {
     write_file(&root.join("extract.actionsdata"), &swift_json(data))?;
+    let p = root.join("extract.packagedata");
+    match package {
+        Some(d) => write_file(&p, &swift_json(d))?,
+        // an earlier build's would stay
+        None => _ = std::fs::remove_file(&p),
+    }
     write_file(&root.join("version.json"), format!("{{\n  \"toolsVersion\" : \"{xcode_version}\",\n  \"version\" : \"3.0\"\n}}").as_bytes())
 }
 
@@ -1633,7 +1660,7 @@ pub fn check_shortcut_strings(data: &Value, catalog: &Path) -> Result<(bool, Vec
 /// Writes OUTPUT/Metadata.appintents for the module and trains its App Shortcuts (nothing when the binary does not
 /// load AppIntents or the module declares nothing App Intents reads); the lines to print
 pub fn run(o: &Opts) -> Result<Vec<String>> {
-    let data = match extract(o)? {
+    let (data, package) = match extract(o)? {
         Extraction::Skipped => {
             eprintln!("{SKIPPED}");
             return Ok(vec![]);
@@ -1642,10 +1669,10 @@ pub fn run(o: &Opts) -> Result<Vec<String>> {
             eprintln!("{EMPTY}");
             return Ok(vec![]);
         }
-        Extraction::Found(d, _) => d,
+        Extraction::Found(d, _, p) => (d, p),
     };
     let root = o.output.join("Metadata.appintents");
-    write_metadata(&root, &data, &o.xcode_version)?;
+    write_metadata(&root, &data, package.as_ref(), &o.xcode_version)?;
     let c = |k: &str| count(&data, k);
     let mut lines = vec![format!("{}: {} intents, {} entities, {} queries, {} enums, {} App Shortcuts", root.display(), c("actions"), c("entities"), c("queries"), c("enums"), c("autoShortcuts"))];
     // Xcode trains App Shortcuts for iOS targets only
@@ -1812,6 +1839,62 @@ mod tests {
             assert!(m.chunks(2).all(|p| p[0].is_string() && p[1] == json!({"empty": {}})), "{k}");
             assert_eq!(a["systemProtocolMetadataV2"], a["systemProtocolMetadata"], "{k}");
         }
+    }
+
+    /// AppIntentsPackage as Xcode 27.3 (27C47) handles it: extract.packagedata names the included packages, a module
+    /// with nothing else still gets its metadata, two in one module are an error and nothing is written. (Xcode writes
+    /// extract.packagedata's two keys in either order; ours are sorted)
+    #[test]
+    fn app_intents_package_as_xcode() {
+        let d = std::env::temp_dir().join(format!("x86sim-ai-package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // a module's metadata from its const values: extract.actionsdata and extract.packagedata
+        let meta = |module: &str, xcode: &str, entries: Value| -> Result<(String, Option<String>)> {
+            let (vals, out) = (d.join(format!("{module}.swiftconstvalues")), d.join(module));
+            std::fs::write(&vals, entries.to_string()).unwrap();
+            // (no platform family: the App Shortcuts are not trained)
+            run(&Opts { module_name: module.into(), output: out.clone(), const_values: vec![vals], xcode_version: xcode.into(), ..Default::default() })?;
+            let root = out.join("Metadata.appintents");
+            Ok((std::fs::read_to_string(root.join("extract.actionsdata"))?, std::fs::read_to_string(root.join("extract.packagedata")).ok()))
+        };
+        let package = |name: &str, mangled: &str, props: Value| {
+            json!({"typeName": name, "mangledTypeName": mangled, "kind": "struct", "conformances": ["AppIntents.AppIntentsPackage"], "associatedTypeAliases": [], "properties": props})
+        };
+        let included = |kind: &str, v: Value| {
+            json!([{"label": "includedPackages", "type": "Swift.Array<any AppIntents.AppIntentsPackage.Type>", "isStatic": "true", "isComputed": "true", "valueKind": kind, "value": v}])
+        };
+        let no_actions = r#"{"actions":{},"assistantEntities":[],"assistantIntentNegativePhrases":[],"assistantIntents":[],"autoShortcuts":[],"entities":{},"enums":[],"generator":{"name":"xcode-tools","version":"27C47"},"negativePhrases":[],"queries":{},"shortcutTileColor":14,"version":1}"#;
+        let none = r#"{"includes":[],"version":1}"#;
+        // nothing but an empty package
+        let got = meta("PkgOnly", "27C47", json!([package("PkgOnly.DemoPackage", "7PkgOnly11DemoPackageV", json!([]))])).unwrap();
+        assert_eq!(got, (no_actions.into(), Some(none.into())));
+        // one that includes another module's
+        let sub = json!({"valueKind": "Type", "value": {"type": "SubMod.SubPkg", "mangledName": "6SubMod0A3PkgV"}});
+        let got = meta("MainMod", "27C47", json!([package("MainMod.MainPkg", "7MainMod0A3PkgV", included("Array", json!([sub])))])).unwrap();
+        assert_eq!(got, (no_actions.into(), Some(r#"{"includes":["6SubMod0A3PkgV"],"version":1}"#.into())));
+        // beside intents: their metadata is what it is without the package; the package gone, so is its file
+        let min = crate::aot::repo_root().join("tests/dev/fixtures/appintentsmeta/min");
+        let golden = std::fs::read_to_string(min.join("golden/Metadata.appintents/extract.actionsdata")).unwrap();
+        let intents: Value = serde_json::from_slice(&std::fs::read(min.join("IntentFixture.swiftconstvalues")).unwrap()).unwrap();
+        let mut both = intents.clone();
+        both.as_array_mut().unwrap().push(package("IntentFixture.DemoPackage", "13IntentFixture11DemoPackageV", json!([])));
+        assert_eq!(meta("IntentFixture", "27A266a", both).unwrap(), (golden.clone(), Some(none.into())));
+        assert_eq!(meta("IntentFixture", "27A266a", intents).unwrap(), (golden, None));
+        // two in one module
+        let two = json!([package("PkgInc.MainPkg", "6PkgInc04MainA0V", json!([])), package("PkgInc.SubPkg", "6PkgInc03SubA0V", json!([]))]);
+        let e = meta("PkgInc", "27C47", two).unwrap_err();
+        assert_eq!(e.to_string(), "Each target must have only one symbol conforming to 'AppIntentsPackage', but found 'PkgInc.MainPkg' and 'PkgInc.SubPkg'");
+        assert!(!d.join("PkgInc").exists());
+        // packages known only at run time: an error naming them, never dropped
+        for (props, want) in [
+            (included("Runtime", Value::Null), "Dyn.Pkg.includedPackages must be a compile-time constant array, got Runtime"),
+            (included("Array", json!([sub, {"valueKind": "Runtime"}])), "Dyn.Pkg.includedPackages: unsupported element Runtime"),
+        ] {
+            assert_eq!(meta("Dyn", "27C47", json!([package("Dyn.Pkg", "3Dyn3PkgV", props)])).unwrap_err().to_string(), want);
+        }
+        assert!(!d.join("Dyn").exists());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A bundle with no locale at all (no .lproj, no CFBundleDevelopmentRegion): root.ssu.yaml with empty training
