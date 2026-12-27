@@ -641,10 +641,11 @@ fn entity(m: &Module, e: &Value) -> Result<Value> {
         ensure!(extra.is_empty(), "{what}: unsupported @Property arguments {extra:?}");
         props.push(json!({"capabilities": 0, "identifier": pname, "isOptional": optional, "title": localized_node(arg(&a, "title").context("no title")?, &what)?, "valueType": vt.json}));
     }
+    let proto = if Module::conforms(e, "AppIntents.IndexedEntity") { json!(["com.apple.appintents.entity.Indexed", {"empty": {}}]) } else { json!([]) };
     let mut out = json!({
         "assistantDefinedSchemas": [], "availabilityAnnotations": availability(e)?, "defaultQueryIdentifier": query_type(e)?, "displayTypeName": shown,
         "effectiveBundleIdentifiers": [], "entitySyncMetadata": {"entitySyncType": 0}, "fullyQualifiedTypeName": name, "mangledTypeName": e["mangledTypeName"],
-        "mangledTypeNameByBundleIdentifier": {}, "properties": props, "requiredCapabilities": [], "systemProtocolMetadata": [], "systemProtocolMetadataV2": [],
+        "mangledTypeNameByBundleIdentifier": {}, "properties": props, "requiredCapabilities": [], "systemProtocolMetadata": proto, "systemProtocolMetadataV2": proto,
         "transient": false, "typeName": short(name), "typeSpecificMetadata": [], "visibilityMetadata": visible(),
     });
     if let Some(n) = numeric {
@@ -747,7 +748,7 @@ fn auto_shortcuts(m: &Module, provider: &Value) -> Result<Vec<Value>> {
 
 fn actions_data(m: &Module, xcode: &str, uts: &[(String, String)]) -> Result<Value> {
     let unsupported = "TransientAppEntity AppIntentsPackage AppUnionValue _AssistantIntentsProvider AssistantSchemaIntent AssistantSchemaEntity \
-        AssistantSchemaEnum IndexedEntity";
+        AssistantSchemaEnum";
     for e in &m.entries {
         if let Some(p) = unsupported.split_whitespace().map(|p| format!("AppIntents.{p}")).find(|p| Module::conforms(e, p)) {
             bail!("{}: {p} is not supported", st(e, "typeName"));
@@ -1812,6 +1813,44 @@ mod tests {
             assert!(m.chunks(2).all(|p| p[0].is_string() && p[1] == json!({"empty": {}})), "{k}");
             assert_eq!(a["systemProtocolMetadataV2"], a["systemProtocolMetadata"], "{k}");
         }
+    }
+
+    /// An IndexedEntity, and the same entity without it: extract.actionsdata byte for byte Xcode 27.3's (27C47), from the
+    /// const values its swiftc writes (what is read of them). A property's Spotlight key is an error naming it
+    #[test]
+    fn indexed_entity_as_xcode() {
+        let d = std::env::temp_dir().join(format!("x86sim-ai-indexed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let title = json!({"label": "title", "type": "Foundation.LocalizedStringResource", "valueKind": "RawLiteral", "value": "Title"});
+        let meta = |conformances: Value, title_args: Value| -> Result<String> {
+            let vals = d.join("Demo.swiftconstvalues");
+            let entries = json!([
+                {"typeName": "Demo.IndexedItem", "mangledTypeName": "4Demo11IndexedItemV", "kind": "struct", "conformances": conformances,
+                    "associatedTypeAliases": [{"typeAliasName": "DefaultQuery", "substitutedTypeName": "Demo.ItemQuery"}],
+                    "properties": [
+                        {"label": "_title", "type": "AppIntents.EntityProperty<Swift.String>", "isStatic": "false", "valueKind": "InitCall",
+                            "value": {"type": "AppIntents.EntityProperty<Swift.String>", "arguments": title_args}},
+                        {"label": "typeDisplayRepresentation", "type": "AppIntents.TypeDisplayRepresentation", "isStatic": "true", "valueKind": "RawLiteral", "value": "Item"},
+                    ]},
+                {"typeName": "Demo.ItemQuery", "mangledTypeName": "4Demo9ItemQueryV", "kind": "struct", "conformances": ["AppIntents.EntityQuery"],
+                    "associatedTypeAliases": [{"typeAliasName": "Entity", "substitutedTypeName": "Demo.IndexedItem"}], "properties": []},
+            ]);
+            std::fs::write(&vals, entries.to_string())?;
+            run(&Opts { module_name: "Demo".into(), output: d.clone(), const_values: vec![vals], xcode_version: "27C47".into(), ..Default::default() })?;
+            Ok(std::fs::read_to_string(d.join("Metadata.appintents/extract.actionsdata"))?)
+        };
+        let xcode = |proto: &str| {
+            r#"{"actions":{},"assistantEntities":[],"assistantIntentNegativePhrases":[],"assistantIntents":[],"autoShortcuts":[],"entities":{"IndexedItem":{"assistantDefinedSchemas":[],"availabilityAnnotations":{"LNPlatformNameWildcard":{"introducedVersion":"*"}},"defaultQueryIdentifier":"Demo.ItemQuery","displayTypeName":{"alternatives":[],"key":"Item"},"effectiveBundleIdentifiers":[],"entitySyncMetadata":{"entitySyncType":0},"fullyQualifiedTypeName":"Demo.IndexedItem","mangledTypeName":"4Demo11IndexedItemV","mangledTypeNameByBundleIdentifier":{},"properties":[{"capabilities":0,"identifier":"title","isOptional":false,"title":{"alternatives":[],"key":"Title"},"valueType":{"primitive":{"wrapper":{"typeIdentifier":0}}}}],"requiredCapabilities":[],"systemProtocolMetadata":PROTO,"systemProtocolMetadataV2":PROTO,"transient":false,"typeName":"IndexedItem","typeSpecificMetadata":[],"visibilityMetadata":{"assistantOnly":false,"isDiscoverable":true}}},"enums":[],"generator":{"name":"xcode-tools","version":"27C47"},"negativePhrases":[],"queries":{"ItemQuery":{"availabilityAnnotations":{"LNPlatformNameWildcard":{"introducedVersion":"*"}},"capabilities":66,"defaultQueryForEntity":true,"effectiveBundleIdentifiers":[],"entityType":"IndexedItem","fullyQualifiedIdentifier":"Demo.ItemQuery","identifier":"ItemQuery","mangledTypeName":"4Demo9ItemQueryV","mangledTypeNameByBundleIdentifier":{},"parameters":[],"queryType":"ItemQuery","resultValueType":{"entity":{"wrapper":{"typeName":"IndexedItem"}}},"sortingOptions":[],"visibilityMetadata":{"assistantOnly":false,"isDiscoverable":true}}},"shortcutTileColor":14,"version":1}"#
+                .replace("PROTO", proto)
+        };
+        assert_eq!(meta(json!(["AppIntents.AppEntity"]), json!([title])).unwrap(), xcode("[]"));
+        let indexed = json!(["AppIntents.AppEntity", "AppIntents.IndexedEntity"]);
+        assert_eq!(meta(indexed.clone(), json!([title])).unwrap(), xcode(r#"["com.apple.appintents.entity.Indexed",{"empty":{}}]"#));
+        // (Xcode records the key in the property; not reproduced)
+        let key = json!({"label": "indexingKey", "type": "Swift.PartialKeyPath<CoreSpotlight.CSSearchableItemAttributeSet>", "valueKind": "KeyPath", "value": {"path": "title"}});
+        assert_eq!(meta(indexed, json!([title, key])).unwrap_err().to_string(), "Demo.IndexedItem.title: unsupported @Property arguments [\"indexingKey\"]");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A bundle with no locale at all (no .lproj, no CFBundleDevelopmentRegion): root.ssu.yaml with empty training
