@@ -1554,9 +1554,10 @@ pub fn start_as(inst: &Instance, others: &[Status], wait_s: u64, who: &crate::qu
 
 /// The phone whose boot brings up the GPU helper this one is to share: of those let through before it and still starting
 /// (its pair's other device too), the first that wants the same GPU. Phones that started at the same moment found no
-/// helper running, brought up one each, and kept it for as long as they ran.
+/// helper running, brought up one each, and kept it for as long as they ran. Not a retail device (a restart claims its
+/// slot too): it has no mtlvk, so the wait for one was for nothing.
 fn helper_starter(inst: &Instance, s: &BootSettings) -> Option<Instance> {
-    crate::limits::starting_before(&inst.dir).iter().map(|d| load(Path::new(d))).find(|o| {
+    crate::limits::starting_before(&inst.dir).iter().map(|d| load(Path::new(d))).filter(|o| o.retail.is_none()).find(|o| {
         let o = load_settings(&o.dir);
         o.gpu == s.gpu && o.share_mtlvk && o.metal != "0"
     })
