@@ -472,6 +472,17 @@ fn read_lines(p: &Path) -> Vec<String> {
     std::fs::read_to_string(p).unwrap_or_default().lines().map(String::from).collect()
 }
 
+/// The error of a listing process that did not write its lists to the end. (One that did ends before any test runs, which
+/// `run_target` calls an error too.) libsimswt ends Swift Testing's list with {"kind": "end"}, after libsimshim closed
+/// XCTest's (host/simswt x86simSwtList); without libsimswt there is XCTest's file only.
+fn listing_error<'a>(error: Option<&'a str>, xctest: &Path, swt: Option<&Path>) -> Option<&'a str> {
+    let done = match swt {
+        Some(f) => read_lines(f).last().and_then(|l| serde_json::from_str::<Value>(l).ok()).is_some_and(|j| j["kind"] == "end"),
+        None => xctest.is_file(),
+    };
+    error.filter(|_| !done)
+}
+
 impl<'c> Runner<'c> {
     pub fn new(a: &Args, dev: &Path, con: &'c Console) -> Result<Runner<'c>> {
         let (plat, rt) = super::device_platform(dev);
@@ -1992,7 +2003,7 @@ impl<'c> Runner<'c> {
 
     /// xcodebuild -enumerate-tests: each selected target's tests (libsimshim lists XCTest's classes and tests,
     /// libsimswt Swift Testing's), enabled or not by the selection, sorted by name as Xcode 27.2; nothing runs
-    fn enumerate(&self, targets: &[Spec], t0: f64) -> Summary {
+    fn enumerate(&self, targets: &[Spec], t0: f64) -> Result<Summary> {
         let mut tree: Vec<EnumNode> = vec![];
         for t in targets {
             let Some((only, skip)) = self.sel(t) else { continue };
@@ -2013,6 +2024,9 @@ impl<'c> Runner<'c> {
                 session_log: r0.as_ref().and_then(|r| r.session_log.clone()),
                 started: r0.as_ref().and_then(|r| r.started),
             });
+            if let Some(e) = listing_error(r0.as_ref().and_then(|r| r.error.as_deref()), &listing, self.swt.as_ref().map(|_| swt_listing.as_path())) {
+                return Err(crate::exit::fail(2, format!("x86sim test: {}: listing its tests failed: {e}", t.name)));
+            }
             let norm = |x: &str| x.strip_suffix("()").unwrap_or(x).to_string();
             let matches = |ids: &[String], path: &[String]| {
                 ids.iter().any(|i| {
@@ -2101,7 +2115,7 @@ impl<'c> Runner<'c> {
             format: self.a.enumeration_format.clone(),
             output: Some(self.a.enumeration_output.clone()),
         });
-        s
+        Ok(s)
     }
 
     pub fn summary(&self, results: Vec<Target>, t0: f64) -> Summary {
@@ -2165,7 +2179,7 @@ impl<'c> Runner<'c> {
         let t0 = crate::now();
         let err = config::start_error(self.a.xcodebuild.is_some(), &self.a.only_testing, &self.names);
         if err.is_none() && self.a.enumerate_tests {
-            return Ok(self.enumerate(&targets, t0));
+            return self.enumerate(&targets, t0);
         }
         if let Some(e) = err {
             // xcodebuild's: nothing runs, the bundle's action "failed to start" with the error
@@ -2311,5 +2325,31 @@ mod tests {
         u.write(b"Barrierb\nXCTest");
         u.finish();
         assert_eq!(String::from_utf8(u.f).unwrap(), "a b\nXCTest");
+    }
+
+    #[test]
+    fn listing_that_did_not_finish() {
+        let d = crate::dev::testutil::tmp("xctest-listing");
+        let (x, s) = (d.join("T.tests"), d.join("T.tests.swt"));
+        let ended = Some("the test process ended before any test ran");
+        let test = r#"{"kind":"test","payload":{"kind":"function","name":"a()","id":"T.a()/T.swift:3:2"}}"#;
+        // nothing written: the process crashed or never got there; no error: XCTest ended by itself, with no test
+        assert_eq!(listing_error(ended, &x, Some(&s)), ended);
+        assert_eq!(listing_error(ended, &x, None), ended);
+        assert_eq!(listing_error(None, &x, Some(&s)), None);
+        // XCTest's list written, Swift Testing's not begun, empty (it timed out) or cut off
+        std::fs::write(&x, "T.C 1 testA\n").unwrap();
+        assert_eq!(listing_error(ended, &x, Some(&s)), ended);
+        assert_eq!(listing_error(ended, &x, None), None);
+        for cut in [String::new(), format!("{test}\n"), format!("{test}\n{}", &test[..20])] {
+            std::fs::write(&s, cut).unwrap();
+            assert_eq!(listing_error(ended, &x, Some(&s)), ended);
+        }
+        // finished, with tests and without any
+        for all in [format!("{test}\n{{\"kind\":\"end\"}}\n"), "{\"kind\":\"end\"}\n".to_string()] {
+            std::fs::write(&s, all).unwrap();
+            assert_eq!(listing_error(ended, &x, Some(&s)), None);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
