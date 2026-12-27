@@ -509,6 +509,21 @@ Decisions:
   kept in `knote_free_all_atfork()` under `#ifdef DARLING`.
 - darling-libxpc and darling-sqlite stay at their `origin/x86sim` heads (upstream's pointers are in them).
 
+### Darling upstream sync 2026-12-27
+
+Daily sync: darling and five forks merged their upstreams' heads (merge commits, branches `t3/upstream-2026-12-27a`):
+darling (114 commits, darlinghq `6c832f54e`), darling-cocotron (35, `66dcb50f9`), darling-swift (13, `327c2e3b4`),
+darling-xnu (3, `3753b585c`), darling-dyld (3, `839d13cd9`) and darling-corefoundation (2, `3be798c8f`). Four
+sub-forks merged without conflicts; darling itself had only submodule-pointer conflicts (`launchd`, `kill` and `fork`
+were untouched). Decisions:
+- darling-xnu: `access_extended.c` keeps our implementation (matching our `access_extended.h` signature and
+  `get_perthread_wd()`) and adds upstream's last-byte-as-NUL path termination without writing to caller memory.
+- darling: `src/startup/mldr` (`fat_slice.c`, `fat_slice.h`, `mldr.c`, `tests/mldr/fat_slice.c`) auto-merged cleanly
+  with upstream's PowerPC slice ranking (`tests/mldr/fat_slice.c` compiled and passed). `.gitmodules` gained upstream's
+  `swift-protobuf` and `swift-collections` submodules (already absolute HTTPS URLs).
+- darlingserver, darling-foundation and darling-libplatform stay at their `origin/x86sim` heads (upstream's pointers
+  are already in them).
+
 ### Non-root mode after the sync of 2026-12-25
 
 The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system
