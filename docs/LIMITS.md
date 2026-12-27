@@ -19,6 +19,7 @@ override the file, in that order. `X86SIM_LIMITS_CONFIG` names another file in i
 | `X86SIM_MAX_LOAD` | `2x` | A boot starts only while the 1-minute load average is under this: `2x` = twice the CPU count, or a plain number (`0`: off) |
 | `X86SIM_TOTAL_MEM_MAX` | none | Memory for all devices together: `MemoryMax` of `x86sim.slice`, the parent of every device's scope. Set again at each boot, so a change reaches the devices already running |
 | `X86SIM_DEVICE_SWAP` | `auto` | May devices swap (`MemorySwapMax` of each scope and of the slice): `auto` = only when every active swap device is zram, `on`, `off` ([Many devices on one host](#many-devices-on-one-host)) |
+| `X86SIM_PAUSED_SWAP` | `on` | A paused device's memory goes to compressed swap after a minute, where devices may swap ([Many devices on one host](#many-devices-on-one-host)); `off`: it stays in RAM |
 
 Sizes are systemd's: `512M`, `5G`; a plain number is MB for `X86SIM_MIN_FREE_MEM`.
 
@@ -173,10 +174,13 @@ a boot that waits for room may still have it stopped (it is thawed first).
 **A paused device's memory.** A minute after a device was paused (a pool's free member, `x86sim pause`), its anonymous
 and shared pages go to zram (cgroup v2 `memory.reclaim`, no root; core `pause.rs`): nothing touches them until it is
 resumed, but in RAM they count against `X86SIM_MIN_FREE_MEM` and `pool up`'s reserve. Measured on an iPhone 18 Pro, iOS
-27.2 (2026-12-26): 1441 MB anonymous + 131 MB shared to 0, at zram's 4.3:1 about 1.2 GB of RAM back; an idle device
-that resumes takes about 0.5 GB of it into RAM again. The first screen read after the resume took 0.4-1.0 s
-instead of 0.1-0.6 s (once 5.9 s, on a host at load 46). Only where devices may swap (`X86SIM_DEVICE_SWAP`) and all swap is zram, with
-Linux 6.11 or newer, and while a tenth of the swap is free. A device resumed within the minute keeps its memory in RAM.
+27.2 (2026-12-26): 1441 MB anonymous + 131 MB shared to 0, at zram's 4.3:1 (zstd) about 1.2 GB of RAM back. The price is
+the resume, as the pages come back when they are used: the first screen read after it took 0.25-0.4 s instead of 0.12 s
+on a quiet laptop (iPhone 17 Pro, iOS 27.2, 6 GB moved, 2026-12-27), 0.4-1.0 s instead of 0.1-0.6 s on a busy host, once
+5.9 s. Keeping the last used 512 MB in RAM made that no faster. The move takes about 1.5 CPU seconds a GB, at the
+lowest priority. It is done only where devices may swap (`X86SIM_DEVICE_SWAP`) and all swap is zram, with Linux 6.11 or
+newer, and while half of the swap is free. A device resumed within the minute keeps its memory in RAM.
+`x86sim limits set X86SIM_PAUSED_SWAP=off` turns it off, from the next pause on.
 
 ## At a limit
 
