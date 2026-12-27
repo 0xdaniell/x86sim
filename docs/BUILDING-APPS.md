@@ -206,7 +206,10 @@ Notes per toolchain:
   `SOURCE_DATE_EPOCH`). Apple's own outputs vary in order between runs (Swift hash order); ours are one of those
   orders. A catalog with plural or device variations is checked by sweetpad's. Training needs Xcode's SiriSSUKitModel
   resources: `x86sim dev setup sdk --xip` keeps them beside the SDK cache, `x86sim ctl xip siri-ssu Xcode.xip` adds
-  them to an SDK made before (or `SSU_RESOURCES`). A project whose App Intents the processor refuses builds again
+  them to an SDK made before (or `SSU_RESOURCES`). A target's `AppIntentsPackage` is written as Xcode 27.3 writes it
+  (extract.packagedata: the packages its `includedPackages` names; one per target, and the list a compile-time
+  constant). Known gap: the App Intents of a statically linked package are not merged into the app's metadata
+  (Xcode's `--static-metadata-file-list`). A project whose App Intents the processor refuses builds again
   without them (`LM_SKIP_METADATA_EXTRACTION=YES`).
 - **Core ML models** (`.mlmodel`, `.mlpackage`): `x86sim tool coremlc` (core `dev/coremlc/`). `compile` runs Core ML's
   own model compiler, the one in the iOS simulator runtime's CoreML.framework (the same code Xcode's coremlc links),
