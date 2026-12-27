@@ -602,8 +602,9 @@ are shared (libarm64jit, ikernel). Points to know:
   dynarmic's exits may use rsp; spills are in the JitState.
 - `UserConfig::flags_undefined_across_calls` (on by default, only used with shared translations): a guest function does
   not read flags its caller or a function it called left. Clang's outlined functions do ("cmp; ret"), so a return counts
-  only after the function restored its frame, or after a conditional branch: outlined code has none (no function of iOS
-  27.2's dyld cache returns flags from behind one). The fuzzer (`tests/A64/x86sim_diff.cpp --shared`) turns it off.
+  only after the function restored its frame, or, in the code that `no_flags_returned` names, after a conditional branch:
+  outlined code has none (no function of the iOS, tvOS and watchOS 27.2 dyld caches returns flags from behind one:
+  core's `flagscan.rs`). The fuzzer (`tests/A64/x86sim_diff.cpp --shared`) turns it off.
 - `HaltExecution` lowers the call stack limit, so the one compare a call makes sees a halt too.
 - Links are one `jmp` / `call` / `jcc rel32`; code that rarely runs goes to pages of its own.
 - libarm64jit and ikernel pin SP, x0, x8, x19, x1, x30, x20, x9 and x10 (`X86SIM_A64_PIN` / `IDROID_JIT_PIN`), not NZCV.

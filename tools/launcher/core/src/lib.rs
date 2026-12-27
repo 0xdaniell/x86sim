@@ -83,6 +83,8 @@ pub mod dyldcache;
 /// a command's failure with its exit status (x86sim ctl)
 pub mod exit;
 pub mod features;
+#[cfg(test)]
+mod flagscan;
 /// flows: tests as files of steps, run, shrunk (with ddmin) and recorded (x86sim flow)
 pub mod flow;
 pub mod framecheck;
