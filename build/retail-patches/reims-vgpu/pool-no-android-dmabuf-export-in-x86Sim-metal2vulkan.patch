@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: designgears <bobby@designgears.com>
+Date: Sun, 27 Dec 2026 05:40:00 -0800
+Subject: [PATCH] pool: drop Android DMA_BUF Shared export hooks absent from
+ x86Sim's metal2vulkan
+
+iDroid's pool-support-mapping-Shared-pool-pieces-via-exported.patch calls
+metal2vulkan_runtime::Device::{exports_shared_dmabuf,enable_shared_dmabuf}
+and Block::dmabuf, which live in iDroid's Android-only metal2vulkan patch
+(Runtime-export-Android-Shared-pool-blocks-as-mappabl.patch) and are not
+in x86Sim's metal2vulkan.
+
+Drop those three RtBlocks overrides so BlockSource's default methods
+(false / false / None) apply, disabling the Android Shared DMA_BUF pool
+cleanly on Linux until x86Sim's metal2vulkan carries that export path.
+
+Upstream-Status: Inappropriate [until x86sim/metal2vulkan carries iDroid's Android Shared DMA_BUF export patch]
+Co-Authored-By: Gemini 4 Neon <noreply@google.com>
+---
+ crates/reims-vgpu/src/pool/rt_blocks.rs | 12 ------------
+ 1 file changed, 12 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/pool/rt_blocks.rs b/crates/reims-vgpu/src/pool/rt_blocks.rs
+index 24a4fa0..e3c509e 100644
+--- a/crates/reims-vgpu/src/pool/rt_blocks.rs
++++ b/crates/reims-vgpu/src/pool/rt_blocks.rs
+@@ -227,18 +227,6 @@ impl BlockSource for RtBlocks {
+         )
+     }
+ 
+-    fn exports_shared_dmabuf(&self) -> bool {
+-        self.device.rt().exports_shared_dmabuf()
+-    }
+-
+-    fn enable_shared_dmabuf(&self) -> bool {
+-        self.device.rt().enable_shared_dmabuf()
+-    }
+-
+-    #[cfg(unix)]
+-    fn block_dmabuf(&self, block: BlockId) -> Option<(std::sync::Arc<std::os::fd::OwnedFd>, u64)> {
+-        self.held.lock().get(&block)?.dmabuf()
+-    }
+ 
+     /// rt's block at `cap`'s GPU address (`Device::take_block_replayed`), known from now. Err:
+     /// [`BlockError::Replay`] for an identity that is not [`Self::replay_identity`]'s, and for rt's
+-- 
+2.43.0
