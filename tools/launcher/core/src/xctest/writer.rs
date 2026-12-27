@@ -841,6 +841,27 @@ impl<'a> Writer<'a> {
         g
     }
 
+    /// A test's summaries: one, or one for each run of a repeated test
+    fn run_summaries(&mut self, target: &Target, t: &Test, start: f64, clock: &mut f64, skips: &HashMap<(String, String), (String, i64)>) -> Result<Vec<(Val, f64)>> {
+        let when = |x: Option<f64>, clock: f64| x.map(|v| v.max(start)).unwrap_or(clock);
+        let runs: Vec<Option<&Iteration>> = if t.iterations.is_empty() { vec![None] } else { t.iterations.iter().map(Some).collect() };
+        let mut out = vec![];
+        for r in runs {
+            let at = match r {
+                Some(r) if r.started.is_some() => when(r.started, *clock),
+                Some(r) if r.iteration != 1 => *clock,
+                _ => when(t.started, *clock),
+            };
+            // (a repetition in a process of its own has its own attachments and activities)
+            let own = r.and_then(|r| target.runs.get(r.iteration as usize - 1)?.tests.iter().find(|x| x.class == t.class && x.name == t.name));
+            let own = own.map(|x| Test { repetition: t.repetition.clone(), ..x.clone() });
+            let x = self.test_summary(target, own.as_ref().unwrap_or(t), at, skips, None, r)?;
+            *clock = at + x.1;
+            out.push(x);
+        }
+        Ok(out)
+    }
+
     fn testable(&mut self, target: &Target, start: f64) -> Result<Val> {
         let skips = skip_locations(&logs_of(target));
         let tests = &target.tests;
@@ -855,13 +876,15 @@ impl<'a> Writer<'a> {
             for (k, su) in t.suite().iter().enumerate() {
                 node = node.suites.entry(su.clone()).or_insert_with(|| SwNode { ident: t.suite()[..=k].join("/"), traits: t.suite_traits.get(k).cloned().unwrap_or_default(), ..Default::default() });
             }
-            let cases: Vec<Option<&Case>> = if t.arguments.is_empty() { vec![None] } else { t.arguments.iter().map(Some).collect() };
             let mut done = vec![];
-            for a in cases {
-                let at = when(a.map_or(t.started, |a| a.started), clock);
-                let (md, dur) = self.test_summary(target, t, at, &skips, a, None)?;
+            for a in &t.arguments {
+                let at = when(a.started, clock);
+                let (md, dur) = self.test_summary(target, t, at, &skips, Some(a), None)?;
                 clock = at + dur;
                 done.push((md, dur));
+            }
+            if t.arguments.is_empty() {
+                done = self.run_summaries(target, t, start, &mut clock, &skips)?;
             }
             let mut node = &mut swift;
             for su in t.suite() {
@@ -875,20 +898,7 @@ impl<'a> Writer<'a> {
         for t in tests.iter().filter(|t| !t.swift_testing && !t.system) {
             let cls = t.short_class().to_string();
             classes.entry(cls.clone()).or_default();
-            let runs: Vec<Option<&Iteration>> = if t.iterations.is_empty() { vec![None] } else { t.iterations.iter().map(Some).collect() };
-            for r in runs {
-                let at = match r {
-                    Some(r) if r.started.is_some() => when(r.started, clock),
-                    Some(r) if r.iteration != 1 => clock,
-                    _ => when(t.started, clock),
-                };
-                // (a repetition in a process of its own has its own attachments and activities)
-                let own = r.and_then(|r| target.runs.get(r.iteration as usize - 1)?.tests.iter().find(|x| x.class == t.class && x.name == t.name));
-                let own = own.map(|x| Test { repetition: t.repetition.clone(), ..x.clone() });
-                let x = self.test_summary(target, own.as_ref().unwrap_or(t), at, &skips, None, r)?;
-                clock = at + x.1;
-                classes[&cls].push(x);
-            }
+            classes[&cls].extend(self.run_summaries(target, t, start, &mut clock, &skips)?);
         }
         let mut groups = vec![];
         let mut total = 0.0;
@@ -1386,6 +1396,24 @@ mod tests {
         assert_eq!(guess_project(&["XCTestDemoTests".into(), "XCTestDemoUITests".into()]), "XCTestDemo");
         assert_eq!(guess_project(&["CalcTests".into()]), "Calc");
         assert_eq!(text_location("/p/A.swift", Some(3), Some(5), None), "file:///p/A.swift#EndingColumnNumber=4&EndingLineNumber=2&StartingColumnNumber=4&StartingLineNumber=2");
+    }
+
+    /// a retried Swift Testing test has a summary for each of its runs, as an XCTest one
+    #[test]
+    fn swift_testing_repetitions() {
+        let d = std::env::temp_dir().join(format!("xct-swreps-{}", std::process::id()));
+        let s = Summary::default();
+        let mut w = Writer::new(&s, &d, None, &d).unwrap();
+        let mut t = Test { name: "f()".into(), identifier: "S/f()".into(), suite: Some(vec!["S".into()]), swift_testing: true, result: "passed".into(), ..Default::default() };
+        t.failures.push(Issue::new(None, None, "once"));
+        t.iterations.push(Iteration { iteration: 1, result: "failed".into(), failures: t.failures.clone(), ..Default::default() });
+        t.iterations.push(Iteration { iteration: 2, result: "passed".into(), ..Default::default() });
+        let v = w.testable(&Target { name: "T".into(), tests: vec![t], ..Default::default() }, 0.0).unwrap();
+        let list = |v: &Val, k: &str| if let Some(Val::Arr(a)) = v.as_obj().unwrap().get(k) { a.clone() } else { panic!("no {k}") };
+        let suite = list(&v, "tests").pop().unwrap();
+        let got: Vec<_> = list(&suite, "subtests").iter().map(|x| ["testStatus", "failureSummariesCount", "identifierURL"].map(|k| x.as_obj().unwrap().text(k).unwrap().to_string())).collect();
+        assert_eq!(got.iter().map(|x| (x[0].as_str(), x[1].as_str(), x[2].rsplit('/').next().unwrap())).collect::<Vec<_>>(), [("Failure", "1", "f()?i=1"), ("Success", "0", "f()?i=2")]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// a test that failed in both of its repetitions: each has the attachment of its own failure

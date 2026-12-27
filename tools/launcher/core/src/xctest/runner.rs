@@ -1515,8 +1515,7 @@ impl<'c> Runner<'c> {
                 self.keep_partial(&mut parser, &mut res, swt_read, &swt_events, &swt_issues, &stem);
             }
         }
-        let mode = config::repetition(&self.opts, Some(t)).map(|x| x.name);
-        parser.close(mode);
+        parser.close(config::repetition(&self.opts, Some(t)));
         if let Some(l) = &res.ide_log {
             let _ = std::fs::copy(l, self.out.join(file_name(l)));
         }

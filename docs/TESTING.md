@@ -124,7 +124,8 @@ x86sim test qa --xctestrun F.xctestrun --result-bundle R.xcresult   # also an Xc
   S`; the `xcodebuild` stand-in passes its options of those names): XCTest repeats the tests in the test process as
   Xcode 27.2 asks it to (the same repetition policy and limits in its configuration). Each run is kept
   (`iterations` in `results.json`, "Repetition N" / "First Run", "Retry N" in a result bundle), and the test's result
-  is Xcode's: with retries its last run's, otherwise failed when any run failed. With
+  is Xcode's: with retries its last run's, otherwise failed when any run failed. Swift Testing's tests too: each
+  argument of a parameterized test is repeated on its own, and run N of the test is run N of its arguments. With
   `--test-repetition-relaunch` (`-test-repetition-relaunch-enabled YES`) each repetition is a new test process, as
   Xcode relaunches it: fixed iterations N processes, until-failure until one fails, retries every test again while
   one fails (Xcode's bundles of the three: equal).
@@ -395,7 +396,8 @@ What still differs from Xcode 27.2 on a Mac, measured with the fixtures above (n
   depends on timing, so a slow host can record a different count than Apple's.
 - **Repetitions in one process** in a result bundle: each has its own failures with their attachments, but the
   activities and screen recordings of all the test's repetitions (Xcode: its own; so here with
-  `--test-repetition-relaunch`).
+  `--test-repetition-relaunch`). A repeated argument of a parameterized Swift Testing test is there once, with its
+  result over its runs (`iterations` in `results.json` has the test's runs).
 - **Durations**: a test's time is how long it ran here. One thing shows in a result bundle: a test's first failure
   takes about 1.6 s on a Mac (Xcode 27.2's first issue in a test process; a few ms here), so xcresulttool's "Longest
   Test Runs" insight, which reports runs more than three standard deviations above the mean, names that run on a Mac
