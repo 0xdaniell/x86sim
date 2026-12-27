@@ -524,6 +524,27 @@ were untouched). Decisions:
 - darlingserver, darling-foundation and darling-libplatform stay at their `origin/x86sim` heads (upstream's pointers
   are already in them).
 
+### Darling upstream sync 2026-12-27, second
+
+Second sync of the day: darling and six forks merged their upstreams' heads (merge commits, branches
+`t3/upstream-2026-12-27b`): darling (292 commits, darlinghq `cefda0860`), darling-cocotron (124, `9f2cdf7b7`),
+darling-foundation (36, `e2152b134`), darling-swift (15, `82125b53f`), darling-corefoundation (9, `fc57526cb`),
+darling-xnu (6, `9aa8089c6`) and darlingserver (4, `19748aa4a`). Four sub-forks merged without conflicts; darling
+itself had only submodule-pointer conflicts. Decisions:
+- Server-life FIFO (darlingserver `7eabc07`, darling `dbea64d55`, darling-xnu `fcb4edc9`): darlingserver creates
+  `<prefix>/.darlingserver.alive` read-write and chmods it `0400`; on Linux >= 5.3, mldr opens it read-only with
+  `F_SETOWN`/`F_SETSIG(SIGKILL)`/`O_ASYNC` in the lifetime-pipe slot so clients exit if darlingserver dies, and
+  `fork.c` guards `__dserver_get_process_lifetime_pipe()` whenever it is `!= -1`. Taken across all three repos;
+  `darlingserver/src/server.cpp` keeps our inline `_workQueue` configuration alongside `_alivePath`, and our adaptive
+  waiting (darlingserver#26, darling-xnu#41) and raw-syscall `fork.c` stay intact.
+- darling-xnu: `bsdflags.h` keeps our `user.x86sim.bsdflags` xattr name, `x86sim_bsdflags_lock`/`unlock`, and
+  `x86sim_docid_get` alongside upstream's read-only file `chflags` retry (`darling_bsdflags_write`/`darling_bsdflags_set`).
+  `vchroot_userspace.c` takes upstream's `" (deleted)"` readlink check.
+- darling: `src/launchd/src/core.c` takes upstream's `services_ref` hold so per-user launchd does not idle-exit while
+  an anonymous job holds registered services (`runtime.c` and `launchd.c` non-root fixes untouched).
+  `src/startup/mldr/elfcalls/threads.c` switches thread-start synchronization from `sched_yield()` to a futex.
+  `src/external/dynarmic` auto-advanced to upstream's `da71c32ef` (skipped by `build/submodules.sh`; `WITH_DYNARMIC` is off).
+
 ### Non-root mode after the sync of 2026-12-25
 
 The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system
