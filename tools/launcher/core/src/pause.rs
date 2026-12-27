@@ -11,7 +11,7 @@
 //!
 //! A phone that stays paused gives its memory back too: PAGE_OUT_AFTER later its anonymous and shared pages go to zram
 //! (`memory.reclaim`; page_out), where they take about a quarter of the room, and come back page by page as the
-//! resumed phone touches them.
+//! resumed phone touches them. X86SIM_PAUSED_SWAP=off: they stay in RAM.
 use crate::instance::{Instance, Monitor, Phase};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -76,9 +76,12 @@ fn page_out_later(dir: &Path) {
     }
 }
 
-/// The scope may swap (X86SIM_DEVICE_SWAP, its MemorySwapMax) and all swap is zram: on a disk a resume would wait for
-/// every page
+/// Not turned off (X86SIM_PAUSED_SWAP), the scope may swap (X86SIM_DEVICE_SWAP, its MemorySwapMax) and all swap is zram:
+/// on a disk a resume would wait for every page
 fn pages_out(dir: &Path) -> bool {
+    if crate::limits::is_off(crate::limits::limits().raw("X86SIM_PAUSED_SWAP")) {
+        return false;
+    }
     let swaps = crate::limits::swaps();
     !swaps.is_empty() && swaps.iter().all(|s| s.1) && crate::fsx::read(dir.join("memory.swap.max")).trim() != "0"
 }
@@ -112,11 +115,14 @@ fn stays_paused(dir: &Path, d: Duration) -> bool {
 }
 
 /// `x86sim ctl boot pageout DIR`: the memory of the phone whose scope is `dir` goes to zram once it stayed paused for
-/// PAGE_OUT_AFTER. A tenth of the swap stays free for the running phones. Ends when the phone is resumed.
+/// PAGE_OUT_AFTER. Half of the swap stays free for everything that runs. Ends when the phone is resumed.
 pub fn page_out(dir: &Path) {
     if !pages_out(dir) || !stays_paused(dir, PAGE_OUT_AFTER) {
         return;
     }
+    // compressing takes a few CPU seconds a phone: after everything else
+    // SAFETY: a plain libc call, in a process of its own
+    unsafe { libc::nice(19) };
     let file = dir.join("memory.reclaim");
     let before = swappable(&crate::fsx::read(dir.join("memory.stat")));
     let mut left = before;
@@ -125,7 +131,7 @@ pub fn page_out(dir: &Path) {
     let mut only = "max";
     while left > 0 && paused_dir(dir) {
         let (free, total) = crate::limits::swap_mb();
-        if free < total / 10.0 {
+        if free < total / 2.0 {
             break;
         }
         let n = left.min(PAGE_OUT_STEP);

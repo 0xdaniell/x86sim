@@ -23,7 +23,7 @@ pub const EXIT_LIMIT: i32 = 3;
 const CLAIM_TTL_S: u64 = 120;
 
 /// Host-wide settings (limits.env): name, default, what it is (tooltips, MCP)
-pub const GLOBAL: [(&str, &str, &str); 10] = [
+pub const GLOBAL: [(&str, &str, &str); 11] = [
     ("X86SIM_MAX_DEVICES", "0", "Devices running at once, from every entry point (0 = no limit)"),
     ("X86SIM_COUNT_WATCHES", "1", "A running Apple Watch counts toward the device limit (1) or not (0)"),
     ("X86SIM_MIN_FREE_MEM", "3G", "Free memory (MemAvailable) a boot needs, e.g. 5G (0 = off)"),
@@ -34,10 +34,11 @@ pub const GLOBAL: [(&str, &str, &str); 10] = [
     ("X86SIM_CPU_WEIGHT", "40", "Default CPU weight of each device (desktop apps: 100)"),
     ("X86SIM_IO_MAX", IO_MAX, "Default disk read/write cap of each device, bytes/s (0 = no scope at all)"),
     ("X86SIM_DEVICE_SWAP", "auto", "May devices swap: auto (only when every active swap is zram), on, off"),
+    ("X86SIM_PAUSED_SWAP", "on", "A paused device's memory goes to compressed swap (zram) after a minute, where devices may swap: on, off"),
 ];
 
 /// The host-wide limits the gate reads
-pub const GLOBAL_KEYS: [&str; 6] = ["X86SIM_MAX_DEVICES", "X86SIM_COUNT_WATCHES", "X86SIM_MIN_FREE_MEM", "X86SIM_MAX_LOAD", "X86SIM_TOTAL_MEM_MAX", "X86SIM_DEVICE_SWAP"];
+pub const GLOBAL_KEYS: [&str; 7] = ["X86SIM_MAX_DEVICES", "X86SIM_COUNT_WATCHES", "X86SIM_MIN_FREE_MEM", "X86SIM_MAX_LOAD", "X86SIM_TOTAL_MEM_MAX", "X86SIM_DEVICE_SWAP", "X86SIM_PAUSED_SWAP"];
 /// launcher.json field -> variable (the boot's scope / the boot)
 pub const DEVICE_KEYS: [(&str, &str); 5] =
     [("mem_max", "X86SIM_MEM_MAX"), ("cpu_quota", "X86SIM_CPU_QUOTA"), ("cpu_weight", "X86SIM_CPU_WEIGHT"), ("io_max", "X86SIM_IO_MAX"), ("io_iops", "X86SIM_IO_IOPS")];
@@ -119,7 +120,7 @@ pub fn limits_from(cfg: &HashMap<String, String>) -> Limits {
     let nproc = nproc();
     Limits {
         max_devices: raw["X86SIM_MAX_DEVICES"].trim().parse().unwrap_or(0),
-        count_watches: !matches!(raw["X86SIM_COUNT_WATCHES"].as_str(), "0" | "no" | "false" | "off"),
+        count_watches: !is_off(&raw["X86SIM_COUNT_WATCHES"]),
         min_free_mb: size_mb(&raw["X86SIM_MIN_FREE_MEM"]).unwrap_or(0.0),
         max_load: load_max(&raw["X86SIM_MAX_LOAD"], nproc).unwrap_or(0.0),
         total_mem_max: raw["X86SIM_TOTAL_MEM_MAX"].clone(),
@@ -538,12 +539,18 @@ pub fn swaps() -> Vec<(String, bool)> {
     s.lines().skip(1).filter_map(|l| l.split_whitespace().next()).map(|n| (n.to_string(), n.starts_with("/dev/zram"))).collect()
 }
 
+/// A setting that says off
+pub(crate) fn is_off(setting: &str) -> bool {
+    matches!(setting.trim().to_lowercase().as_str(), "off" | "no" | "0" | "false")
+}
+
 /// (devices may swap, why) for X86SIM_DEVICE_SWAP auto|on|off (the boot's scope decides the same way)
 pub fn device_swap(setting: &str) -> (bool, String) {
-    match setting.trim().to_lowercase().as_str() {
-        "on" | "yes" | "1" | "true" => return (true, "on".into()),
-        "off" | "no" | "0" | "false" => return (false, "off".into()),
-        _ => {}
+    if is_off(setting) {
+        return (false, "off".into());
+    }
+    if matches!(setting.trim().to_lowercase().as_str(), "on" | "yes" | "1" | "true") {
+        return (true, "on".into());
     }
     let sw = swaps();
     let disk: Vec<&str> = sw.iter().filter(|s| !s.1).map(|s| s.0.as_str()).collect();
