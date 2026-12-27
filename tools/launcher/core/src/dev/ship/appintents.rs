@@ -428,11 +428,12 @@ fn parameter(m: &Module, owner: &Value, p: &Value, uts: &[(String, String)]) -> 
         t = m2;
     }
     let target = vt.element.as_deref().unwrap_or(&vt);
-    let string_query = target.kind == Kind::Entity && m.is(&query_type(m.entry(&target.type_name).unwrap())?, "AppIntents.EntityStringQuery");
+    let query = if target.kind == Kind::Entity { query_type(m.entry(&target.type_name).unwrap())? } else { None };
+    let string_query = query.as_ref().is_some_and(|q| m.is(q, "AppIntents.EntityStringQuery"));
     if options_provider {
         ensure!(!string_query, "{what}: optionsProvider on an entity with an EntityStringQuery is not supported");
         out["dynamicOptionsSupport"] = json!(1);
-    } else if target.kind == Kind::Entity {
+    } else if query.is_some() {
         out["dynamicOptionsSupport"] = json!(if string_query { 2 } else { 1 });
     }
     out["capabilities"] = json!(caps);
@@ -622,8 +623,16 @@ fn display_type_name(e: &Value) -> Result<(Value, Option<Value>)> {
     bail!("{what} must be static, have a compile-time constant value, and cannot be computed or dynamic")
 }
 
-fn query_type(e: &Value) -> Result<String> {
-    Ok(st(alias(e, "DefaultQuery").with_context(|| format!("{}: no DefaultQuery in const values", st(e, "typeName")))?, "substitutedTypeName").to_string())
+fn is_transient(e: &Value) -> bool {
+    Module::conforms(e, "AppIntents.TransientAppEntity")
+}
+
+/// An entity's default query; None for a transient one (its DefaultQuery is AppIntents' own, which Xcode leaves out)
+fn query_type(e: &Value) -> Result<Option<String>> {
+    if is_transient(e) {
+        return Ok(None);
+    }
+    Ok(Some(st(alias(e, "DefaultQuery").with_context(|| format!("{}: no DefaultQuery in const values", st(e, "typeName")))?, "substitutedTypeName").to_string()))
 }
 
 fn entity(m: &Module, e: &Value) -> Result<Value> {
@@ -642,11 +651,14 @@ fn entity(m: &Module, e: &Value) -> Result<Value> {
         props.push(json!({"capabilities": 0, "identifier": pname, "isOptional": optional, "title": localized_node(arg(&a, "title").context("no title")?, &what)?, "valueType": vt.json}));
     }
     let mut out = json!({
-        "assistantDefinedSchemas": [], "availabilityAnnotations": availability(e)?, "defaultQueryIdentifier": query_type(e)?, "displayTypeName": shown,
+        "assistantDefinedSchemas": [], "availabilityAnnotations": availability(e)?, "displayTypeName": shown,
         "effectiveBundleIdentifiers": [], "entitySyncMetadata": {"entitySyncType": 0}, "fullyQualifiedTypeName": name, "mangledTypeName": e["mangledTypeName"],
         "mangledTypeNameByBundleIdentifier": {}, "properties": props, "requiredCapabilities": [], "systemProtocolMetadata": [], "systemProtocolMetadataV2": [],
-        "transient": false, "typeName": short(name), "typeSpecificMetadata": [], "visibilityMetadata": visible(),
+        "transient": is_transient(e), "typeName": short(name), "typeSpecificMetadata": [], "visibilityMetadata": visible(),
     });
+    if let Some(q) = query_type(e)? {
+        out["defaultQueryIdentifier"] = q.into();
+    }
     if let Some(n) = numeric {
         out["numericFormatTypeName"] = n;
     }
@@ -746,7 +758,7 @@ fn auto_shortcuts(m: &Module, provider: &Value) -> Result<Vec<Value>> {
 }
 
 fn actions_data(m: &Module, xcode: &str, uts: &[(String, String)]) -> Result<Value> {
-    let unsupported = "TransientAppEntity AppUnionValue _AssistantIntentsProvider AssistantSchemaIntent AssistantSchemaEntity \
+    let unsupported = "GenerableEntity AppUnionValue _AssistantIntentsProvider AssistantSchemaIntent AssistantSchemaEntity \
         AssistantSchemaEnum IndexedEntity";
     for e in &m.entries {
         if let Some(p) = unsupported.split_whitespace().map(|p| format!("AppIntents.{p}")).find(|p| Module::conforms(e, p)) {
@@ -754,7 +766,7 @@ fn actions_data(m: &Module, xcode: &str, uts: &[(String, String)]) -> Result<Val
         }
     }
     let entities = m.of("AppIntents.AppEntity");
-    let default_for: Vec<String> = entities.iter().map(|e| query_type(e)).collect::<Result<_>>()?;
+    let default_for: Vec<String> = entities.iter().filter_map(|e| query_type(e).transpose()).collect::<Result<_>>()?;
     let providers = m.of("AppIntents.AppShortcutsProvider");
     ensure!(providers.len() <= 1, "more than one AppShortcutsProvider in the module");
     let by_short = |v: Vec<(String, Value)>| Value::Object(v.into_iter().collect());
@@ -1894,6 +1906,60 @@ mod tests {
             assert_eq!(meta("Dyn", "27C47", json!([package("Dyn.Pkg", "3Dyn3PkgV", props)])).unwrap_err().to_string(), want);
         }
         assert!(!d.join("Dyn").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A TransientAppEntity as Xcode 27.3 (27C47) writes it: transient, with no default query and no entry in queries;
+    /// as a parameter it has no dynamic options (Xcode 27.2, 27B52). An entity with a query beside it keeps its own
+    #[test]
+    fn transient_entity_as_xcode() {
+        let d = std::env::temp_dir().join(format!("x86sim-ai-transient-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let meta = |entries: Value| -> Result<Value> {
+            let vals = d.join("Demo.swiftconstvalues");
+            std::fs::write(&vals, entries.to_string()).unwrap();
+            // (no platform family: no App Shortcuts training)
+            run(&Opts { module_name: "TransientAndIndexed".into(), output: d.join("out"), const_values: vec![vals], xcode_version: "27C47".into(), ..Default::default() })?;
+            Ok(serde_json::from_slice(&std::fs::read(d.join("out/Metadata.appintents/extract.actionsdata"))?)?)
+        };
+        let text = |label: &str, s: &str| json!({"label": label, "isStatic": "true", "valueKind": "RawLiteral", "value": s});
+        let wrapped = |label: &str, ty: &str, title: &str| {
+            json!({"label": label, "type": ty, "isStatic": "false", "valueKind": "InitCall", "value": {"type": ty, "arguments": [{"label": "title", "valueKind": "RawLiteral", "value": title}]}})
+        };
+        let entity = |name: &str, mangled: &str, protos: &[&str], query: &str, props: Value| {
+            json!({"typeName": format!("TransientAndIndexed.{name}"), "mangledTypeName": mangled, "kind": "struct", "conformances": protos,
+                "associatedTypeAliases": [{"typeAliasName": "DefaultQuery", "substitutedTypeName": query}], "properties": props})
+        };
+        let own_query = "AppIntents._TransientAppEntityQuery<TransientAndIndexed.TransientNote>";
+        let note = |protos: &[&str]| {
+            let props = json!([text("typeDisplayRepresentation", "Note"), wrapped("_body", "AppIntents.EntityProperty<Swift.String>", "Body")]);
+            entity("TransientNote", "19TransientAndIndexed0A4NoteV", protos, own_query, props)
+        };
+        let transient = note(&["AppIntents.TransientAppEntity", "AppIntents.AppEntity"]);
+        // alone in its module: Xcode's entry
+        let xcode = r#"{"assistantDefinedSchemas":[],"availabilityAnnotations":{"LNPlatformNameWildcard":{"introducedVersion":"*"}},"displayTypeName":{"alternatives":[],"key":"Note"},"effectiveBundleIdentifiers":[],"entitySyncMetadata":{"entitySyncType":0},"fullyQualifiedTypeName":"TransientAndIndexed.TransientNote","mangledTypeName":"19TransientAndIndexed0A4NoteV","mangledTypeNameByBundleIdentifier":{},"properties":[{"capabilities":0,"identifier":"body","isOptional":false,"title":{"alternatives":[],"key":"Body"},"valueType":{"primitive":{"wrapper":{"typeIdentifier":0}}}}],"requiredCapabilities":[],"systemProtocolMetadata":[],"systemProtocolMetadataV2":[],"transient":true,"typeName":"TransientNote","typeSpecificMetadata":[],"visibilityMetadata":{"assistantOnly":false,"isDiscoverable":true}}"#;
+        let got = meta(json!([transient])).unwrap();
+        assert_eq!(got["entities"]["TransientNote"].to_string(), xcode);
+        assert_eq!((count(&got, "entities"), &got["queries"]), (1, &json!({})));
+        // beside an entity with a query, both of them an intent's parameters
+        let item = entity("Item", "19TransientAndIndexed4ItemV", &["AppIntents.AppEntity"], "TransientAndIndexed.Q", json!([text("typeDisplayRepresentation", "Item")]));
+        let query = json!({"typeName": "TransientAndIndexed.Q", "mangledTypeName": "19TransientAndIndexed1QV", "conformances": ["AppIntents.EntityQuery"],
+            "associatedTypeAliases": [{"typeAliasName": "Entity", "substitutedTypeName": "TransientAndIndexed.Item"}], "properties": []});
+        let param = |label: &str, ty: &str| wrapped(label, &format!("AppIntents.IntentParameter<{ty}>"), "P");
+        let intent = json!({"typeName": "TransientAndIndexed.EditIntent", "mangledTypeName": "19TransientAndIndexed10EditIntentV", "conformances": ["AppIntents.AppIntent"],
+            "associatedTypeAliases": [{"typeAliasName": "PerformResult", "opaqueTypeProtocolRequirements": ["AppIntents.IntentResult"]}],
+            "properties": [text("title", "Edit"), param("_note", "TransientAndIndexed.TransientNote"), param("_item", "TransientAndIndexed.Item")]});
+        let got = meta(json!([transient, item, query, intent])).unwrap();
+        assert_eq!(got["entities"]["TransientNote"].to_string(), xcode);
+        assert_eq!((&got["entities"]["Item"]["transient"], &got["entities"]["Item"]["defaultQueryIdentifier"]), (&json!(false), &json!("TransientAndIndexed.Q")));
+        assert_eq!((count(&got, "queries"), &got["queries"]["Q"]["defaultQueryForEntity"]), (1, &json!(true)));
+        let p = &got["actions"]["EditIntent"]["parameters"];
+        assert_eq!(p[0]["valueType"], json!({"entity": {"wrapper": {"typeName": "TransientNote"}}}));
+        assert_eq!((&p[0]["dynamicOptionsSupport"], &p[1]["dynamicOptionsSupport"]), (&json!(0), &json!(1)));
+        // GenerableEntity refines it and is not reproduced: still an error
+        let e = meta(json!([note(&["AppIntents.GenerableEntity", "AppIntents.TransientAppEntity", "AppIntents.AppEntity"])])).unwrap_err();
+        assert_eq!(e.to_string(), "TransientAndIndexed.TransientNote: AppIntents.GenerableEntity is not supported");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
