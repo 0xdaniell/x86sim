@@ -486,6 +486,29 @@ darling-dyld (3), darling-sqlite (2) and darling-iokitd (2), on top of what the 
   exception behaviours (ours copied the check from XNU 10002 into ipc_tt.c and ipc_host.c).
 - darling-libunwind stays at our head (upstream's pointer is in it).
 
+### Darling upstream sync 2026-12-26, third
+
+A third sync on 2026-12-26: darling and ten forks merged their upstreams' heads again (merge commits, branches
+`t3/upstream-2026-12-26c`): darling (355 commits, darlinghq `6569fec3d`), darling-cocotron (112), darling-foundation
+(26), darling-corefoundation (26), darling-xnu (15), darling-swift (12), darlingserver (10), darling-dyld (7),
+darling-metal (4), darling-libplatform (2) and darling-libkqueue (2). Eight sub-forks merged without conflicts;
+darling itself had only submodule-pointer conflicts (`launchd`, `kill`, `fork` and `.gitmodules` were untouched).
+Decisions:
+- darling-xnu: upstream's `_kernelrpc_mach_vm_purgable_control_trap_impl` replaces ours (identical semantics, using
+  `VM_PURGABLE_*` constants), while our `host_create_mach_voucher_impl` and `x86sim_protect_max()` stay. Taken from
+  upstream: `process_vm_readv` guard in `ool_free_collect()` (prevents SIGSEGV on unreadable `mach_msg` send buffers),
+  unconditional `EINTR` return in `mach_sq.c` waits, and PPC vector-state / `_init_cpu_capabilities` wiring.
+  `sysctl_hw.c` keeps our CPU identity, `hw.perflevel0`, `hw.cpufrequency`, `hw.model`, `hw.cachelinesize` and
+  `hw.optional` tables (only upstream's `#if defined(__ppc__)` guard in `handle_cpu64bitcapable` is taken).
+- darlingserver: our `duct-tape/src/memory.c` stays (our `mach_vm_region_recurse` already handles short/V0/V1/V2
+  counts). Taken from upstream: unsigned pointer-to-`uint64_t` RPC wrapper arguments in `generate-rpc-wrappers.py`,
+  and PPC thread-state / `host_info` subtype alongside our translated ARM64 checks.
+- darling-libkqueue: upstream dropped `EVFILT_VNODE` from `knote_free_all_atfork()` because its `!DARLING` vnode
+  filter holds no per-knote fd (closing `kdata.kn_dupfd == 0` closed stdin). On `#ifdef DARLING`, our `vnode.c` keeps
+  a per-knote eventfd in `kdata.kn_eventfd` that `linux_vnode_atfork()` expects closed there, so `EVFILT_VNODE` is
+  kept in `knote_free_all_atfork()` under `#ifdef DARLING`.
+- darling-libxpc and darling-sqlite stay at their `origin/x86sim` heads (upstream's pointers are in them).
+
 ### Non-root mode after the sync of 2026-12-25
 
 The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system
