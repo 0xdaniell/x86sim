@@ -671,11 +671,18 @@ installApplication:consumeSource:options:completion:]` -> installcoordinationd -
 SpringBoard (icon). The device type's capabilities (`cli/lib/devicetype-<model>.json`) are written as
 `<device>/capabilities.plist` and given to MobileGestalt with `SIMULATOR_CAPABILITIES`.
 
-`DARLING_RPC_SPIN` in the boot's environment reaches the phone's processes (`sim.env`): how many times a thread
-looks for darlingserver's reply without sleeping (recvmsg with MSG_DONTWAIT and a few pauses) before it sleeps in
-recvmsg (Darling's `dserver-rpc-defs.h`, default 24). Where waking a sleeping thread is dear (WSL 2's hypervisor:
-about a third of darlingserver's time went to `sock_def_readable` wake-ups), 256 made the app-close animation 24 ->
-21.5 ms a frame and darlingserver's own CPU lower, with no idle cost measured.
+Both ends of a call to darlingserver can look for the other side's message a few times before they sleep for it, which
+makes a call that is one of a run faster (a bare trap 20 -> 11 us on a 16-core host) and costs CPU for nothing when
+the message takes longer. By default each end does it only while it pays. A thread looks for its reply (up to 24 times
+recvmsg with MSG_DONTWAIT and a few pauses) when its last call ended less than 20 us ago and its recent looks caught the
+reply (Darling's `dserver-rpc-defs.h`); darlingserver looks for the next call (epoll_wait without a timeout, up to 20
+us) while calls come that close together (`server.hpp`, `_spinNs`). `DARLING_RPC_SPIN` in the boot's environment reaches
+the phone's processes (`sim.env`) and makes every call look up to that many times; `DSERVER_SPIN_US` reaches
+darlingserver and makes it look for that many microseconds after every call; 0 turns that end's looks off. Where waking
+a sleeping thread is dear (WSL 2's hypervisor: about a third of darlingserver's time went to `sock_def_readable`
+wake-ups), `DARLING_RPC_SPIN=256` made the app-close animation 24 -> 21.5 ms a frame and darlingserver's own CPU lower,
+with no idle cost measured (against 24 looks on every call, the default until December 2026; not measured against the
+present one).
 
 `DARLING_LAZY_PORT_SETS=0` in the boot's environment reaches them the same way. A run loop takes the main queue's port out
 of its port set each time it wakes and puts it back before it sleeps. libsystem_kernel only notes the first and drops
