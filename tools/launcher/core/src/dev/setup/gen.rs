@@ -205,7 +205,7 @@ pub fn install(id: &str, say: &mut dyn FnMut(&str)) -> Result<i32> {
                     sh(git(&s.join(".build/checkouts").join(dep)).arg("apply").arg(patches.join(format!("{dep}.patch"))))?;
                 }
                 say("== carthage: build");
-                let bin = swift_build(&s, &["--static-swift-stdlib", "--product", "carthage"], say)?;
+                let bin = swift_build(&s, &[&super::sdk::STATIC_STDLIB[..], &["--product", "carthage"]].concat(), say)?;
                 std::fs::create_dir_all(&out)?;
                 std::fs::copy(bin.join("carthage"), out.join("carthage"))?;
             }
@@ -213,7 +213,7 @@ pub fn install(id: &str, say: &mut dyn FnMut(&str)) -> Result<i32> {
                 let s = src.0.join("XcodeGen");
                 clone(id, &s, say)?;
                 say("== xcodegen: build");
-                let bin = swift_build(&s, &["--static-swift-stdlib", "--product", "xcodegen"], say)?;
+                let bin = swift_build(&s, &[&super::sdk::STATIC_STDLIB[..], &["--product", "xcodegen"]].concat(), say)?;
                 std::fs::create_dir_all(&out)?;
                 std::fs::copy(bin.join("xcodegen"), out.join("xcodegen"))?;
                 // not its resource bundle: SwiftPM names it .resources here, and XcodeGen looks for .bundle only
