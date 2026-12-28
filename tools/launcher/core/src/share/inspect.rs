@@ -234,12 +234,14 @@ fn list_page(inst: &Instance, host: &str) -> String {
 // ---------------------------------------------------------------------------------------------------------------------
 // x86sim inspect
 
-pub const USAGE: &str = "usage: x86sim inspect [PHONE] [--url PATTERN] [--list] [--no-open]
+pub const USAGE: &str = "usage: x86sim inspect [PHONE] [--url PATTERN] [--list] [--no-open] [--cdp[=PORT]]
   The phone's inspectable web pages (Safari's tabs, apps' WKWebViews with isInspectable = true), and WebKit's Web
   Inspector for them in your browser (served by x86sim serve, started if needed).
   --url PATTERN  open the inspector on the first page whose URL or title contains PATTERN (or an id: PID:123/1)
   --list         only list the pages
-  --no-open      print the URL instead of opening a browser";
+  --no-open      print the URL instead of opening a browser
+  --cdp[=PORT]   serve the pages to tools that speak the Chrome DevTools Protocol (Playwright, Puppeteer, Chrome
+                 DevTools MCP) at http://127.0.0.1:PORT (default 9222; 0: a free one) until Ctrl-C";
 
 /// The Web Inspector for `inst` in a browser on this machine: its page list, or the inspector on `page` (a WebPage id),
 /// served by x86sim serve (started if needed). `x86sim inspect` and the launcher open it.
@@ -258,7 +260,7 @@ pub fn inspector_url(inst: &Instance, page: Option<&str>) -> anyhow::Result<Stri
 
 /// `x86sim inspect` (x86sim serve inspect ...): exit status
 pub fn cli(args: &[String]) -> i32 {
-    let (mut phone, mut url, mut list, mut open) = (None::<String>, None::<String>, false, true);
+    let (mut phone, mut url, mut list, mut open, mut cdp) = (None::<String>, None::<String>, false, true, None::<u16>);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -272,6 +274,8 @@ pub fn cli(args: &[String]) -> i32 {
             }
             "--list" | "-l" => list = true,
             "--no-open" => open = false,
+            "--cdp" => cdp = Some(9222),
+            a if a.strip_prefix("--cdp=").is_some_and(|p| p.parse::<u16>().is_ok()) => cdp = a[6..].parse().ok(),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return 0;
@@ -298,6 +302,15 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("x86sim inspect: which device? ({})", instance::list().iter().map(|i| i.name.clone()).collect::<Vec<_>>().join(", "));
         return 2;
     };
+    if let Some(port) = cdp {
+        return match super::cdp::serve(&inst, port) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("x86sim inspect: {e:#}");
+                1
+            }
+        };
+    }
     let apps = match rwi::targets(&inst, Duration::from_secs(3)) {
         Ok(a) => a,
         Err(e) => {

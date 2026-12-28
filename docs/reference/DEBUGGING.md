@@ -234,6 +234,7 @@ Inspector (Elements, Console, Network, Sources, Timelines, Storage, ...) opens i
 x86sim inspect                      # the running phone's pages, and the inspector page in the browser
 x86sim inspect qa --url example.com # straight to the inspector on the first page whose URL or title has it
 x86sim inspect qa --list            # only list them (id, app, kind, title, URL)
+x86sim inspect qa --cdp             # for Playwright, Puppeteer, Chrome DevTools MCP: http://127.0.0.1:9222
 ```
 
 The device page of `x86sim serve` has the same in its **Web Inspector** section (**Find web pages**; control links
@@ -242,6 +243,28 @@ promises are awaited), `web_console` (the page's messages, then new ones for `fo
 CSS selector or the document) and `web_network` (every request since the page loaded, then live ones). WebKit keeps
 a page's console messages only from its first inspection on; `reload: true` reloads the page and collects its load's
 console messages or requests (with status codes).
+
+`--cdp[=PORT]` serves the pages to tools that speak the Chrome DevTools Protocol, until Ctrl-C (core `share/cdp.rs`
+translates it to WebKit's inspector protocol):
+
+```js
+const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");         // Playwright
+const browser = await puppeteer.connect({ browserURL: "http://127.0.0.1:9222", defaultViewport: null });
+// npx chrome-devtools-mcp --browserUrl http://127.0.0.1:9222
+const page = browser.contexts()[0].pages()[0];                                    // a tab open in Safari
+```
+
+- What works: navigation, history, clicking, typing, `evaluate`, `exposeFunction`, init scripts, iframes, screenshots
+  (PNG, JPEG), the console, requests and their bodies, cookies, media emulation, accessibility snapshots, new tabs.
+- Input is made in the page (`share/cdp.js`), as WebKit's inspector has none: its events are not `isTrusted`, and the
+  keyboard and Safari's own bars don't see it. For a real touch use `x86sim tap`.
+- The page is the device's: its size, scale and touch stay as they are, whatever viewport a client asks for. Work with
+  the tab in front: iOS stops the animation frames of one behind it, which clients wait for.
+- Cookies are those of the open page's address. A browser context of its own, request interception (`page.route`),
+  tracing, PDF, file choosers, downloads and dialogs are not there; what is missing is an error, not a silent success.
+- Only programs of your own user on this machine can connect, and no web page can. Who connects can do anything in the
+  device's web pages.
+- `tests/web/cdp.mjs PHONE` checks it on a running phone.
 
 - Safari's pages are always inspectable. An app's `WKWebView` (or `JSContext`) is listed only when the app sets
   `isInspectable = true`, as in Apple's simulator.

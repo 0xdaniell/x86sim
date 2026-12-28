@@ -146,11 +146,15 @@ impl Outcome {
 /// RGB8 pixels of a PNG (any color type / depth: expanded, 16-bit stripped, alpha dropped)
 pub fn read_png(path: &Path) -> Result<(Vec<u8>, u32, u32)> {
     let f = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
-    let mut d = png::Decoder::new(std::io::BufReader::new(f));
+    decode_png(std::io::BufReader::new(f)).with_context(|| format!("{}", path.display()))
+}
+
+pub fn decode_png(src: impl std::io::BufRead + std::io::Seek) -> Result<(Vec<u8>, u32, u32)> {
+    let mut d = png::Decoder::new(src);
     d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut r = d.read_info().with_context(|| format!("{}: not a PNG", path.display()))?;
+    let mut r = d.read_info().context("not a PNG")?;
     let mut buf = vec![0; r.output_buffer_size().context("PNG too large")?];
-    let info = r.next_frame(&mut buf).with_context(|| format!("{}: unreadable PNG", path.display()))?;
+    let info = r.next_frame(&mut buf).context("unreadable PNG")?;
     let (w, h) = (info.width, info.height);
     let n = (w * h) as usize;
     let rgb = match info.color_type {
@@ -158,7 +162,7 @@ pub fn read_png(path: &Path) -> Result<(Vec<u8>, u32, u32)> {
         png::ColorType::Rgba => buf[..n * 4].as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect(),
         png::ColorType::Grayscale => buf[..n].iter().flat_map(|&g| [g, g, g]).collect(),
         png::ColorType::GrayscaleAlpha => buf[..n * 2].as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0]]).collect(),
-        png::ColorType::Indexed => bail!("{}: indexed PNG not expanded", path.display()),
+        png::ColorType::Indexed => bail!("indexed PNG not expanded"),
     };
     Ok((rgb, w, h))
 }

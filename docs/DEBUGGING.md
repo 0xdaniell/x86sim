@@ -66,6 +66,9 @@ x86sim inspect work
 WebKit's own Web Inspector opens in your browser, on a page in Safari or a web view in your app: elements, console,
 network, sources, storage. Your app's web views appear when the app sets `isInspectable = true`, as on a Mac.
 
+To drive those pages with Playwright, Puppeteer or Chrome DevTools MCP, run `x86sim inspect work --cdp` and connect
+to `http://127.0.0.1:9222`.
+
 ## Where the time goes
 
 ```sh

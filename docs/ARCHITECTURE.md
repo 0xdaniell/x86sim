@@ -636,7 +636,8 @@ The app's arm64 code runs translated, so no debugserver can see it. libarm64jit 
 web views are reached through the runtime's own `webinspectord`, started on demand, whose debugger socket
 (`x86sim-rwi-<UDID>.sock` next to the frame ring, where simshim binds its listener in place of the launchd socket) speaks
 Apple's Remote Web Inspector protocol (`core/src/rwi.rs`); a retail device's real-iOS webinspectord gets that listener
-from libsimshim in the device (`simshim_rwi.c`, [RETAIL.md](reference/RETAIL.md#x86sims-guest-parts)). All three are described in [DEBUGGING.md](DEBUGGING.md).
+from libsimshim in the device (`simshim_rwi.c`, [RETAIL.md](reference/RETAIL.md#x86sims-guest-parts)). `x86sim inspect --cdp` translates
+the Chrome DevTools Protocol to it for Playwright and the like (`share/cdp.rs`; `share/cdp.js` runs in the page). All three are described in [DEBUGGING.md](DEBUGGING.md).
 
 ## Device types and models
 
