@@ -446,7 +446,9 @@ does the same).
   SimulatorHID registered, Apple's or x86Sim's own; `x86sim wait home` waits for it as well) and its app list
   (host/openurl's listapps) answers once: `x86sim wait home|app` and the pool's waits return only then. At the home
   screen they also wait until SpringBoard's accessibility names its icons (its first request turns accessibility on,
-  as a first `snapshot` does), so a `tap` on an icon by name works at once. The boot
+  as a first `snapshot` does), so a `tap` on an icon by name works at once. An iPhone's or iPad's home screen with a
+  few icons on black, which its pixels can't tell from other dark screens, counts a few seconds later, once a snapshot
+  shows it (unlocked, no app in front, icons named). The boot
   watch restarts a device whose input has not come up 60 s after its home screen (`A64_INPUT_WAIT`), once per 10 minutes.
 - **Fast creation**: members are clones of `<pool>-template`, a device of the pool's model booted once and stopped,
   copied with `cp --reflink=auto` (instant and sharing disk on btrfs / XFS) and given their own paths (also in

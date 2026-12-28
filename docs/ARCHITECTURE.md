@@ -276,7 +276,8 @@ every change to what a key holds.
    first-touch order, less what is in the page cache already), and restarts a boot that stalls before home (core
    bootwatch.rs). On a loaded host, or while the phone waits on its scope's disk cap (its `io.pressure`), its clocks
    run at a tenth, so a boot waiting on disk or CPU is not a stall; the pool and hub leave first-boot retries to that
-   watchdog then.
+   watchdog then. It also marks a home screen too black for the pixel check as reached (core framecheck.rs `DarkHome`),
+   so that no poll of the phones' states has to ask a SpringBoard.
 
 Darling's own macOS launchd jobs that the simulator never needs at load start on demand (usernoted, the macOS
 locationd, launchservicesd, securityd, aslmanager, diskarbitrationd, and the macOS mediaremoted: macOS apps in the

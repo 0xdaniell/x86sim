@@ -1020,12 +1020,16 @@ pub fn wait_home(id: &str, secs: u64, log: &mut dyn FnMut(&str)) -> Result<()> {
     let t0 = Instant::now();
     let since = crate::now_s() as f64 - 2.0;
     let (mut restarted, mut said) = (false, t0);
-    let mut mon = instance::Monitor::default();
+    let (mut mon, mut dark) = (instance::Monitor::default(), crate::framecheck::DarkHome::default());
     loop {
         let inst = instance::by_id(id).context("device vanished")?;
         if let Some(s) = mon.poll_boot(&inst).as_ref() {
             if s.phase == instance::Phase::Running && s.home && answers(&inst, s, Duration::from_secs(secs.saturating_sub(t0.elapsed().as_secs()).max(30))) {
                 return Ok(());
+            }
+            // (the boot watchdog looks for one too, unless it is off: found and marked here, the next poll says home)
+            if s.phase == instance::Phase::Starting {
+                dark.poll(&inst);
             }
             if s.phase == instance::Phase::Off {
                 if let Some(why) = crate::boot::failure(&s.state_dir, since) {
