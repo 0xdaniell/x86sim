@@ -634,6 +634,9 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   Radeon draws without colour compression (`RADV_DEBUG=nodcc`, unless `RADV_DEBUG` is set), and metal2vulkan scales
   pixel-coordinate samplers behind a branch. What is left: a panned Maps picture takes this GPU 16 ms of a refresh's 16.7,
   nearly all of it Maps' and the compositor's own drawing.
+  Maps draws with 4 samples a pixel, and its picture's time follows the pixels written (1-2 ns each, as a bare Vulkan
+  program gets here). No gain from: a one-colour ground shader, culling triangles in the shader (`nggc`), the old geometry
+  path, colour compression, narrower waves. With 2 samples it runs at 56-58, still not 60, so it keeps its 4.
   Scrolling as a trackpad does ([above](#a-macs-mouse)) took Settings' sidebar from 48 to 60 at the same 2,280 points a
   second (late pictures: 57 of 242 -> 0 of 239), and gentle scrolls, which had moved every other refresh, to 60 too;
   Settings' pages and Safari run at 60, Finder's lists at 58-60. Zooming Maps is at 54: four times a second its main
