@@ -123,6 +123,9 @@ Notes per toolchain:
   lock file is in the app's directory or in the root of a workspace that lists it (`workspaces` in package.json,
   `packages` in pnpm-workspace.yaml), else npm, under the Node an `.nvmrc` / `.node-version` in the app's directory
   or above pins (mise's install of it when the one on PATH is another).
+- **Expo Swift macros.** For Expo SDK 57 packages that ship a Mac-only `ExpoModulesMacros-tool` with Swift
+  sources, xcbuild builds the compiler plugin for Linux in DerivedData. It uses the Swift toolchain's host
+  libraries and leaves the npm package intact.
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
   their own localhost (port 8081; Metro listens on 127.0.0.1 only, not on the network); `x86sim dev run` starts it and edits arrive by Fast Refresh. `x86sim dev reload`
   reloads the JavaScript (`r` in Metro), `x86sim dev metro DIR --stop` ends Metro. Both `dev run` and `dev metro` check the project root
