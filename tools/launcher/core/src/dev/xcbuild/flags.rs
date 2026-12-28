@@ -323,18 +323,19 @@ impl Build {
         if !bh.is_empty() {
             f.extend(["-import-objc-header".into(), path::join(&s.get("SRCROOT"), &bh)]);
         }
-        let other = s.list("OTHER_SWIFT_FLAGS");
-        let mut i = 0;
-        while i < other.len() {
-            if other[i] == "-load-plugin-executable" && i + 1 < other.len() {
-                let (p, m) = other[i + 1].split_once('#').map_or((other[i + 1].as_str(), None), |(p, m)| (p, Some(m)));
-                f.extend([other[i].clone(), format!("{}{}", self.swift_plugin(p)?, m.filter(|m| !m.is_empty()).map(|m| format!("#{m}")).unwrap_or_default())]);
-                i += 2;
-            } else {
-                f.push(other[i].clone());
-                i += 1;
+        let mut other = s.list("OTHER_SWIFT_FLAGS");
+        for i in 0..other.len() {
+            if other[i] != "-load-plugin-executable" {
+                continue;
+            }
+            // swiftc accepts the pair directly or forwarded as two -Xfrontend arguments.
+            let arg = i + 1 + usize::from(other.get(i + 1).is_some_and(|s| s == "-Xfrontend"));
+            if let Some(value) = other.get_mut(arg) {
+                let (file, suffix) = value.split_at(value.find('#').unwrap_or(value.len()));
+                *value = format!("{}{suffix}", self.swift_plugin(file)?);
             }
         }
+        f.extend(other);
         Ok(f)
     }
 
@@ -408,7 +409,16 @@ mod tests {
         std::fs::write(&tool, [0xca, 0xfe, 0xba, 0xbe]).unwrap();
         let code = "import SwiftCompilerPlugin\nimport SwiftSyntaxMacros\n@main struct Example: CompilerPlugin { let providingMacros: [Macro.Type] = [] }";
         std::fs::write(&entry, code).unwrap();
-        let plugin = || b.swift_plugin(tool.to_str().unwrap()).unwrap();
+        let plugin = || {
+            // Expo's Podspec passes BOTH the flag and its argument through -Xfrontend.
+            let flags = format!("-Xfrontend -load-plugin-executable -Xfrontend {}#ExpoModulesMacros -DEND", tool.display());
+            let settings = Settings::new(vec![Layer::from([("OTHER_SWIFT_FLAGS".into(), flags)])]);
+            let args = b.swift_flags(&settings, &[], &[]).unwrap();
+            let tail = &args[args.len() - 5..];
+            assert_eq!(&tail[..3], ["-Xfrontend", "-load-plugin-executable", "-Xfrontend"]);
+            assert_eq!(tail[4], "-DEND");
+            tail[3].strip_suffix("#ExpoModulesMacros").unwrap().to_string()
+        };
         let built = plugin();
         assert_eq!(&std::fs::read(&built).unwrap()[..4], b"\x7fELF");
         assert_eq!(plugin(), built);
