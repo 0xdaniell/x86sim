@@ -239,8 +239,8 @@ x86sim --phone qa flow run export.toml                     # goes there again
 - **What it leaves alone.** Switches, sliders, text fields, web pages, a system alert's answers other than a refusal
   (`Don't Allow`, `Not Now`, `Cancel`), and every control whose label has a word that may change or cost something
   (`Delete`, `Buy`, `Send`, `Sign Out`, `Reset`, ...). `--deny WORD` adds a word and `--allow WORD` takes one off the
-  list. The words are English and a label doesn't always say what a button does, so **use a device whose data you can
-  lose**: a pool device, or a clone.
+  list. The words are English (on a device in another language the walk says so when no `--deny` is given), and a
+  label doesn't always say what a button does, so **use a device whose data you can lose**: a pool device, or a clone.
 - **How far it goes.** 50 screens, 4 taps deep, 40 controls per screen and 10 minutes (`--screens`, `--depth`,
   `--controls`, `--minutes`). A new screen takes about 5 s. The map is written after each tap, and a walk given a map
   that is there goes on from it, so a stopped walk loses nothing.

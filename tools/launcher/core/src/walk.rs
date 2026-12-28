@@ -117,34 +117,44 @@ pub trait App {
 
 pub struct Device<'a>(pub &'a Instance, pub &'a str);
 
+impl Device<'_> {
+    /// The screen with this app first of those in front (Vision Pro has several side by side)
+    fn mine(&self, mut s: Snapshot) -> Snapshot {
+        s.front.sort_by_key(|a| a != self.1);
+        s
+    }
+}
+
 impl App for Device<'_> {
     fn start(&mut self) -> Result<Snapshot> {
         ax::terminate(self.0, self.1, After::None)?;
-        ax::launch(self.0, self.1, &[], After::Full)?.screen.context("no screen after the launch")
+        ax::launch(self.0, self.1, &[], After::Full)?.screen.map(|s| self.mine(s)).context("no screen after the launch")
     }
 
     fn tap(&mut self, c: &Control) -> Result<Snapshot> {
         // exactly this one, by its ref: a target's looser match ("Close" is "Close All") could be a denied control
         let find = |s: &Snapshot| s.elements.iter().find(|e| !e.offscreen && !e.covered && target(e).as_ref() == Some(&c.target)).map(|e| format!("@{}", e.r));
-        let mut s = ax::snapshot(self.0, ax::SnapOpts::default())?;
+        let mut s = self.mine(ax::snapshot(self.0, ax::SnapOpts::default())?);
         if find(&s).is_none() {
-            let to = |dir| ax::scroll_to(self.0, &c.target, dir, SCROLLS as u32, After::Full);
-            s = to("down").or_else(|_| to("up"))?.screen.context("no screen after scrolling")?;
+            let to = |dir| ax::scroll_to(self.0, &c.target, dir, 3 * SCROLLS as u32, After::Full);
+            s = self.mine(to("down").or_else(|_| to("up"))?.screen.context("no screen after scrolling")?);
         }
         let says = |s: &Snapshot| s.elements.iter().filter(|e| e.layer != "status").map(|e| (e.role.clone(), e.label.clone(), e.value.clone(), e.selected)).collect::<BTreeSet<_>>();
-        let tap = |s: &Snapshot| ax::tap(self.0, &find(s).with_context(|| format!("{} is not on the screen", c.target))?, 0, After::Full)?.screen.context("no screen after the tap");
+        let tap = |s: &Snapshot| ax::tap(self.0, &find(s).with_context(|| format!("{} is not on the screen", c.target))?, 0, After::Full)?.screen.map(|s| self.mine(s)).context("no screen after the tap");
         let now = tap(&s)?;
         if now.front != s.front || says(&now) != says(&s) {
             return Ok(now);
         }
         // nothing changed: a bar floating beside it may take touches beyond its edge. Once more, nearer the middle
         let low = now.elements.iter().find(|e| target(e).as_ref() == Some(&c.target)).is_some_and(|e| e.frame[1] > now.screen.1 / 2.0);
-        let moved = ax::scroll(self.0, if low { "down" } else { "up" }, 0.3, None, After::Full)?.screen.context("no screen after scrolling")?;
-        if find(&moved).is_some() { tap(&moved) } else { Ok(now) }
+        let moved = ax::scroll(self.0, if low { "down" } else { "up" }, 0.3, None, After::Full).ok().and_then(|r| r.screen);
+        moved.filter(|m| find(m).is_some()).map_or(Ok(now), |m| tap(&m))
     }
 
     fn scroll(&mut self) -> Result<Snapshot> {
-        ax::scroll(self.0, "down", 1.1, None, After::Full)?.screen.context("no screen after scrolling")
+        // an error: nothing here scrolls
+        let s = ax::scroll(self.0, "down", 1.1, None, After::Full).ok().and_then(|r| r.screen);
+        Ok(self.mine(s.map_or_else(|| ax::snapshot(self.0, ax::SnapOpts::default()), Ok)?))
     }
 
     fn crash(&mut self) -> Option<String> {
@@ -202,7 +212,7 @@ fn skip(e: &El, lim: &Limits) -> Option<String> {
     if e.web {
         return Some("web page".into());
     }
-    if !matches!(e.role.as_str(), "button" | "link" | "cell" | "tab" | "icon" | "node") {
+    if !matches!(e.role.as_str(), "button" | "link" | "cell" | "tab" | "icon" | "node" | "element") {
         return Some("not a button".into());
     }
     let words = format!(" {} ", l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
@@ -302,11 +312,11 @@ impl Map {
     pub fn text(&self) -> String {
         let mut o = self.summary() + "\n";
         for s in &self.screens {
-            o += &format!("\n{} {:?}\n", s.id, s.title);
+            o += &format!("\n{} \"{}\"\n", s.id, s.title);
             for c in &s.controls {
                 let to = match &c.result {
                     Outcome::Screen(id) if *id == s.id => "stays".into(),
-                    Outcome::Screen(id) => format!("{id} {:?}", self.index(id).map_or("", |i| &self.screens[i].title)),
+                    Outcome::Screen(id) => format!("{id} \"{}\"", self.index(id).map_or("", |i| &self.screens[i].title)),
                     Outcome::App(a) => format!("app {a}"),
                     Outcome::Crash(r) => format!("CRASH {r}"),
                     Outcome::Skipped(w) => format!("left alone: {w}"),
@@ -397,7 +407,9 @@ impl Walk<'_> {
     }
 
     fn controls(&self, to: &mut Screen, s: &Snapshot, below: bool) {
-        for e in parts(s).filter(|e| !matches!(e.role.as_str(), "text" | "heading" | "image" | "element" | "webview" | "list") && !is_back(e)) {
+        // a watch's list rows say nothing of being buttons; elsewhere such a row is a fact ("Serial Number")
+        let row = |e: &El| s.platform == "watchos" && e.key.is_some();
+        for e in parts(s).filter(|e| !matches!(e.role.as_str(), "text" | "heading" | "image" | "webview" | "list") && (e.role != "element" || row(e)) && !is_back(e)) {
             let Some(target) = target(e).filter(|t| !to.controls.iter().any(|c| c.target == *t)) else { continue };
             let many = || (to.controls.len() >= self.lim.controls).then(|| format!("over {} on one screen", self.lim.controls));
             let result = skip(e, self.lim).or_else(many).map_or(Outcome::Todo, Outcome::Skipped);
@@ -466,10 +478,10 @@ pub fn walk(map: &mut Map, app: &mut dyn App, lim: &Limits, save: &mut dyn FnMut
             }
         };
         let to = match &result {
-            Outcome::Screen(id) => w.map.index(id).map_or(String::new(), |i| format!("{id} {:?}", w.map.screens[i].title)),
+            Outcome::Screen(id) => w.map.index(id).map_or(String::new(), |i| format!("{id} \"{}\"", w.map.screens[i].title)),
             r => serde_json::to_string(r)?,
         };
-        say(&format!("{} {:?}  {} -> {to}", w.map.screens[s].id, w.map.screens[s].title, ctl.target));
+        say(&format!("{} \"{}\"  {} -> {to}", w.map.screens[s].id, w.map.screens[s].title, ctl.target));
         w.map.screens[s].controls[c].result = result;
         save(w.map)?;
     }

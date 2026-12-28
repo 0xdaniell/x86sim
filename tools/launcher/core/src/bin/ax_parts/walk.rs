@@ -4,6 +4,7 @@ use crate::x86sim_parts::args::{flag, need};
 use anyhow::{bail, ensure, Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use x86sim_core::mksimdevice::read_dict;
 use x86sim_core::walk::{self, Device, Limits, Map};
 use x86sim_core::{instance, json};
 
@@ -63,6 +64,11 @@ pub fn run(pick: impl Fn() -> Result<instance::Instance>, mut a: Vec<String>) ->
             let mut m = if file.exists() { Map::load(&file)? } else { Map { app: app.into(), ..Default::default() } };
             ensure!(m.app == app, "{} is the map of {} (-o: another file)", file.display(), m.app);
             let inst = pick()?;
+            let prefs = read_dict(&inst.dir.join("data/Library/Preferences/.GlobalPreferences.plist")).unwrap_or_default();
+            let lang = prefs.get("AppleLanguages").and_then(|l| l.as_array()?.first()?.as_string()).unwrap_or("en");
+            if lim.deny.is_empty() && !lang.starts_with("en") {
+                eprintln!("x86sim walk: the words left alone (Delete, Buy, ...) are English and this device's language is {lang}: add yours with --deny");
+            }
             walk::walk(&mut m, &mut Device(&inst, app), &lim, &mut |m| m.write(&file), &mut |l| eprintln!("{l}"))?;
             if as_json {
                 json::print(&m)?;
