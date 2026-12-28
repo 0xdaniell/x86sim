@@ -619,6 +619,16 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   cycle: its translated code does not fit a core's 1 MB cache and is fetched again tens of millions of times. Steady loops
   run at 3.3. Tried without gain: linked import stubs (kept, they were meant to be), a hand-written objc_msgSend, longer
   blocks (side exits), the hot blocks side by side. Not tried: smaller blocks, their exits elsewhere.
+- **Frames on a processor's own graphics** (2026-12-28, a Radeon 610M, two compute units, 2560x1600; pictures a second
+  in the frame ring, before -> after): Maps panned 11-14 -> 53-56, Settings scrolled 51 -> 60, Safari 58 -> 59, Finder 59,
+  a dragged window 56-57, Maps zoomed 49 -> 51, Settings' sidebar 49. WindowServer gives its swaps with no event, so
+  ikernel now shows one once the GPU has drawn it and has the compositor wait for the one before, as a display does;
+  without that its frames piled up on a busy GPU and most were never seen. The screen is copied out right behind the
+  compositor's last command buffer (`build/retail-patches/reims-vgpu/surface-caches-a-picture-of-two-...`), an integrated
+  Radeon draws without colour compression (`RADV_DEBUG=nodcc`, unless `RADV_DEBUG` is set), and metal2vulkan scales
+  pixel-coordinate samplers behind a branch. What is left: a panned Maps picture takes this GPU 16 ms of a refresh's 16.7,
+  nearly all of it Maps' and the compositor's own drawing; the sidebar is Settings' main thread (0.7 of a core of
+  translated code, a flat profile).
 - **Menus** open after about 150 ms, nearly the same each time: not looked into.
 
 ## Not done yet
