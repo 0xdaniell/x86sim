@@ -1,0 +1,166 @@
+{
+  "$defs": {
+    "Control": {
+      "properties": {
+        "below": {
+          "description": "it showed only after scrolling down",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "target": {
+          "description": "what `x86sim tap` takes: `button:General`, or `id:...` for one without a label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "result"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "description": "What came of a control",
+      "oneOf": [
+        {
+          "const": "todo",
+          "description": "not tried yet",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "the screen (its id) that was up after the tap; its own: it stayed",
+          "properties": {
+            "screen": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "screen"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "another app came up (its bundle id)",
+          "properties": {
+            "app": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "app"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "the app crashed (the crash record)",
+          "properties": {
+            "crash": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "crash"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "not tapped, and why",
+          "properties": {
+            "skipped": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "skipped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "the tap could not be made, and why",
+          "properties": {
+            "failed": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "failed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Screen": {
+      "properties": {
+        "controls": {
+          "items": {
+            "$ref": "#/$defs/Control"
+          },
+          "type": "array"
+        },
+        "depth": {
+          "description": "taps from the first screen when it was found",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "s1, s2, ...",
+          "type": "string"
+        },
+        "keys": {
+          "description": "what it is recognised by: its elements' roles and labels, digits as #, no values",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "title": {
+          "description": "its first heading, else the control that led to it",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "depth",
+        "keys",
+        "controls"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "An app's screens and the ways between them (`x86sim walk --json`, the map file)",
+  "properties": {
+    "app": {
+      "description": "the app's bundle id",
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "description": "the layout version of this JSON",
+      "type": "integer"
+    },
+    "screens": {
+      "description": "in the order they were found; the first is the app's first screen",
+      "items": {
+        "$ref": "#/$defs/Screen"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "app",
+    "screens"
+  ],
+  "title": "Map",
+  "type": "object"
+}

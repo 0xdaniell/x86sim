@@ -1,0 +1,583 @@
+//! `x86sim walk`: goes through an app by itself and draws the map of its screens. Breadth first, from the app's first
+//! screen: every control of a screen is tapped once, what comes up is recognised as a screen seen before or added as a
+//! new one, and the way back is found. No model and no script: labels and roles from the screen reader (ax.rs) decide.
+//!
+//! - The map file is also the checkpoint: a control not tried yet is `todo`, it is written after every tap, and a walk
+//!   given the same file goes on from there.
+//! - What could change or destroy something is left alone ([`DENY`], switches, fields, the system's own alerts), and
+//!   the map says why.
+//! - A crash is an edge of the map as any other: the shortest way to it is a flow file ([`Map::flow`]), which
+//!   `x86sim flow run` repeats and `flow shrink` cuts down.
+use crate::ax::{self, After, El, Snapshot};
+use crate::flow::{Flow, Setup};
+use crate::instance::Instance;
+use crate::json::Schema;
+use anyhow::{Context, Result};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Words of a control's label that keep it from being tapped (whole words, any case)
+pub const DENY: &[&str] = &[
+    "apply", "block", "buy", "call", "checkout", "clear", "confirm", "deactivate", "delete", "dial", "disable", "discard", "donate", "download", "emergency", "erase", "forget", "format", "install", "invite", "log out",
+    "order", "pay", "place", "post", "power off", "publish", "purchase", "remove", "report", "reset", "restart", "restore", "send", "shut down", "sign out", "sos", "submit", "subscribe", "transfer", "turn off", "uninstall",
+    "unpair", "unsubscribe", "withdraw",
+];
+/// The answers to a system alert that give nothing away
+const REFUSE: &[&str] = &["don’t allow", "don't allow", "not now", "cancel", "close", "later", "dismiss"];
+/// Controls that lead back: they are the walk's way back, not a way to somewhere
+const BACK: &[&str] = &["back", "close", "cancel"];
+/// How far a new screen is scrolled to read all of it, in steps of most of a screen
+const SCROLLS: usize = 6;
+
+/// An app's screens and the ways between them (`x86sim walk --json`, the map file)
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Map {
+    pub schema: Schema<1>,
+    /// the app's bundle id
+    pub app: String,
+    /// in the order they were found; the first is the app's first screen
+    pub screens: Vec<Screen>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Screen {
+    /// s1, s2, ...
+    pub id: String,
+    /// its first heading, else the control that led to it
+    pub title: String,
+    /// taps from the first screen when it was found
+    pub depth: usize,
+    /// what it is recognised by: its elements' roles and labels, digits as #, no values
+    pub keys: BTreeSet<String>,
+    pub controls: Vec<Control>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Control {
+    /// what `x86sim tap` takes: `button:General`, or `id:...` for one without a label
+    pub target: String,
+    /// it showed only after scrolling down
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub below: bool,
+    pub result: Outcome,
+}
+
+/// What came of a control
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// not tried yet
+    #[default]
+    Todo,
+    /// the screen (its id) that was up after the tap; its own: it stayed
+    Screen(String),
+    /// another app came up (its bundle id)
+    App(String),
+    /// the app crashed (the crash record)
+    Crash(String),
+    /// not tapped, and why
+    Skipped(String),
+    /// the tap could not be made, and why
+    Failed(String),
+}
+
+/// How far a walk goes
+#[derive(Debug, Clone)]
+pub struct Limits {
+    pub screens: usize,
+    pub depth: usize,
+    pub controls: usize,
+    pub time: Duration,
+    /// words left alone besides [`DENY`], and words of it that are allowed
+    pub deny: Vec<String>,
+    pub allow: Vec<String>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { screens: 50, depth: 4, controls: 40, time: Duration::from_secs(600), deny: vec![], allow: vec![] }
+    }
+}
+
+/// What a walk needs of the app on its phone
+pub trait App {
+    /// The app from its start: its first screen
+    fn start(&mut self) -> Result<Snapshot>;
+    /// A tap on exactly this control: the screen after it
+    fn tap(&mut self, c: &Control) -> Result<Snapshot>;
+    /// The screen scrolled down by most of a screen
+    fn scroll(&mut self) -> Result<Snapshot>;
+    /// The app's newest crash record
+    fn crash(&mut self) -> Option<String>;
+}
+
+pub struct Device<'a>(pub &'a Instance, pub &'a str);
+
+impl App for Device<'_> {
+    fn start(&mut self) -> Result<Snapshot> {
+        ax::terminate(self.0, self.1, After::None)?;
+        ax::launch(self.0, self.1, &[], After::Full)?.screen.context("no screen after the launch")
+    }
+
+    fn tap(&mut self, c: &Control) -> Result<Snapshot> {
+        // exactly this one, by its ref: a target's looser match ("Close" is "Close All") could be a denied control
+        let find = |s: &Snapshot| s.elements.iter().find(|e| !e.offscreen && !e.covered && target(e).as_ref() == Some(&c.target)).map(|e| format!("@{}", e.r));
+        let mut s = ax::snapshot(self.0, ax::SnapOpts::default())?;
+        if find(&s).is_none() {
+            let to = |dir| ax::scroll_to(self.0, &c.target, dir, SCROLLS as u32, After::Full);
+            s = to("down").or_else(|_| to("up"))?.screen.context("no screen after scrolling")?;
+        }
+        let says = |s: &Snapshot| s.elements.iter().filter(|e| e.layer != "status").map(|e| (e.role.clone(), e.label.clone(), e.value.clone(), e.selected)).collect::<BTreeSet<_>>();
+        let tap = |s: &Snapshot| ax::tap(self.0, &find(s).with_context(|| format!("{} is not on the screen", c.target))?, 0, After::Full)?.screen.context("no screen after the tap");
+        let now = tap(&s)?;
+        if now.front != s.front || says(&now) != says(&s) {
+            return Ok(now);
+        }
+        // nothing changed: a bar floating beside it may take touches beyond its edge. Once more, nearer the middle
+        let low = now.elements.iter().find(|e| target(e).as_ref() == Some(&c.target)).is_some_and(|e| e.frame[1] > now.screen.1 / 2.0);
+        let moved = ax::scroll(self.0, if low { "down" } else { "up" }, 0.3, None, After::Full)?.screen.context("no screen after scrolling")?;
+        if find(&moved).is_some() { tap(&moved) } else { Ok(now) }
+    }
+
+    fn scroll(&mut self) -> Result<Snapshot> {
+        ax::scroll(self.0, "down", 1.1, None, After::Full)?.screen.context("no screen after scrolling")
+    }
+
+    fn crash(&mut self) -> Option<String> {
+        crate::devctl::crash_mark(&self.0.dir, self.1).map(|p| p.display().to_string())
+    }
+}
+
+/// The elements of the app in front, and an alert over it; not what another process shows in it, not the keyboard's keys
+fn parts(s: &Snapshot) -> impl Iterator<Item = &El> {
+    s.elements.iter().filter(|e| (e.layer == "system" || (e.layer == "app" && s.front.first() == Some(&e.app))) && !e.ocr && e.role != "key")
+}
+
+fn label(e: &El) -> &str {
+    e.label.as_deref().map(str::trim).unwrap_or("")
+}
+
+/// How a control is named: by its role and label, else by its identifier
+fn target(e: &El) -> Option<String> {
+    match (label(e), e.id.as_deref()) {
+        ("", None | Some("")) => None,
+        ("", Some(id)) => Some(format!("id:{id}")),
+        (l, _) => Some(format!("{}:{l}", e.role)),
+    }
+}
+
+fn is_back(e: &El) -> bool {
+    e.id.as_deref() == Some("BackButton") || BACK.contains(&label(e).to_lowercase().as_str())
+}
+
+fn title(s: &Snapshot) -> &str {
+    parts(s).filter(|e| e.role == "heading").min_by(|a, b| a.frame[1].total_cmp(&b.frame[1])).map(label).unwrap_or("")
+}
+
+fn digits(s: &str) -> String {
+    s.chars().map(|c| if c.is_numeric() { '#' } else { c }).collect()
+}
+
+fn keys(s: &Snapshot) -> BTreeSet<String> {
+    let of = |e: &El| {
+        let name = digits(if label(e).is_empty() { e.id.as_deref().unwrap_or("") } else { label(e) });
+        (!name.is_empty()).then(|| format!("{}{} {name}", e.role, if e.selected { "*" } else { "" }))
+    };
+    parts(s).filter_map(of).collect()
+}
+
+/// Why a control is not tapped, if it is not
+fn skip(e: &El, lim: &Limits) -> Option<String> {
+    let l = label(e).to_lowercase();
+    if e.layer == "system" && !REFUSE.contains(&l.as_str()) {
+        return Some("the system's".into());
+    }
+    if !e.enabled {
+        return Some("disabled".into());
+    }
+    if e.web {
+        return Some("web page".into());
+    }
+    if !matches!(e.role.as_str(), "button" | "link" | "cell" | "tab" | "icon" | "node") {
+        return Some("not a button".into());
+    }
+    let words = format!(" {} ", l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let own = lim.deny.iter().map(String::as_str);
+    let word = DENY.iter().copied().filter(|w| !lim.allow.iter().any(|a| a.eq_ignore_ascii_case(w))).chain(own).find(|w| words.contains(&format!(" {} ", w.to_lowercase())));
+    word.map(|w| format!("could change something ({w})"))
+}
+
+impl Map {
+    pub fn load(path: &Path) -> Result<Map> {
+        let t = std::fs::read_to_string(path).with_context(|| format!("map: {}", path.display()))?;
+        serde_json::from_str(&t).with_context(|| format!("map: {}", path.display()))
+    }
+
+    /// Written beside and moved into place: a walk stopped meanwhile leaves the last one whole
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let tmp = path.with_extension("part");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)? + "\n").and_then(|()| std::fs::rename(&tmp, path)).with_context(|| format!("map: {}", path.display()))
+    }
+
+    /// The screen this is, if it was seen before. One title: most of the smaller set is in the other (a list
+    /// scrolled, still loading, or another item's page); else nearly everything is the same.
+    fn known(&self, s: &Snapshot) -> Option<usize> {
+        let (t, k) = (digits(title(s)), keys(s));
+        let of = |x: &Screen| {
+            let (both, less) = (x.keys.intersection(&k).count() as f64, x.keys.len().min(k.len()).max(1));
+            let mut titles = x.keys.iter().filter_map(|h| h.strip_prefix("heading ")).peekable();
+            // (without a title, a few elements say too little: an empty page has a back button too)
+            let same = if t.is_empty() { titles.peek().is_none() && less > 4 } else { titles.any(|h| h == t.as_str()) };
+            let (part, all) = (both / less as f64, both / x.keys.union(&k).count().max(1) as f64);
+            ((same && part >= 0.7) || all >= 0.85).then_some(all)
+        };
+        self.screens.iter().enumerate().filter_map(|(i, x)| Some((i, of(x)?))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        self.screens.iter().position(|s| s.id == id)
+    }
+
+    /// The shortest way from one screen to another: (screen, control) pairs
+    fn way(&self, from: usize, to: usize) -> Option<Vec<(usize, usize)>> {
+        let mut came: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut q = VecDeque::from([from]);
+        while let Some(s) = q.pop_front().filter(|_| from != to && !came.contains_key(&to)) {
+            for (c, x) in self.screens[s].controls.iter().enumerate() {
+                let Outcome::Screen(id) = &x.result else { continue };
+                if let Some(n) = self.index(id).filter(|n| *n != from && !came.contains_key(n)) {
+                    came.insert(n, (s, c));
+                    q.push_back(n);
+                }
+            }
+        }
+        let (mut at, mut way) = (to, vec![]);
+        while at != from {
+            let step = *came.get(&at)?;
+            way.push(step);
+            at = step.0;
+        }
+        way.reverse();
+        Some(way)
+    }
+
+    /// The shortest way from the first screen to what `name` is: a screen by its id or title, else a control by its
+    /// label (the last step taps it)
+    pub fn route(&self, name: &str) -> Result<Vec<(usize, usize)>> {
+        let eq = |a: &str| a.to_lowercase() == name.to_lowercase();
+        let screens = self.screens.iter().enumerate().filter(|(_, s)| eq(&s.id) || eq(&s.title)).filter_map(|(i, _)| self.way(0, i));
+        let controls = self.screens.iter().enumerate().flat_map(|(i, s)| s.controls.iter().enumerate().map(move |(c, x)| (i, c, x)));
+        let taps = controls.filter(|(_, _, x)| eq(&x.target) || x.target.split_once(':').is_some_and(|(_, l)| eq(l))).filter_map(|(i, c, _)| Some([self.way(0, i)?, vec![(i, c)]].concat()));
+        screens.min_by_key(Vec::len).or_else(|| taps.min_by_key(Vec::len)).with_context(|| format!("no way to {name:?} in the map of {} (x86sim walk show lists its screens)", self.app))
+    }
+
+    /// A route as a flow: the app from its start, then its taps
+    pub fn flow(&self, name: &str, route: &[(usize, usize)]) -> Flow {
+        let steps = route.iter().map(|(s, c)| &self.screens[*s].controls[*c]).flat_map(|c| c.below.then(|| json!({"scroll_to": c.target})).into_iter().chain([json!({"tap": c.target})])).collect();
+        Flow { name: name.into(), setup: Setup { app: Some(self.app.clone()), ..Default::default() }, steps }
+    }
+
+    pub fn crashes(&self) -> Vec<(usize, usize, &str)> {
+        let all = self.screens.iter().enumerate().flat_map(|(i, s)| s.controls.iter().enumerate().map(move |(c, x)| (i, c, x)));
+        all.filter_map(|(i, c, x)| if let Outcome::Crash(r) = &x.result { Some((i, c, r.as_str())) } else { None }).collect()
+    }
+
+    fn count(&self, of: impl Fn(&Outcome) -> bool) -> usize {
+        self.screens.iter().flat_map(|s| &s.controls).filter(|c| of(&c.result)).count()
+    }
+
+    /// One line: what was found and what is left
+    pub fn summary(&self) -> String {
+        let n = |of: fn(&Outcome) -> bool| self.count(of);
+        let (todo, skipped, failed) = (n(|o| *o == Outcome::Todo), n(|o| matches!(o, Outcome::Skipped(_))), n(|o| matches!(o, Outcome::Failed(_))));
+        let all: usize = self.screens.iter().map(|s| s.controls.len()).sum();
+        format!("{}: {} screen(s), {} control(s) tapped, {} crash(es); {skipped} left alone, {failed} not reached, {todo} still to do", self.app, self.screens.len(), all - todo - skipped - failed, self.crashes().len())
+    }
+
+    /// For people: each screen with its controls and where they lead
+    pub fn text(&self) -> String {
+        let mut o = self.summary() + "\n";
+        for s in &self.screens {
+            o += &format!("\n{} {:?}\n", s.id, s.title);
+            for c in &s.controls {
+                let to = match &c.result {
+                    Outcome::Screen(id) if *id == s.id => "stays".into(),
+                    Outcome::Screen(id) => format!("{id} {:?}", self.index(id).map_or("", |i| &self.screens[i].title)),
+                    Outcome::App(a) => format!("app {a}"),
+                    Outcome::Crash(r) => format!("CRASH {r}"),
+                    Outcome::Skipped(w) => format!("left alone: {w}"),
+                    Outcome::Failed(w) => format!("not reached: {w}"),
+                    Outcome::Todo => "to do".into(),
+                };
+                o += &format!("  {} -> {to}\n", c.target);
+            }
+        }
+        o
+    }
+
+    /// As a Mermaid flowchart (GitHub and many editors draw it)
+    pub fn mermaid(&self) -> String {
+        let q = |s: &str| {
+            let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ").replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+            if s.chars().count() > 40 { s.chars().take(39).collect::<String>() + "…" } else { s }
+        };
+        let mut o = "flowchart LR\n".to_string();
+        for s in &self.screens {
+            o += &format!("  {}[\"{}\"]\n", s.id, q(&s.title));
+        }
+        // one arrow for all the controls of a screen that lead to one place
+        let mut ways: Vec<(&str, String, &str, usize)> = vec![];
+        let (mut apps, mut n) = (Vec::<&str>::new(), 0);
+        for (s, c) in self.screens.iter().flat_map(|s| s.controls.iter().map(move |c| (s, c))) {
+            let to = match &c.result {
+                Outcome::Screen(id) if *id != s.id => id.clone(),
+                Outcome::Crash(_) => {
+                    n += 1;
+                    format!("x{n}((\"crash\"))")
+                }
+                Outcome::App(a) => {
+                    let i = apps.iter().position(|x| x == a).unwrap_or(apps.len());
+                    if i == apps.len() {
+                        apps.push(a);
+                    }
+                    format!("a{i}([\"{}\"])", q(a))
+                }
+                _ => continue,
+            };
+            match ways.iter_mut().find(|w| w.0 == s.id && w.1 == to) {
+                Some(w) => w.3 += 1,
+                None => ways.push((&s.id, to, c.target.split_once(':').map_or(&c.target, |x| x.1), 0)),
+            }
+        }
+        for (from, to, l, more) in ways {
+            o += &format!("  {from} -->|\"{}{}\"| {to}\n", q(l), if more > 0 { format!(" +{more}") } else { String::new() });
+        }
+        o
+    }
+}
+
+struct Walk<'a> {
+    map: &'a mut Map,
+    app: &'a mut dyn App,
+    lim: &'a Limits,
+    /// the control that leads back from the screen that is up now
+    back: Option<Control>,
+}
+
+impl Walk<'_> {
+    /// The screen a snapshot shows, added when it is new (then read to its end); None: the app is not in front
+    fn arrive(&mut self, s: Snapshot, depth: usize, by: &str) -> Result<Option<usize>> {
+        if !s.front.iter().any(|f| *f == self.map.app) {
+            return Ok(None);
+        }
+        self.back = parts(&s).find(|e| is_back(e) && !e.covered).and_then(target).map(|target| Control { target, ..Default::default() });
+        if let Some(i) = self.map.known(&s) {
+            return Ok(Some(i));
+        }
+        let t = title(&s);
+        let title = if t.is_empty() { by.split_once(':').map_or(by, |x| x.1) } else { t };
+        let mut new = Screen { id: format!("s{}", self.map.screens.len() + 1), title: title.into(), depth, keys: keys(&s), controls: vec![] };
+        self.controls(&mut new, &s, false);
+        // (an alert is all there; so is what doesn't move)
+        for _ in 0..if s.overlay { 0 } else { SCROLLS } {
+            let more = self.app.scroll()?;
+            let k = keys(&more);
+            if !more.front.contains(&self.map.app) || k.is_subset(&new.keys) {
+                break;
+            }
+            self.controls(&mut new, &more, true);
+            new.keys.extend(k);
+        }
+        self.map.screens.push(new);
+        Ok(Some(self.map.screens.len() - 1))
+    }
+
+    fn controls(&self, to: &mut Screen, s: &Snapshot, below: bool) {
+        for e in parts(s).filter(|e| !matches!(e.role.as_str(), "text" | "heading" | "image" | "element" | "webview" | "list") && !is_back(e)) {
+            let Some(target) = target(e).filter(|t| !to.controls.iter().any(|c| c.target == *t)) else { continue };
+            let many = || (to.controls.len() >= self.lim.controls).then(|| format!("over {} on one screen", self.lim.controls));
+            let result = skip(e, self.lim).or_else(many).map_or(Outcome::Todo, Outcome::Skipped);
+            to.controls.push(Control { target, below, result });
+        }
+    }
+
+    /// From the screen that is up to screen `to`: a control that leads there, the way back, else the app from its start
+    fn go(&mut self, mut at: Option<usize>, to: usize) -> Result<bool> {
+        for _ in 0..4 {
+            let Some(now) = at else { break };
+            if now == to {
+                return Ok(true);
+            }
+            let step = self.map.way(now, to).filter(|w| w.len() == 1).map(|w| self.map.screens[w[0].0].controls[w[0].1].clone());
+            let Some(c) = step.or(self.back.clone()) else { break };
+            at = match self.app.tap(&c) {
+                Ok(s) => self.arrive(s, self.map.screens[now].depth + 1, &c.target)?,
+                Err(_) => break,
+            };
+        }
+        let s = self.app.start()?;
+        let Some(mut now) = self.arrive(s, 0, "start")? else { return Ok(false) };
+        for (s, c) in self.map.way(now, to).unwrap_or_default() {
+            let c = self.map.screens[s].controls[c].clone();
+            let Ok(snap) = self.app.tap(&c) else { return Ok(false) };
+            match self.arrive(snap, self.map.screens[s].depth + 1, &c.target)? {
+                Some(n) => now = n,
+                None => return Ok(false),
+            }
+        }
+        Ok(now == to)
+    }
+}
+
+/// Walks the app until everything within the limits was tried. `save` gets the map after every tap; `say` a line of
+/// what came of it.
+pub fn walk(map: &mut Map, app: &mut dyn App, lim: &Limits, save: &mut dyn FnMut(&Map) -> Result<()>, say: &mut dyn FnMut(&str)) -> Result<()> {
+    let end = Instant::now() + lim.time;
+    let mut w = Walk { map, app, lim, back: None };
+    let first = w.app.start()?;
+    let mut at = w.arrive(first, 0, "start")?;
+    anyhow::ensure!(at.is_some(), "{} is not in front after its launch", w.map.app);
+    save(w.map)?;
+    while w.map.screens.len() < lim.screens && Instant::now() < end {
+        let todo = |s: &Screen| s.controls.iter().position(|c| c.result == Outcome::Todo);
+        let Some((s, c)) = w.map.screens.iter().enumerate().filter(|(_, s)| s.depth < lim.depth).find_map(|(i, s)| Some((i, todo(s)?))) else { break };
+        if !w.go(at.take(), s)? {
+            for c in w.map.screens[s].controls.iter_mut().filter(|c| c.result == Outcome::Todo) {
+                c.result = Outcome::Failed("its screen did not come up again".into());
+            }
+            save(w.map)?;
+            continue;
+        }
+        let ctl = w.map.screens[s].controls[c].clone();
+        let mark = w.app.crash();
+        let r = w.app.tap(&ctl);
+        let crash = w.app.crash().filter(|c| mark.as_ref() != Some(c));
+        let result = match (crash, r) {
+            (Some(c), _) => Outcome::Crash(c),
+            (None, Err(e)) => Outcome::Failed(format!("{e:#}").lines().next().unwrap_or("").into()),
+            (None, Ok(snap)) => {
+                let front = snap.front.first().cloned().unwrap_or_default();
+                at = w.arrive(snap, w.map.screens[s].depth + 1, &ctl.target)?;
+                at.map_or(Outcome::App(front), |i| Outcome::Screen(w.map.screens[i].id.clone()))
+            }
+        };
+        let to = match &result {
+            Outcome::Screen(id) => w.map.index(id).map_or(String::new(), |i| format!("{id} {:?}", w.map.screens[i].title)),
+            r => serde_json::to_string(r)?,
+        };
+        say(&format!("{} {:?}  {} -> {to}", w.map.screens[s].id, w.map.screens[s].title, ctl.target));
+        w.map.screens[s].controls[c].result = result;
+        save(w.map)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app of screens: (name, controls as (role, label, where it leads)); the first is its start
+    struct Fake {
+        screens: Vec<(&'static str, Vec<(&'static str, &'static str, &'static str)>)>,
+        at: usize,
+        taps: Vec<String>,
+        crashes: usize,
+    }
+
+    impl Fake {
+        fn new() -> Fake {
+            let tabs = |sel: &str| vec![("tab", if sel == "Home" { "Home*" } else { "Home" }, "Home"), ("tab", if sel == "Me" { "Me*" } else { "Me" }, "Me")];
+            let home = vec![("button", "News", "News"), ("button", "Delete Account", "Gone"), ("switch", "Wi-Fi", "Home"), ("button", "Help", "app:com.other")];
+            Fake {
+                screens: vec![
+                    ("Home", [tabs("Home"), home].concat()),
+                    ("Me", [tabs("Me"), vec![("button", "About", "About")]].concat()),
+                    ("News", vec![("button", "Back", "Home"), ("button", "Story 1", "Story"), ("button", "Story 2", "Story")]),
+                    ("Story", vec![("button", "Back", "News"), ("button", "Share", "crash")]),
+                    ("About", vec![("button", "Back", "Me"), ("button", "News", "News")]),
+                ],
+                at: 0,
+                taps: vec![],
+                crashes: 0,
+            }
+        }
+
+        fn screen(&self) -> Snapshot {
+            let el = |role: &str, l: &str| El { role: role.into(), label: Some(l.trim_end_matches('*').into()), selected: l.ends_with('*'), enabled: true, layer: "app".into(), app: "com.fake".into(), ..Default::default() };
+            let (name, controls) = &self.screens[self.at];
+            Snapshot { front: vec!["com.fake".into()], elements: [el("heading", name)].into_iter().chain(controls.iter().map(|c| el(c.0, c.1))).collect(), ..Default::default() }
+        }
+    }
+
+    impl App for Fake {
+        fn start(&mut self) -> Result<Snapshot> {
+            self.at = 0;
+            Ok(self.screen())
+        }
+        fn tap(&mut self, c: &Control) -> Result<Snapshot> {
+            self.taps.push(c.target.clone());
+            let to = self.screens[self.at].1.iter().find(|x| format!("{}:{}", x.0, x.1.trim_end_matches('*')) == c.target).context("not there")?.2;
+            if to == "crash" {
+                self.crashes += 1;
+            }
+            match self.screens.iter().position(|s| s.0 == to) {
+                Some(i) => {
+                    self.at = i;
+                    Ok(self.screen())
+                }
+                None => Ok(Snapshot { front: vec![to.trim_start_matches("app:").into()], ..Default::default() }),
+            }
+        }
+        fn scroll(&mut self) -> Result<Snapshot> {
+            Ok(self.screen())
+        }
+        fn crash(&mut self) -> Option<String> {
+            (self.crashes > 0).then(|| format!("crash-{}", self.crashes))
+        }
+    }
+
+    fn walked(map: &mut Map, app: &mut Fake, lim: &Limits) {
+        walk(map, app, lim, &mut |_| Ok(()), &mut |_| {}).unwrap();
+    }
+
+    fn result(m: &Map, screen: &str, target: &str) -> Outcome {
+        m.screens.iter().find(|s| s.title == screen).unwrap().controls.iter().find(|c| c.target == target).unwrap().result.clone()
+    }
+
+    #[test]
+    fn maps_every_screen_once_and_spares_what_changes_things() {
+        let (mut m, mut app) = (Map { app: "com.fake".into(), ..Default::default() }, Fake::new());
+        walked(&mut m, &mut app, &Limits::default());
+        assert_eq!(m.screens.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Home", "Me", "News", "About", "Story"]);
+        assert_eq!(result(&m, "Home", "button:Help"), Outcome::App("com.other".into()));
+        assert!(matches!(result(&m, "Home", "button:Delete Account"), Outcome::Skipped(w) if w.contains("delete")));
+        assert!(matches!(result(&m, "Home", "switch:Wi-Fi"), Outcome::Skipped(_)));
+        assert!(!app.taps.iter().any(|t| t.contains("Delete") || t.contains("Wi-Fi")));
+        // two stories, one screen; its crash once, with the shortest way there as a flow
+        assert_eq!(result(&m, "News", "button:Story 2"), result(&m, "News", "button:Story 1"));
+        assert_eq!(app.crashes, 1);
+        let f = m.flow("x", &m.route("share").unwrap());
+        assert_eq!(f.steps, [json!({"tap": "button:News"}), json!({"tap": "button:Story 1"}), json!({"tap": "button:Share"})]);
+        assert_eq!(f.setup.app.as_deref(), Some("com.fake"));
+        assert_eq!(m.route("About").unwrap().len(), 2);
+        assert!(m.route("Nowhere").is_err());
+        assert!(m.mermaid().contains("s1 -->|\"News\"| s3") && m.mermaid().contains("((\"crash\"))"));
+    }
+
+    #[test]
+    fn goes_on_from_its_map() {
+        let (mut m, mut app) = (Map { app: "com.fake".into(), ..Default::default() }, Fake::new());
+        walked(&mut m, &mut app, &Limits { depth: 1, ..Default::default() });
+        assert_eq!(result(&m, "News", "button:Story 1"), Outcome::Todo);
+        let mut m: Map = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        app.taps.clear();
+        walked(&mut m, &mut app, &Limits::default());
+        assert_eq!(m.count(|o| *o == Outcome::Todo), 0);
+        assert_eq!(m.screens.len(), 5);
+        assert!(!app.taps.contains(&"button:Help".into()), "done before: {:?}", app.taps);
+    }
+}

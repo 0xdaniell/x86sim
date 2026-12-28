@@ -92,6 +92,20 @@ screenshot, mouse and keyboard, and so are the retail Watch, TV and HomeView wit
 An agent can record what it did as a flow, a file of steps that runs again without the agent.
 [Testing](TESTING.md#tests-without-code) shows one.
 
+### A map of an app
+
+`walk` goes through an app by itself and writes down which button leads where. An agent can then go straight to a
+screen:
+
+```sh
+x86sim --phone work walk com.example.myapp
+x86sim walk route com.example.myapp.map.json "Export" -o export.toml
+x86sim --phone work flow run export.toml
+```
+
+It leaves buttons such as Delete, Buy and Sign Out alone. Still, use a device whose data you can lose.
+[How it works](reference/AGENT-TOOLS.md#walking-an-app)
+
 ## Several agents at once
 
 Give them a pool. Each agent takes a device, uses it and hands it back clean. When all are taken, the next one waits

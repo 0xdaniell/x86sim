@@ -220,6 +220,41 @@ x86sim --phone qa flow run login                      # a kept flow, by its name
 
 The MCP tools are `flow_run` (a `file`, or the flow inline as `flow`), `flow_shrink` and `flow_record`.
 
+### Walking an app
+
+`x86sim walk` goes through an app by itself and writes the map of its screens (`tools/launcher/core/src/walk.rs`). No
+model takes part: it reads the screen as `snapshot` does and taps.
+
+```sh
+x86sim --phone qa walk com.example.app                     # writes com.example.app.map.json
+x86sim walk show com.example.app.map.json [--mermaid]      # the map as text, or as a flowchart
+x86sim walk route com.example.app.map.json "Export as PDF" -o export.toml
+x86sim --phone qa flow run export.toml                     # goes there again
+```
+
+- **What it does.** Breadth first from the app's first screen: it scrolls each new screen to its end to list the
+  controls, then taps each one once. What comes up is a screen it knows or a new one. Rows that open the same kind of
+  page (`Note 1`, `Note 2`) lead to one screen, because digits don't count and most of the two pages is the same. It
+  goes on by a control that leads there, by the back button, or by starting the app again.
+- **What it leaves alone.** Switches, sliders, text fields, web pages, a system alert's answers other than a refusal
+  (`Don't Allow`, `Not Now`, `Cancel`), and every control whose label has a word that may change or cost something
+  (`Delete`, `Buy`, `Send`, `Sign Out`, `Reset`, ...). `--deny WORD` adds a word and `--allow WORD` takes one off the
+  list. The words are English and a label doesn't always say what a button does, so **use a device whose data you can
+  lose**: a pool device, or a clone.
+- **How far it goes.** 50 screens, 4 taps deep, 40 controls per screen and 10 minutes (`--screens`, `--depth`,
+  `--controls`, `--minutes`). A new screen takes about 5 s. The map is written after each tap, and a walk given a map
+  that is there goes on from it, so a stopped walk loses nothing.
+- **Crashes.** A crash goes into the map with its record, the walk continues, and the exit status is 1. The command it
+  prints, `x86sim walk route MAP "button:Export as PDF"`, gives the shortest known way there as a [flow](#flows): `flow
+  run` repeats the crash and `flow shrink` cuts its steps down. A crash that needs what the walk did earlier (a
+  changed setting, a filled list) may not repeat that way.
+- **`walk route MAP NAME`** takes a screen's title or id, or a control's label. An agent that has a map can go to a
+  screen with it instead of finding its way again.
+
+What it can't tell: two screens with the same title and nearly the same elements are one to it, a control without a
+label or identifier isn't tried, and a page that needs text typed or a sign-in ends the way there. The map's fields:
+docs/JSON.md `walk`.
+
 ### Text in pixels (OCR)
 
 A view that draws its own pixels (Metal, OpenGL, SpriteKit / SceneKit, a game engine, a web page's `<canvas>`) has no

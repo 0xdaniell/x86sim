@@ -153,6 +153,10 @@ x86sim --phone qa expect "Total" --contains "$42" --timeout 5   # PASS / FAIL (e
   A failure is an error that lists the matches and which condition each misses, or the nearest labels by text (a
   typo). `wait-for` (MCP `wait_for`) takes the same conditions: `wait-for "Status" --value Done`. A field's value can
   be checked through the label beside it: `expect "Email" --value me@example.com`.
+- An app you will work in for long: `x86sim --phone qa walk BUNDLEID` goes through it by itself (about 5 s per screen)
+  and writes the map of its screens; `x86sim walk show MAP` prints it, `x86sim walk route MAP "Screen or button" -o
+  f.toml` + `flow run f.toml` goes there. It also finds crashes (exit 1). It taps nearly everything except labels such
+  as Delete or Buy: use it only on a device whose data can be lost.
 - `drag FROM TO` (targets or `x,y`): hold (`--hold`, MCP `hold_ms`, default 600 ms) lifts a row, a draggable item or a
   home screen icon. The first drag and drop after a boot starts the drag service (druid) and may not drop: drag again.
 
