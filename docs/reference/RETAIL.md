@@ -156,8 +156,14 @@ rendering.
 
 The hub's page sends a Mac every mouse event as the pointer's place with the buttons held there (`hello`'s `mouse`),
 which becomes ikernel's absolute pointer: hover, left, right and middle button, double click, drag. The wheel scrolls
-where the pointer is: a notch 3 of ikernel's units (120 points), a touchpad one for one with the picture. Modifiers go
-as they are pressed; the right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+where the pointer is: a notch 120 points, a touchpad one for one with the picture. Modifiers go as they are pressed; the
+right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+
+A touchpad's scroll (and `pointer scroll`) reaches macOS as its own trackpad's: whole points, not accelerated, with the
+gesture's beginning and end. AppKit then scrolls ahead of the app (responsive scrolling), and Maps pans. A mouse wheel's
+turn has no gesture, and Maps zooms on it. The gesture ends when the viewer says so, or after 120 ms without a move.
+WindowServer takes the pointer for a trackpad by its `HIDScrollResolution` (over 18; fwprep gives it 400). As a plain
+wheel's, which it was until 2026-12-28, macOS accelerated every turn: 5 points went up to 57, a single notch 4.
 
 - **A finger** (a touchscreen, `x86sim tap` and `swipe`) presses the left button where it is; two fingers scroll.
 - **Several viewers** share the one pointer. Who holds a button has it alone until the button is up; a viewer that goes
@@ -621,14 +627,23 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   blocks (side exits), the hot blocks side by side. Not tried: smaller blocks, their exits elsewhere.
 - **Frames on a processor's own graphics** (2026-12-28, a Radeon 610M, two compute units, 2560x1600; pictures a second
   in the frame ring, before -> after): Maps panned 11-14 -> 53-56, Settings scrolled 51 -> 60, Safari 58 -> 59, Finder 59,
-  a dragged window 56-57, Maps zoomed 49 -> 51, Settings' sidebar 49. WindowServer gives its swaps with no event, so
+  Maps zoomed 49 -> 51, Settings' sidebar 49. WindowServer gives its swaps with no event, so
   ikernel now shows one once the GPU has drawn it and has the compositor wait for the one before, as a display does;
   without that its frames piled up on a busy GPU and most were never seen. The screen is copied out right behind the
   compositor's last command buffer (`build/retail-patches/reims-vgpu/surface-caches-a-picture-of-two-...`), an integrated
   Radeon draws without colour compression (`RADV_DEBUG=nodcc`, unless `RADV_DEBUG` is set), and metal2vulkan scales
   pixel-coordinate samplers behind a branch. What is left: a panned Maps picture takes this GPU 16 ms of a refresh's 16.7,
-  nearly all of it Maps' and the compositor's own drawing; the sidebar is Settings' main thread (0.7 of a core of
-  translated code, a flat profile).
+  nearly all of it Maps' and the compositor's own drawing.
+  Maps draws with 4 samples a pixel, and its picture's time follows the pixels written (1-2 ns each, as a bare Vulkan
+  program gets here). No gain from: a one-colour ground shader, culling triangles in the shader (`nggc`), the old geometry
+  path, colour compression, narrower waves. With 2 samples it runs at 56-58, still not 60, so it keeps its 4.
+  Scrolling as a trackpad does ([above](#a-macs-mouse)) took Settings' sidebar from 48 to 60 at the same 2,280 points a
+  second (late pictures: 57 of 242 -> 0 of 239), and gentle scrolls, which had moved every other refresh, to 60 too;
+  Settings' pages and Safari run at 60, Finder's lists at 58-60. Zooming Maps is at 54: four times a second its main
+  thread works 30-60 ms on a new set of tiles, all of it Maps' own code.
+  A dragged window runs at 60, but did at 33-47 whenever the mouse's moves came 5 to 7 ms after WindowServer's beat, by
+  chance for a whole drag with a 60 Hz mouse, a browser's: ikernel now holds a move due then until just after
+  (`kernel/pointer_pacer.h`). Measure a drag at an even speed: one that eases in and out rests at its ends.
 - **Menus** open after about 150 ms, nearly the same each time: not looked into.
 
 ## Not done yet

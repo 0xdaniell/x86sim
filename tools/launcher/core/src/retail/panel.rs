@@ -148,22 +148,24 @@ struct Pointer {
     /// and its release may come from two runs of the CLI)
     holder: u64,
     sent: Instant,
-    /// the wheel's turn (x, y) not sent yet
-    turn: (f32, f32),
+    /// when the touchpad scroll under way last moved
+    scroll: Option<Instant>,
 }
 
 impl Default for Pointer {
     fn default() -> Pointer {
-        Pointer { x: 0.5, y: 0.5, buttons: 0, holder: 0, sent: Instant::now(), turn: (0.0, 0.0) }
+        Pointer { x: 0.5, y: 0.5, buttons: 0, holder: 0, sent: Instant::now(), scroll: None }
     }
 }
 
-/// Points a Mac's page moves for one unit of the wheel (ikernel's kWheelPerPixel)
-const WHEEL_PT: f32 = 40.0;
-/// The least the wheel turns at once: macOS makes a smaller turn this one
-const WHEEL_LEAST: f32 = 0.1;
-/// Units of a mouse wheel's notch (iDroid's app: PanelView.handleMouseEvent)
+/// Units of a mouse wheel's notch (iDroid's app: PanelView.handleMouseEvent), 40 points each (ikernel's kWheelPoints)
 const WHEEL_NOTCH: f32 = 3.0;
+/// ikernel's hostlink::ScrollKind: a wheel's turn (units), a touchpad's fingers moving (points), and lifted
+const WHEEL_TURN: u32 = 0;
+const TOUCHPAD_MOVE: u32 = 1;
+const TOUCHPAD_END: u32 = 2;
+/// A touchpad's scroll that rests this long is over: most viewers can't tell that the fingers left it
+const SCROLL_REST: Duration = Duration::from_millis(120);
 
 impl Link {
     pub fn new(builtin: bool, mouse: Option<(f32, f32)>, kb_state: PathBuf) -> Link {
@@ -218,17 +220,31 @@ impl Link {
         true
     }
 
-    /// A Mac's wheel, in its units: positive scrolls the page down / right. A touchpad's small turns add up to one macOS
-    /// takes as it is
-    fn wheel(&self, dx: f32, dy: f32) {
+    /// A Mac's scroll, positive = the page goes down / right: a mouse wheel's turn, in its units, or a touchpad's move, in
+    /// points: a gesture, which macOS scrolls smoothly and Maps pans with (a wheel zooms it)
+    fn wheel(&self, kind: u32, dx: f32, dy: f32) {
+        if (dx, dy) == (0.0, 0.0) {
+            return;
+        }
+        let mut p = self.pointer.lock().unwrap(); // held while sending: no end between two moves
+        if kind == TOUCHPAD_MOVE && p.scroll.replace(Instant::now()).is_none() {
+            let link = self.clone();
+            std::thread::spawn(move || loop {
+                let Some(rest) = link.pointer.lock().unwrap().scroll.map(|t| SCROLL_REST.saturating_sub(t.elapsed())) else { return };
+                if rest.is_zero() {
+                    return link.scroll_end();
+                }
+                std::thread::sleep(rest);
+            });
+        }
+        self.words(&[WHEEL, dy.to_bits(), dx.to_bits(), kind, 0]);
+    }
+
+    /// The touchpad's scroll under way is over
+    fn scroll_end(&self) {
         let mut p = self.pointer.lock().unwrap();
-        let due = |rest: &mut f32, d: f32| {
-            *rest += d;
-            if rest.abs() < WHEEL_LEAST { 0.0 } else { std::mem::take(rest) }
-        };
-        let (x, y) = (due(&mut p.turn.0, dx), due(&mut p.turn.1, dy));
-        if (x, y) != (0.0, 0.0) {
-            self.words(&[WHEEL, y.to_bits(), x.to_bits(), 0, 0]);
+        if p.scroll.take().is_some() {
+            self.words(&[WHEEL, 0, 0, TOUCHPAD_END, 0]);
         }
     }
 
@@ -493,20 +509,19 @@ fn mouse_command(link: &Link, points: (f32, f32), line: &str) -> Result<(), Stri
             std::thread::sleep(Duration::from_millis(60));
             link.point(|p| p.buttons &= !b);
         }
-        ("pointer", "scroll") => link.wheel(n(2)? / WHEEL_PT, n(3)? / WHEEL_PT),
+        ("pointer", "scroll") => link.wheel(TOUCHPAD_MOVE, n(2)?, n(3)?),
         // the viewer went away: nothing stays pressed
         ("pointer", "remove") => {
             link.point(|p| p.buttons = 0);
         }
         ("wheel", "notch" | "px") => {
             let (dx, dy, x, y) = (n(2)?, n(3)?, n(4)?, n(5)?);
-            let (kx, ky) = if w[1] == "px" { (points.0 / n(6)?.max(1.0) / WHEEL_PT, points.1 / n(7)?.max(1.0) / WHEEL_PT) } else { (WHEEL_NOTCH, WHEEL_NOTCH) };
+            let (kind, kx, ky) = if w[1] == "px" { (TOUCHPAD_MOVE, points.0 / n(6)?.max(1.0), points.1 / n(7)?.max(1.0)) } else { (WHEEL_TURN, WHEEL_NOTCH, WHEEL_NOTCH) };
             if link.point(|p| (p.x, p.y) = (x, y)) {
-                link.wheel(dx * kx, dy * ky);
+                link.wheel(kind, dx * kx, dy * ky);
             }
         }
-        // nothing to lift: a wheel has no finger
-        ("wheel", "end" | "lift") => {}
+        ("wheel", "end" | "lift") => link.scroll_end(),
         _ => return Err(format!("{line}: not a mouse command")),
     }
     Ok(())
@@ -773,20 +788,22 @@ mod tests {
             let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
             (0..n / 20).map(|r| (w(r * 5), w(r * 5 + 1), w(r * 5 + 2), f32::from_bits(w(r * 5 + 3)), f32::from_bits(w(r * 5 + 4)))).collect()
         };
-        let wheel = |dy: f32, dx: f32| (WHEEL, dy.to_bits(), dx.to_bits(), 0.0, 0.0);
+        let wheel = |kind: u32, dy: f32, dx: f32| (WHEEL, dy.to_bits(), dx.to_bits(), f32::from_bits(kind), 0.0);
         assert_eq!(sent(&one, "pointer at 0.25 0.75 0"), [(POINTER, 0, 1, 0.25, 0.75)]);
         assert_eq!(sent(&one, "pointer at 0.25 0.75 0"), [], "the same again is nothing new");
         assert_eq!(sent(&one, "pointer at 0.25 0.75 3"), [(POINTER, 3, 1, 0.25, 0.75)]);
         assert_eq!(sent(&two, "pointer at 0.9 0.9 1"), [], "the first viewer drags");
         assert_eq!(sent(&two, "wheel notch 0 1 0.9 0.9"), []);
         assert_eq!(sent(&one, "pointer remove"), [(POINTER, 0, 1, 0.25, 0.75)]);
-        assert_eq!(sent(&two, "wheel notch 0 1 0.5 0.75"), [(POINTER, 0, 1, 0.5, 0.75), wheel(3.0, 0.0)]);
+        assert_eq!(sent(&two, "wheel notch 0 1 0.5 0.75"), [(POINTER, 0, 1, 0.5, 0.75), wheel(WHEEL_TURN, 3.0, 0.0)]);
         // 80 px of a picture half the screen's size in points are 160 points
-        assert_eq!(sent(&two, "wheel px 80 -40 0.5 0.75 640 400"), [wheel(-2.0, 4.0)]);
-        // a point is too little for macOS: three wait for the next two
-        assert_eq!(sent(&two, "wheel px 0 3 0.5 0.75 1280 800"), []);
-        assert_eq!(sent(&two, "wheel px 0 2 0.5 0.75 1280 800"), [wheel(0.125, 0.0)]);
-        assert_eq!(sent(&two, "wheel end"), []);
+        assert_eq!(sent(&two, "wheel px 80 -40 0.5 0.75 640 400"), [wheel(TOUCHPAD_MOVE, -80.0, 160.0)]);
+        assert_eq!(sent(&two, "wheel px 0 3 0.5 0.75 1280 800"), [wheel(TOUCHPAD_MOVE, 3.0, 0.0)]);
+        assert_eq!(sent(&two, "wheel end"), [wheel(TOUCHPAD_END, 0.0, 0.0)]);
+        assert_eq!(sent(&two, "wheel end"), [], "once");
+        assert_eq!(sent(&two, "pointer scroll 0 5"), [wheel(TOUCHPAD_MOVE, 5.0, 0.0)]);
+        std::thread::sleep(SCROLL_REST * 2);
+        assert_eq!(sent(&two, "wheel end"), [wheel(TOUCHPAD_END, 0.0, 0.0)], "ended by itself where the viewer does not say");
         assert_eq!(sent(&two, "pointer move 128 -80"), [(POINTER, 0, 1, 0.6, 0.65)]);
         assert_eq!(sent(&two, "pointer click right"), [(POINTER, 2, 1, 0.6, 0.65), (POINTER, 0, 1, 0.6, 0.65)]);
         assert_eq!(sent(&two, "touch down 0.5 0.5 top"), [(POINTER, 1, 1, 0.5, 0.5)]);
