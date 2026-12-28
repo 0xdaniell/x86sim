@@ -166,8 +166,8 @@ environment of the boot that starts it (`MTLVK_LOG=1 x86sim aot --device PHONE s
 running for other phones on that GPU keeps the environment it started with.
 In the guest (libsimshim): every render or compute pipeline `MTLSimDevice` refuses is logged with its functions and the
 compiler's message (the first 30 per process, on the app's stderr: `x86sim launch --console`, `x86sim logs`;
-`X86SIM_METAL_ERRLOG=0` off); `X86SIM_METAL_RETARGET=0|log` and `X86SIM_METAL_FBFETCH=0` switch the device-build
-workarounds (WORKAROUNDS.md); `X86SIM_METAL_LIMITS=gpu` and `X86SIM_METAL_MAX_BUFFER_MB`, `_WORKING_SET_MB`,
+`X86SIM_METAL_ERRLOG=0` off); `X86SIM_METAL_RETARGET=0|log`, `X86SIM_METAL_FBFETCH=0` and `X86SIM_METAL_APPLE3=0|1`
+(the GPU family) switch the device-build workarounds (WORKAROUNDS.md); `X86SIM_METAL_LIMITS=gpu` and `X86SIM_METAL_MAX_BUFFER_MB`, `_WORKING_SET_MB`,
 `_MAX_THREADS`, `_THREADS_XYZ`, `_TG_MEMORY_KB` (all unset by default) give apps other device limits than MTLSimDriver's
 fixed ones (see "Device limits" below). These are read at boot (the environment or x86sim.env) and reach every process
 of the phone through sim.env, MTLCompilerService included.

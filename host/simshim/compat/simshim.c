@@ -1132,6 +1132,30 @@ static unsigned long shim_fmtbuf(id self, SEL sel, unsigned long format)
 {
 	return shim_fmt_device_only(format) ? SHIM_FMT_ALIGN : shim_fmtbuf_orig(self, sel, format);
 }
+// A device build (.ipa) is written for iPhones, whose GPUs are all of family Apple3 or later; MTLSimDevice answers
+// Apple2, as Apple's simulator does for the builds made for it. MoltenVK then gives comparison samplers no compare
+// function (every shadow map reads as shadow) and draws no base vertices or indirect draws. `x86sim install` marks the
+// Info.plist of a build it converts (core/src/devapp.rs), and such an app hears Apple3 too. X86SIM_METAL_APPLE3=1: every
+// app, 0: none.
+#define SHIM_FAMILY_APPLE3 1003   // MTLGPUFamilyApple3
+static BOOL (*shim_family_orig)(id, SEL, long);
+static bool shim_family_device_build(void)
+{
+	static int known;   // 1 no, 2 yes; two threads that both ask first find the same
+	int k = __atomic_load_n(&known, __ATOMIC_RELAXED);
+	if (!k) {
+		const char* e = getenv("X86SIM_METAL_APPLE3");
+		CFBundleRef b = CFBundleGetMainBundle();
+		bool yes = e && *e ? strcmp(e, "0") != 0 : b && CFBundleGetValueForInfoDictionaryKey(b, CFSTR("X86SimDeviceBuild")) == kCFBooleanTrue;
+		__atomic_store_n(&known, k = yes ? 2 : 1, __ATOMIC_RELAXED);
+	}
+	return k == 2;
+}
+static BOOL shim_family(id self, SEL sel, long family)
+{
+	return shim_family_orig(self, sel, family) || (family == SHIM_FAMILY_APPLE3 && shim_family_device_build());
+}
+
 static bool shim_fmt_done;
 static void shim_fmt_added(const struct mach_header* mh, intptr_t slide)
 {
@@ -1142,6 +1166,7 @@ static void shim_fmt_added(const struct mach_header* mh, intptr_t slide)
 	struct { const char* sel; IMP mine; void** orig; } h[] = {
 		{"minimumLinearTextureAlignmentForPixelFormat:", (IMP) shim_fmtlin, (void**) &shim_fmtlin_orig},
 		{"minimumTextureBufferAlignmentForPixelFormat:", (IMP) shim_fmtbuf, (void**) &shim_fmtbuf_orig},
+		{"supportsFamily:", (IMP) shim_family, (void**) &shim_family_orig},
 	};
 	for (size_t i = 0; i < sizeof h / sizeof h[0]; i++) {
 		Method m = class_getInstanceMethod(d, sel_registerName(h[i].sel));

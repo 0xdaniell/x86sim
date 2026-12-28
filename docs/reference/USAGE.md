@@ -357,6 +357,10 @@ arm64 code is the same either way, so the conversion is metadata, on a copy (the
 Metal libraries are not rewritten: a precompiled metallib keeps its device triple, and libsimshim gives it the
 simulator's when the app loads it, so its pipelines build (`X86SIM_METAL_RETARGET=0` off; WORKAROUNDS.md).
 
+A device build is told that its GPU is of family Apple3, as every iPhone it was written for is; a simulator build hears
+Apple2, as on a Mac. `X86SIM_METAL_APPLE3=1` in an app's environment gives any app Apple3, `=0` takes it away. An app
+installed by x86Sim 0.22.1 or earlier gets it once it is installed again.
+
 App Store downloads are encrypted with FairPlay (`LC_ENCRYPTION_INFO` cryptid 1) for the device they were bought
 on and are refused with a message saying so; export a development, ad-hoc or enterprise build instead. Binaries
 without an arm64 slice (armv7, arm64e only, x86_64) are refused too. `x86sim devapp inspect X.ipa` shows what a
