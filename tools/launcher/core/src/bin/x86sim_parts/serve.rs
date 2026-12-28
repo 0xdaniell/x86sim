@@ -373,4 +373,9 @@ fn run(opts: Options, phone: Option<String>, open: bool) {
     }
     srv.shutdown();
     println!("x86sim serve: stopped");
+    let _ = std::io::stdout().flush();
+    // not exit(): NVIDIA's encoder library waits in its exit handler for a thread that never ends while a device's
+    // stream still encodes
+    // SAFETY: nothing is left to clean up (shutdown has)
+    unsafe { libc::_exit(0) }
 }
