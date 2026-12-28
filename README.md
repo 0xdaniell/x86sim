@@ -173,7 +173,7 @@ Agents that work from a shell can use the skill file in [skills/x86sim/SKILL.md]
 
 | | |
 |---|---|
-| **OS** | x86-64 Linux with glibc 2.39 or newer: Ubuntu 24.04+, Debian 13, Fedora 40+, Arch and derivatives, NixOS (with `appimage-run`, see [NixOS and containers](docs/USAGE.md#nixos-and-containers)); also in podman / docker containers |
+| **OS** | x86-64 Linux with glibc 2.39 or newer: Ubuntu 24.04+, Debian 13, Fedora 40+, Arch and derivatives, NixOS (with `appimage-run`, see [NixOS and containers](docs/USAGE.md#nixos-and-containers)); also in podman / docker containers and Firecracker VMs |
 | **Windows** | Through WSL 2: devices render on the CPU, and the hub opens in a Windows browser (see [Windows](docs/USAGE.md#windows-wsl-2)) |
 | **Kernel** | Linux 6.11 or newer recommended (older kernels run, slower; Ubuntu 24.04: `linux-generic-hwe-24.04`) |
 | **CPU** | x86-64 with SSE4.1, POPCNT and CX16 (any PC from the last decade) |
