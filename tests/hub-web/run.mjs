@@ -404,6 +404,12 @@ ok(await ev("!!document.querySelector('a[href^=\"https://www.apple.com/legal/\"]
 await ev("[...document.querySelectorAll('button')].find(b => b.textContent === 'I agree').click()");
 ok(await waitFor("!!document.querySelector('input[type=password][autocomplete=current-password]')"), "Apple Account: I agree, then a password field (this machine's browser)");
 ok(existsSync(join(T, "cfg/x86sim/apple-terms.json")), "…the terms agreed to, kept in apple-terms.json");
+// System: the page follows the system's while it is open
+await ev("[...document.querySelectorAll('button')].find(b => b.textContent === 'System').click()");
+for (const dark of [true, false]) {
+  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+  ok(await waitFor(`document.documentElement.classList.contains('dark') === ${dark}`), `Settings › Appearance › System: the page turns ${dark ? "dark" : "light"} with the system`);
+}
 await ev("[...document.querySelectorAll('button')].find(b => b.textContent === 'Light').click()");
 ok(await waitFor("!document.documentElement.classList.contains('dark')"), "…and back to Light");
 await cdp("Page.navigate", { url: base + "/#/settings" });
