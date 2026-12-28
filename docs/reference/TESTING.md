@@ -326,7 +326,17 @@ x86sim capture qa ring start              # keep qa's last 12 s of screen (--sec
 x86sim capture qa --app com.example.MyApp --label "login hangs" --out bug-123
 x86sim capture qa ring dump last.mp4      # only the video
 x86sim capture qa ring stop
+x86sim capture check last.mp4             # did the screen get stuck in it? (exit 1 when it did)
 ```
+
+**Did it get stuck?** `capture check VIDEO` looks through any recording of a screen (`x86sim record`, the keeper's, a
+UI test's) and says where it stood still (`--still S` seconds, default 5) and where it went round the same 2 to 4
+screens three times or more: a redirect loop, or an agent tapping back and forth. A bundle's `summary.md` and
+`index.html` say it too ("The screen stood still for the last 9.1 s"), which tells a hang from a failure on a screen
+that was still moving. It needs ffmpeg and reads only pixels, 8 frames a second, no model and no OCR
+(`tools/launcher/core/src/stuck.rs`). A caret, a small spinner and the clock are not movement, a video or an animation
+that plays is. Two screens that differ in less than 1% of their pixels are one to it, and a screen that rests for under
+a quarter of a second isn't seen. Neither finding is a fault by itself: a test that waits also stands still.
 
 The MCP tool `sim_capture` does the same (`action`: capture, ring_start, ring_stop, ring_status). The frame keeper
 reads the screen only when it changes, at most 8 times a second, and keeps about 1 MB a second of screen. `tests/ax/capture_e2e.py --phone NAME` checks `sim_capture` through MCP on a running phone.

@@ -192,6 +192,9 @@ x86sim --phone qa audio record --secs 5 out.wav   # what it plays: peak / RMS dB
 x86sim --phone qa audio record start out.wav   # in the background; tap what plays the sound, then audio record stop
 ```
 
+To see whether a recording got stuck, ask instead of watching it: `x86sim capture check rec.mp4` says where the screen
+stood still and where it went round the same 2 to 4 screens (exit 1).
+
 To check pixels against a known-good image, compare instead of looking: `x86sim compare qa base.png --record-missing`
 saves the baseline the first time and then answers PASS / FAIL with the changed pixels (`--mask X,Y,W,H`,
 `--mask-element TARGET`, `--diff out.png`; MCP `screen_compare`). `x86sim env qa --appearance dark --status-bar

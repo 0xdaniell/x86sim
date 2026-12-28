@@ -3,7 +3,7 @@
 use crate::x86sim_parts::args::{flag_all as flag, need as opt};
 use anyhow::{bail, Result};
 use std::path::PathBuf;
-use x86sim_core::{capture, instance};
+use x86sim_core::{capture, instance, stuck};
 
 pub const USAGE: &str = "  capture [--out DIR] [--app BUNDLEID] [--label TEXT] [--note TEXT] [--attach FILE]... [--secs S] [--json]
                                        one capture bundle now: screen.png, video.mp4 (the last seconds, when the frame
@@ -13,6 +13,9 @@ pub const USAGE: &str = "  capture [--out DIR] [--app BUNDLEID] [--label TEXT] [
                                        the frame keeper: the device's last S seconds of screen in memory (ends with its
                                        owner process, at stop, or after --max-life, default 3600 s)
   capture ring dump OUT.mp4 [--secs S] the kept seconds as a video
+  capture check VIDEO [--still S] [--json]
+                                       where a recording of a screen stood still (S seconds, default 5) or went round
+                                       the same 2 to 4 screens (3 times or more); exit 1 when it did
   capture index DIR                    index.html and summary.md over the bundles in DIR";
 
 fn num(args: &mut Vec<String>, name: &str, default: f64) -> Result<f64> {
@@ -42,6 +45,18 @@ pub fn run(inst: impl FnOnce() -> Result<instance::Instance>, mut args: Vec<Stri
             let Some(d) = args.get(1) else { bail!("capture index DIR") };
             let v = capture::index(std::path::Path::new(d))?;
             print(&v, json, format!("{} captures: {}/index.html", v.captures, d))
+        }
+        Some("check") => {
+            let still = num(&mut args, "--still", stuck::STILL)?;
+            let [_, f] = &args[..] else { bail!("capture check VIDEO [--still S] [--json]") };
+            let v = stuck::check(std::path::Path::new(f), still)?;
+            let lines = v.lines();
+            let t = if lines.is_empty() { format!("{} screen(s), not stuck", v.screens) } else { lines.join("\n") };
+            print(&v, json, t)?;
+            if !lines.is_empty() {
+                std::process::exit(1);
+            }
+            Ok(())
         }
         Some("ring") => {
             let inst = inst()?;

@@ -182,6 +182,8 @@ pub mod sim;
 pub mod simctl;
 /// x86sim skill: the skill file for coding agents, installed where they look
 pub mod skill;
+/// whether a video of a screen stood still or went round in a circle (x86sim capture check)
+pub mod stuck;
 /// the Swift toolchain's lldb set up for x86sim debug
 pub mod swiftlldb;
 /// simctl getenv / logverbose / upgrade / monitor / darwinup for a device (x86sim ctl simdevice)

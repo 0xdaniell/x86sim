@@ -679,6 +679,34 @@ A frame keeper's state, as it answers it
 | `schema` | 1 | always | the layout version of this JSON |
 <!-- /fields -->
 
+### capture-check
+
+<!-- fields capture-check -->
+`capture-check`
+
+`x86sim capture check --json`: where a video of a screen stood still or went round in a circle
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `duration_ms` | integer | always |  |
+| `file` | string | always |  |
+| `schema` | 1 | always | the layout version of this JSON |
+| `screens` | integer | always | different screens that came to rest |
+| `stuck` | [Stretch] | always | in the order they began; a screen that stands still inside a loop is there too |
+
+`Kind`: "still" or "loop"
+
+`Stretch`
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `from_ms` | integer | always |  |
+| `kind` | Kind | always |  |
+| `rounds` | integer | always | a loop's full rounds (still: 1) |
+| `screens` | integer | always | different screens in it (still: 1; a loop: 2 to 4) |
+| `to_ms` | integer | always |  |
+<!-- /fields -->
+
 ### compare
 
 <!-- fields compare -->

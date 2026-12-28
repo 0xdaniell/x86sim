@@ -53,6 +53,7 @@ mod tests {
             "capture-index" => capture::CaptureIndex,
             "capture-ring" => capture::RingState,
             "capture-dump" => capture::Dump,
+            "capture-check" => stuck::Check,
             "compare" => compare::Outcome,
             "documents" => documents::Documents,
             "net-capture" => net::CaptureSet,

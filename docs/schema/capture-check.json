@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "Kind": {
+      "oneOf": [
+        {
+          "const": "still",
+          "description": "one screen, no movement",
+          "type": "string"
+        },
+        {
+          "const": "loop",
+          "description": "the same screens in the same order, again and again",
+          "type": "string"
+        }
+      ]
+    },
+    "Stretch": {
+      "properties": {
+        "from_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "rounds": {
+          "description": "a loop's full rounds (still: 1)",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "screens": {
+          "description": "different screens in it (still: 1; a loop: 2 to 4)",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "from_ms",
+        "to_ms",
+        "screens",
+        "rounds"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`x86sim capture check --json`: where a video of a screen stood still or went round in a circle",
+  "properties": {
+    "duration_ms": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "file": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "description": "the layout version of this JSON",
+      "type": "integer"
+    },
+    "screens": {
+      "description": "different screens that came to rest",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stuck": {
+      "description": "in the order they began; a screen that stands still inside a loop is there too",
+      "items": {
+        "$ref": "#/$defs/Stretch"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "file",
+    "duration_ms",
+    "screens",
+    "stuck"
+  ],
+  "title": "Check",
+  "type": "object"
+}

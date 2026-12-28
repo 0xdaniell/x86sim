@@ -118,6 +118,11 @@ impl Sample {
         Sample { w: f.w, h: f.h, px: v }
     }
 
+    /// A picture that is already as small as a sample: RGB, every pixel of it
+    pub fn of_rgb(w: usize, h: usize, rgb: &[u8]) -> Sample {
+        Sample { w: w as u32, h: h as u32, px: rgb.as_chunks().0.to_vec() }
+    }
+
     /// The share of samples that changed between `self` and `b` (0.0 to 1.0); another size (a rotation) is 1.0
     pub fn change(&self, b: &Sample) -> f64 {
         if (self.w, self.h) != (b.w, b.h) || self.px.len() != b.px.len() {
