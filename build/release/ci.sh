@@ -23,8 +23,8 @@ inputs() { case $1 in
 	darling) echo $SELF external/darling host/arm64host tools/debug/set_macho_platform.py build/release/build.sh build/release/deps-ubuntu.sh build/darling-options.sh build/submodules.sh ;;
 	arm64jit) echo $SELF external/dynarmic linux/arm64jit build/release/build.sh build/release/deps-ubuntu.sh build/submodules.sh ;;
 	mtlvk) echo $SELF external/metal2vulkan linux/mtlvk build/release/build.sh ;;
-	# include_str!/include_bytes! of files outside the crate: features.rs, desktop.rs
-	launcher) echo $SELF tools/launcher cli/libexec/arm64/features-def.json build/release/x86sim.desktop build/release/x86sim.png \
+	# include_str!/include_bytes! of files outside the crate: features.rs, desktop.rs, skill.rs
+	launcher) echo $SELF tools/launcher cli/libexec/arm64/features-def.json build/release/x86sim.desktop build/release/x86sim.png skills/x86sim/SKILL.md \
 		build/release/build.sh ;;
 	retail) echo $SELF external/idroid external/dynarmic external/metal2vulkan build/retail.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
 	lavapipe) echo $SELF build/lavapipe.sh build/lavapipe-check.c build/release/build.sh build/release/deps-ubuntu.sh ;;

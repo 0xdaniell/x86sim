@@ -27,8 +27,12 @@ claude mcp add x86sim -- ~/.local/share/x86sim/x86sim.AppImage mcp
 { "mcpServers": { "x86sim": { "command": "/home/you/.local/share/x86sim/x86sim.AppImage", "args": ["mcp"] } } }
 ```
 
-**An agent that works in a shell** needs no server: every tool is also an `x86sim` command. Give it the skill file,
-[skills/x86sim/SKILL.md](../skills/x86sim/SKILL.md), which teaches it the loop.
+**An agent that works in a shell** needs no server: every tool is also an `x86sim` command. Give it the
+[skill file](../skills/x86sim/SKILL.md), which teaches it the loop:
+
+```sh
+x86sim skill install
+```
 
 Then ask for what you want: *"Run the app on an iPhone, sign in with the test account and tell me what's wrong with the
 settings screen."*

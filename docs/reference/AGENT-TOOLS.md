@@ -5,6 +5,10 @@
 How an agent reads a device's screen as text and acts on it, text read from pixels, screenshots with marks, an
 app's network traffic, and the MCP server's tools.
 [skills/x86sim/SKILL.md](../../skills/x86sim/SKILL.md) is the skill file that teaches a coding agent the loop.
+`x86sim skill install` puts it in the skills folder of each agent found in your home: `~/.claude/skills`,
+`~/.hermes/skills`, and `~/.agents/skills`, which Codex, Cursor, Gemini CLI, OpenClaw and pi share. `--scope project`
+does the same in the current folder, `--dir DIR` writes to one folder. The file is this version's, so run it again
+after an update. A link there is left alone. `x86sim skill` prints the file.
 
 ## Agents: reading the screen and acting on it
 

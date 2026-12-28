@@ -431,6 +431,11 @@ Pool (devices kept booted for agents / CI; `x86sim pool help`)
 
 Tools
   mcp                  the MCP server for AI agents (stdio): claude mcp add x86sim -- /path/to/x86sim mcp
+  skill                the skill file that teaches a coding agent x86Sim's commands, printed
+  skill install [--scope user|project] [--dir DIR]
+                       put it where the agents on this machine look: .claude/skills, .hermes/skills, and .agents/skills
+                       (Codex, Cursor, Gemini CLI, OpenClaw, pi) under your home (user, the default) or the current
+                       folder (project), or in DIR. Run it again after an update; a link there is left alone
   aot [--jc DIR] [--device D] status|update|build|config|features|sim|check|setup ...
                        the pre-translated (AOT) image, feature toggles (features set ID on|off), sim control
                        (`x86sim aot help` for all)
