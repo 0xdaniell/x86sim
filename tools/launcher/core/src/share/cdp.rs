@@ -293,7 +293,7 @@ fn ax_value(kind: &str, v: impl Into<Value>) -> Value {
 }
 
 impl Tab {
-    fn open(inst: &Instance, page: &WebPage) -> Result<Tab> {
+    fn open(inst: &Instance, page: &WebPage, wait: Duration) -> Result<Tab> {
         let mut t = Tab {
             id: target_id(page),
             s: rwi::Session::open(inst, page)?,
@@ -325,7 +325,7 @@ impl Tab {
             events: vec![],
         };
         // (a tab iOS suspended doesn't until it is in front again)
-        let end = Instant::now() + Duration::from_secs(3);
+        let end = Instant::now() + wait;
         while t.cur.is_empty() {
             ensure!(Instant::now() < end, "{} doesn't answer the inspector", page.url);
             if let Some(m) = t.s.recv(Duration::from_millis(500))? {
@@ -703,6 +703,11 @@ impl Tab {
             let world = self.bindings.iter().find(|b| args[1]["value"] == b.0.as_str()).and_then(|b| b.1.clone());
             let id = main(self, &world);
             return self.emit("Runtime", "Runtime.bindingCalled", json!({"name": args[1]["value"], "payload": args[2]["value"], "executionContextId": id}));
+        }
+        // a port WebKit never opens: iOS 26's Safari stays on the page it has
+        let unsafe_port = m["text"].as_str().is_some_and(|t| t.starts_with("Not allowed to use restricted network port"));
+        if let Some(nav) = self.nav.take_if(|_| unsafe_port) {
+            self.events.push((Some(nav.sess), "", String::new(), json!({"id": nav.id, "result": {"frameId": self.id, "errorText": "net::ERR_UNSAFE_PORT"}})));
         }
         let level = m["level"].as_str().unwrap_or("log");
         let at = json!({"url": m["url"].as_str().unwrap_or(""), "scriptId": "0", "functionName": "",
@@ -1642,12 +1647,14 @@ impl Bridge {
         if let Some(i) = self.tabs.iter().position(|t| t.id == target_id(p)) {
             return Ok(i);
         }
-        self.tabs.push(Tab::open(&self.inst, p)?);
+        self.tabs.push(Tab::open(&self.inst, p, ANSWER)?);
         Ok(self.tabs.len() - 1)
     }
 
     fn any_tab(&mut self) -> Result<usize> {
         if self.tabs.is_empty() {
+            // (one that was still starting may answer now)
+            self.asleep.clear();
             self.open(&self.known.clone());
         }
         ensure!(!self.tabs.is_empty(), "no page is open in front");
@@ -1659,7 +1666,7 @@ impl Bridge {
         let new: Vec<_> = pages.iter().filter(|p| !self.asleep.contains(&p.id) && !self.tabs.iter().any(|t| t.id == target_id(p))).collect();
         let inst = &self.inst;
         let tabs: Vec<_> = std::thread::scope(|s| {
-            let all: Vec<_> = new.iter().map(|p| s.spawn(move || Tab::open(inst, p))).collect();
+            let all: Vec<_> = new.iter().map(|p| s.spawn(move || Tab::open(inst, p, Duration::from_secs(3)))).collect();
             all.into_iter().zip(&new).map(|(t, p)| (p.id.clone(), t.join().unwrap_or_else(|_| Err(anyhow!("failed"))))).collect()
         });
         for (id, t) in tabs {
@@ -1745,12 +1752,11 @@ impl Bridge {
                 let url = p["url"].as_str().filter(|u| !u.is_empty()).unwrap_or("about:blank");
                 // a page opens a tab itself (about:blank too); with none open, the device opens the address
                 let opened = match self.known.iter().any(|k| k.app_name == "Safari").then(|| self.any_tab()) {
-                    Some(i) => {
-                        let i = i?;
+                    Some(Ok(i)) => {
                         let r = self.tabs[i].call("Runtime.evaluate", json!({"expression": format!("!!window.open({})", json!(url)), "returnByValue": true, "emulateUserGesture": true}))?;
                         r["result"]["value"] == true
                     }
-                    None => false,
+                    _ => false,
                 };
                 if !opened {
                     ensure!(url != "about:blank", "open a page in Safari first: a blank one can only be opened from it");
