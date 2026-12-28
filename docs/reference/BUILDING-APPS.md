@@ -121,7 +121,12 @@ Notes per toolchain:
   or above pins (mise's install of it when the one on PATH is another).
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
   their own localhost (port 8081; Metro listens on 127.0.0.1 only, not on the network); `x86sim dev run` starts it and edits arrive by Fast Refresh. `x86sim dev reload`
-  reloads the JavaScript (`r` in Metro), `x86sim dev metro DIR --stop` ends Metro. `x86sim dev device` makes a
+  reloads the JavaScript (`r` in Metro), `x86sim dev metro DIR --stop` ends Metro. Both `dev run` and `dev metro` check the project root
+  reported by Metro before reusing it. If another checkout owns 8081, stop that server from its own directory
+  first. If Metro does not identify its root, check its `/status` middleware. For two Expo worktrees at once,
+  start the second with `npx expo start --host localhost --port 18082` and launch its installed Debug app
+  with `x86sim launch BUNDLE_ID -RCT_jsLocation 127.0.0.1:18082` on the second phone.
+  `x86sim dev device` makes a
   Release device build and installs it with `xtool install`.
 - **Flutter on the simulator.** `x86sim dev build` / `x86sim dev run` (MCP `dev_build` / `dev_run`) in a Flutter app,
   or `x86sim dev flutter build --simulator [DIR] [KEY=VALUE ...]`, make what `flutter run` / `flutter build ios
