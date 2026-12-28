@@ -920,6 +920,13 @@ pub struct Recorded {
     pub lost: u64,
 }
 
+// record::stop reads this line back for duration_ms. Keep milliseconds even on a short clip.
+impl std::fmt::Display for Recorded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} frames, {:.3} s, {} lost", self.frames, self.secs, self.lost)
+    }
+}
+
 /// An MP4 from the frame ring (simctl io recordVideo): each frame the phone showed once, at the time it was shown, as
 /// Apple's; until `stop()` or `secs`. `dir`: the device's folder, whose clock the times are on (a slowed phone's file
 /// plays at the speed its motion has). ffmpeg runs in a session of its own and finishes the file after its input closes,
@@ -985,8 +992,7 @@ pub fn record(ring: &Path, dir: &Path, out: &Path, o: &Record, stop: &dyn Fn() -
         out.display()
     );
     let rec = fed?;
-    // record::stop reads the last "(<n> frames, <s> s, <n> lost)" of this line (record::wrote)
-    say(&format!("x86sim: wrote {} with {enc} ({} frames, {:.1} s, {} lost)", out.display(), rec.frames, rec.secs, rec.lost));
+    say(&format!("x86sim: wrote {} with {enc} ({rec})", out.display()));
     Ok(rec)
 }
 

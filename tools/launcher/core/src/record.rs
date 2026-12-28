@@ -245,6 +245,8 @@ mod tests {
     #[test]
     fn stop_reads_the_length_the_recorder_wrote() {
         let wrote = |l: &str| super::wrote(l).map(|w| (w.frames, w.duration_ms, w.lost_frames));
+        let rec = crate::simctl::Recorded { frames: 127, secs: 2.231544, lost: 1 };
+        assert_eq!(wrote(&format!("x86sim: wrote /x/out.mp4 with libx264 ({rec})")), Some((Some(127), Some(2232), Some(1))));
         assert_eq!(wrote("x86sim: wrote /x/out.mp4 with libx264 (117 frames, 1.9 s)"), Some((Some(117), Some(1900), None)));
         assert_eq!(wrote("x86sim: wrote /x/out.mp4 with libx264 (590 frames, 10.0 s, 2 lost)"), Some((Some(590), Some(10000), Some(2))));
         // a path with parentheses, and the earlier forms (before and with #384)
