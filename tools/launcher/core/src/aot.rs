@@ -1570,8 +1570,9 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
             // (truncated: its slot held fewer blocks than the hot set has now, whatever the size estimate says)
             Some(r) if r.slot_size > 0 && r.key == c.key && c.src.kind != Kind::App => (r.state == "truncated" && c.hot.len() as u64 > r.blocks) || c.est_hot + c.est_hot / 8 > r.slot_size,
             // Speed 35: the same library at the same address (only the translator / code-shaping flags changed, e.g. a
-            // codegen bump) is rebuilt in its own slot too: a codegen bump keeps the image's layout and coverage
-            Some(r) if r.slot_size > 0 && r.ident == c.src.ident && r.addr == c.src.addr && c.src.kind != Kind::App => false,
+            // codegen bump) is rebuilt in its own slot too: a codegen bump keeps the image's layout and coverage. Not one whose
+            // slot was too small: it is translated again anyway, and stayed cut off (BiomeLibrary: half of its blocks)
+            Some(r) if r.slot_size > 0 && r.ident == c.src.ident && r.addr == c.src.addr && c.src.kind != Kind::App => r.state == "truncated" && c.hot.len() as u64 > r.blocks,
             _ => true,
         }
     };

@@ -402,8 +402,8 @@ void native_malloc_install();  // from ___libkernel_init: patches the mapped cac
 // Native / inline objc_msgSend (objc.cpp).
 void native_objc_prepare(const std::string &cache_path);
 void native_objc_install();
-void objc_cache_gc_guard(GuestThread &t);
-void sim_service_patches(GuestThread &t);
+std::optional<u32> return_patch_read_code(u64 a);
+void sim_service_patches();
 extern std::atomic<bool> g_stub_guard_armed;
 void jitcache_save_on_exit();
 void stop_background_translation();  // jit.cpp: before exit() destroys what it uses
