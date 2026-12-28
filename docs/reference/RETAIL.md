@@ -156,8 +156,14 @@ rendering.
 
 The hub's page sends a Mac every mouse event as the pointer's place with the buttons held there (`hello`'s `mouse`),
 which becomes ikernel's absolute pointer: hover, left, right and middle button, double click, drag. The wheel scrolls
-where the pointer is: a notch 3 of ikernel's units (120 points), a touchpad one for one with the picture. Modifiers go
-as they are pressed; the right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+where the pointer is: a notch 120 points, a touchpad one for one with the picture. Modifiers go as they are pressed; the
+right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+
+A touchpad's scroll (and `pointer scroll`) reaches macOS as its own trackpad's: whole points, not accelerated, with the
+gesture's beginning and end. AppKit then scrolls ahead of the app (responsive scrolling), and Maps pans. A mouse wheel's
+turn has no gesture, and Maps zooms on it. The gesture ends when the viewer says so, or after 120 ms without a move.
+WindowServer takes the pointer for a trackpad by its `HIDScrollResolution` (over 18; fwprep gives it 400). As a plain
+wheel's, which it was until 2026-12-28, macOS accelerated every turn: 5 points went up to 57, a single notch 4.
 
 - **A finger** (a touchscreen, `x86sim tap` and `swipe`) presses the left button where it is; two fingers scroll.
 - **Several viewers** share the one pointer. Who holds a button has it alone until the button is up; a viewer that goes
@@ -627,8 +633,11 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   compositor's last command buffer (`build/retail-patches/reims-vgpu/surface-caches-a-picture-of-two-...`), an integrated
   Radeon draws without colour compression (`RADV_DEBUG=nodcc`, unless `RADV_DEBUG` is set), and metal2vulkan scales
   pixel-coordinate samplers behind a branch. What is left: a panned Maps picture takes this GPU 16 ms of a refresh's 16.7,
-  nearly all of it Maps' and the compositor's own drawing; the sidebar is Settings' main thread (0.7 of a core of
-  translated code, a flat profile).
+  nearly all of it Maps' and the compositor's own drawing.
+  Scrolling as a trackpad does ([above](#a-macs-mouse)) took Settings' sidebar from 48 to 60 at the same 2,280 points a
+  second (late pictures: 57 of 242 -> 0 of 239), and gentle scrolls, which had moved every other refresh, to 60 too;
+  Settings' pages and Safari run at 60, Finder's lists at 58-60. Zooming Maps is at 54: four times a second its main
+  thread works 30-60 ms on a new set of tiles, all of it Maps' own code.
 - **Menus** open after about 150 ms, nearly the same each time: not looked into.
 
 ## Not done yet
