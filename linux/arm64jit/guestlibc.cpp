@@ -31,8 +31,8 @@ static const uint32_t kMemmove[] = {
     0x381ff0a4u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u, 0xad000400u, 0xad3f0ca2u, 0xd65f03c0u,
 };
 static const uint32_t kBzero[] = {
-    0x8b010003u, 0xf100403fu, 0x54000163u, 0x6f00e400u, 0xf104003fu, 0x540002c2u, 0x3c9f0060u, 0xf1004021u,
-    0x54000240u, 0x3c810400u, 0xf100403fu, 0x54ffff68u, 0xd65f03c0u, 0x36180081u, 0xf900001fu, 0xf81f807fu,
+    0x8b010003u, 0xf100403fu, 0x54000163u, 0x6f00e400u, 0xf104003fu, 0x540002c2u, 0x3c9f0c60u, 0xf1004021u,
+    0x54000240u, 0x3d800000u, 0xf100403fu, 0x54ffff68u, 0xd65f03c0u, 0x36180081u, 0xf900001fu, 0xf81f807fu,
     0xd65f03c0u, 0x36100081u, 0xb900001fu, 0xb81fc07fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff07fu,
     0x8b410403u, 0x3900007fu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
 };
@@ -192,7 +192,7 @@ static int test_strings(const std::function<u64(const char *, u64, u64, u64)> &c
         check("memmove", call("memmove", (u64)lo, (u64)hi, n), (u64)lo);
         check("memmove", memcmp(ref.data(), a, kPage), 0);
         memset(&ref[lo - a], 0, n);
-        call("bzero", (u64)lo, n, 0);
+        check("bzero", call("bzero", (u64)lo, n, 0), (u64)lo);  // Apple's leaves x0 alone, and callers go on with it
         check("bzero", memcmp(ref.data(), a, kPage), 0);
     }
     return bad;

@@ -1,14 +1,14 @@
-// void _platform_bzero(void *dst, size_t n): n >= 256 -> native
+// void _platform_bzero(void *dst, size_t n): n >= 256 -> native. From the end down: x0 stays dst, as in Apple's.
 	add x3, x0, x1
 	cmp x1, #16
 	b.lo 2f
 	movi v0.2d, #0
 	cmp x1, #256
 	b.hs 9f
-1:	stur q0, [x3, #-16]
+1:	str q0, [x3, #-16]!
 	subs x1, x1, #16
 	b.eq 8f
-	str q0, [x0], #16
+	str q0, [x0]
 	cmp x1, #16
 	b.hi 1b
 	ret
