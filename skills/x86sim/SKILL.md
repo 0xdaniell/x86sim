@@ -196,7 +196,8 @@ time=9:41 ...` (MCP `sim_env`) puts the device in a known setup first.
 Without a divisor the PNG is full device pixels, while snapshot coordinates are points. The MCP `screenshot` tool
 returns points by default; `marks=true` / `marks=actionable` (and `ocr=true` for the whole screen's text) answer the
 marked image with the snapshot's text, `target=@e7` the crop. When working from an image, ask for marks: each tag is
-the ref to `tap`. The hub's More tools menu (beside the screen) has "Screenshot with marks" too.
+the ref to `tap`. For the elements and a plain picture at once: `snapshot --screenshot out.png` (MCP `snapshot
+screenshot=true`). The hub's More tools menu (beside the screen) has "Screenshot with marks" too.
 
 Playing a game over MCP: `screenshot format=jpeg` (an eighth of the PNG for a 3D frame), `region=[x, y, w, h]` (points)
 for the part that matters, 15-30 ms a shot when no action just happened (right after one it waits for the screen to

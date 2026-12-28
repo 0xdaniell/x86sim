@@ -3138,6 +3138,12 @@ pub fn screenshot(inst: &Instance, div: u32) -> Result<(Vec<u8>, u32, u32)> {
     Ok((png_rgb(&rgb, ow, oh)?, ow as u32, oh as u32))
 }
 
+/// The picture that goes with a snapshot just taken: the newest frame, upright as `snap`'s points are
+pub fn screenshot_of(inst: &Instance, snap: &Snapshot, div: u32) -> Result<(Vec<u8>, u32, u32)> {
+    let (rgb, w, h, _) = upright_frame(inst, snap.rot, div)?;
+    Ok((png_rgb(&rgb, w, h)?, w as u32, h as u32))
+}
+
 /// The frame `f` (from [`newest_frame`]) upright as RGB, scaled down by `div`, of a part of the screen when `r` = [x,
 /// y, width, height] in points (clipped to the screen): (pixels, width, height)
 pub fn screenshot_rgb_of(inst: &Instance, f: &crate::ring::Frame, div: u32, r: Option<[f64; 4]>) -> Result<(Vec<u8>, usize, usize)> {
