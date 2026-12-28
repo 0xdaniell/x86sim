@@ -673,7 +673,15 @@ pub struct TestResult {
     pub passed: bool,
 }
 
-/// A smoke test: run, wait `secs`, check the app is still running, take a screenshot
+/// simctl launch prints "bundle: pid". A later process for the same bundle (e.g. a
+/// background relaunch after a crash) is not evidence that this launch survived.
+fn same_launch(launched: &str, bundle: &str, pid: Option<&str>) -> bool {
+    let Some(pid) = pid.and_then(|s| s.parse::<u32>().ok()).filter(|p| *p > 0) else { return false };
+    let expected = format!("{bundle}: {pid}");
+    launched.lines().any(|line| line == expected)
+}
+
+/// A smoke test: run, wait `secs`, check the launched app is still running, take a screenshot
 pub fn smoke_test(dir: &Path, inst: &Instance, o: &RunOpts, secs: u64, shot: Option<&Path>, say: &mut dyn FnMut(&str)) -> Result<TestResult> {
     let r = run(dir, inst, o, say)?;
     say(&format!("== wait {secs} s"));
@@ -685,7 +693,11 @@ pub fn smoke_test(dir: &Path, inst: &Instance, o: &RunOpts, secs: u64, shot: Opt
     if let Some(s) = &screenshot {
         say(&format!("screenshot: {}", s.display()));
     }
-    Ok(TestResult { passed: pid.is_some(), run: r, pid, screenshot })
+    let passed = same_launch(&r.launched, &r.bundle_id, pid.as_deref());
+    if !passed && pid.is_some() {
+        say("the current pid does not match the launch response");
+    }
+    Ok(TestResult { passed, run: r, pid, screenshot })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -747,7 +759,7 @@ pub fn mcp_tools() -> Vec<serde_json::Value> {
         json!({"name": "dev_projects", "description": "Recently built app projects: name, kind, bundle id, directory, last build.", "inputSchema": {"type": "object", "properties": {}}}),
         json!({"name": "dev_build", "description": "Build an app project for the simulator (xtool: xtool dev build, then the app laid out as Xcode does, icon included; an .xcodeproj / .xcworkspace: Swift Build; React Native / Expo: CocoaPods + xcbuild; a Rust cargo package: cargo for aarch64-apple-ios-sim; .NET for iOS: NativeAOT; Kotlin Multiplatform: the shared framework linked, then the xtool app; Flutter: a debug build with the simulator's JIT engine, as flutter run on a Mac, release refused), for a device's platform (or platform: ios, tvos, watchos, xros). settings: KEY=VALUE build settings for an Xcode project's build, as xcodebuild takes them. Returns the .app path and the build log's tail.",
                "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "platform": {"type": "string", "enum": ["ios", "tvos", "watchos", "xros"]}, "release": {"type": "boolean"}, "settings": {"type": "array", "items": {"type": "string"}}}, "required": ["project"]}}),
-        json!({"name": "dev_run", "description": "Build an app project for a device, install it and launch it (the edit-build-run loop). start=true boots the device first when it is off (minutes). args go to the app. Returns the bundle id, the install / launch answers and the log's tail.",
+        json!({"name": "dev_run", "description": "Build an app project for a device, install it and launch it (the edit-build-run loop). start=true boots the device first when it is off (minutes). args go to the app. Returns the bundle id, the install / launch answers and the log's tail. Use dev_test to check whether the launched app stays running.",
                "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "start": {"type": "boolean"}, "release": {"type": "boolean"}, "no_build": {"type": "boolean"}, "args": args}, "required": ["project"]}}),
         json!({"name": "dev_test", "description": "Smoke-test an app project on a device: build, install, launch, wait secs (default 10), check it is still running, take a screenshot (PNG path in the answer). passed=false when the app died.",
                "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "start": {"type": "boolean"}, "secs": {"type": "integer"}, "screenshot": {"type": "string"}}, "required": ["project"]}}),
@@ -920,6 +932,16 @@ pub fn mcp_call(name: &str, a: &serde_json::Value) -> Result<serde_json::Value> 
 #[cfg(test)]
 mod tests {
     use super::Lines;
+
+    #[test]
+    fn smoke_test_requires_the_launched_pid() {
+        let launch = "example.app: 42";
+        assert!(super::same_launch(launch, "example.app", Some("42")));
+        assert!(!super::same_launch(launch, "example.app", None));
+        assert!(!super::same_launch(launch, "example.app", Some("43")));
+        assert!(!super::same_launch("other.app: 42", "example.app", Some("42")));
+        assert!(!super::same_launch("example.app: 0", "example.app", Some("0")));
+    }
 
     /// The SDK bundle's layout, as Xcode's Developer dir has it
     #[test]
