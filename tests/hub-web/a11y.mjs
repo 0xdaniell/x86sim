@@ -18,6 +18,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { openPage } from "./browser.mjs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { makeFakeDevices } from "./fakedevices.mjs";
@@ -89,14 +90,8 @@ const st = JSON.parse(readFileSync(join(T, "rt/x86sim-serve.json"), "utf8"));
 
 const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(T, "chrome")}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,860", "--force-prefers-no-reduced-motion", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 procs.push(chrome);
-let wsUrl = null;
-for (let i = 0; i < 100 && !wsUrl; i++) {
-  await sleep(100);
-  try { const [p] = readFileSync(join(T, "chrome/DevToolsActivePort"), "utf8").split("\n"); const list = await (await fetch(`http://127.0.0.1:${p}/json/list`)).json(); wsUrl = list.find((t) => t.type === "page")?.webSocketDebuggerUrl; } catch {}
-}
-if (!wsUrl) { console.error("hub-a11y: Chrome did not start"); process.exit(3); }
-const ws = new WebSocket(wsUrl);
-await new Promise((r) => (ws.onopen = r));
+const ws = await openPage(join(T, "chrome"));
+if (!ws) { console.error("hub-a11y: Chrome did not start"); process.exit(3); }
 let id = 0;
 const waiting = new Map(), consoleErrors = [];
 ws.onmessage = (m) => {
@@ -411,7 +406,7 @@ await vp(1280, 860);
 await go("/#/aot", "document.body.innerText.includes('Translator outdated')");
 ok(await ev("document.querySelector('#aot-head')?.textContent === 'Translator outdated'"), "aot: an outdated translator is the page's state");
 ok(await ev("[...document.querySelectorAll('main button')].some(b => b.textContent.trim() === 'Start' && b.disabled) && [...document.querySelectorAll('main button')].some(b => b.textContent.trim() === 'Redo all' && b.disabled)"), "aot: no run offered while the translator can't use the image");
-ok((await tree()).some((n) => /install\.sh/.test(n.desc + " " + n.name)), "aot: the fix is read to assistive technology (a tooltip, not on screen)");
+ok((await tree()).some((n) => /x86sim build arm64jit/.test(n.desc + " " + n.name)), "aot: the fix is read to assistive technology (a tooltip, not on screen)");
 // dialogs and menus (owner, 1280)
 await go("/#/", "document.body.innerText.includes('Add device')");
 await dialogCheck("dialog-add-device", "[...document.querySelectorAll('main button')].find(b => b.textContent.includes('Add device'))");

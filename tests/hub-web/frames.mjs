@@ -15,6 +15,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { openPage } from "./browser.mjs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { FRAMES, makeFakeDevices } from "./fakedevices.mjs";
@@ -50,14 +51,8 @@ const { phones } = await (await fetch(base + "/api/phones", { headers: { "X-X86s
 
 const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(T, "chrome")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
 procs.push(chrome);
-let wsUrl = null;
-for (let i = 0; i < 100 && !wsUrl; i++) {
-  await sleep(100);
-  try { const [p] = readFileSync(join(T, "chrome/DevToolsActivePort"), "utf8").split("\n"); wsUrl = (await (await fetch(`http://127.0.0.1:${p}/json/list`)).json()).find((t) => t.type === "page")?.webSocketDebuggerUrl; } catch {}
-}
-if (!wsUrl) { console.error("frames: Chrome did not start"); process.exit(3); }
-const ws = new WebSocket(wsUrl);
-await new Promise((r) => (ws.onopen = r));
+const ws = await openPage(join(T, "chrome"));
+if (!ws) { console.error("frames: Chrome did not start"); process.exit(3); }
 let id = 0;
 const waiting = new Map();
 ws.onmessage = (m) => { const j = JSON.parse(m.data); if (j.id && waiting.has(j.id)) { waiting.get(j.id)(j); waiting.delete(j.id); } };

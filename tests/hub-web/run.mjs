@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { openPage } from "./browser.mjs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -97,14 +98,8 @@ ok((await fetch(base + "/api/phones/nope/install?name=a.ipa", { method: "POST", 
 console.log("browser");
 const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(T, "chrome")}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,860", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 procs.push(chrome);
-let wsUrl = null;
-for (let i = 0; i < 100 && !wsUrl; i++) {
-  await sleep(100);
-  try { const [p] = readFileSync(join(T, "chrome/DevToolsActivePort"), "utf8").split("\n"); const list = await (await fetch(`http://127.0.0.1:${p}/json/list`)).json(); wsUrl = list.find((t) => t.type === "page")?.webSocketDebuggerUrl; } catch {}
-}
-if (!wsUrl) { console.error("hub-web: Chrome did not start"); process.exit(3); }
-const ws = new WebSocket(wsUrl);
-await new Promise((r) => (ws.onopen = r));
+const ws = await openPage(join(T, "chrome"));
+if (!ws) { console.error("hub-web: Chrome did not start"); process.exit(3); }
 let id = 0;
 const waiting = new Map(), consoleErrors = [];
 ws.onmessage = (m) => {
