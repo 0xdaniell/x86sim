@@ -957,7 +957,7 @@ pub fn record(ring: &Path, dir: &Path, out: &Path, o: &Record, stop: &dyn Fn() -
     let mut cmd = std::process::Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "matroska", "-i", "-"])
         .args(["-vf", &format!("crop={cw}:{ch}:0:0,setparams=color_primaries=bt709:color_trc=bt709:colorspace=smpte170m:range=tv"), "-c:v", enc])
-        .args(encoder_opts(enc))
+        .args(encoder_opts(enc, crate::limits::nproc()))
         // each frame once (an MP4's default is a constant rate) and its time not rounded to the rate. No B-frames: with
         // frames reordered, ffmpeg's MP4 ends before a last frame that comes after a pause (and without them a scroll
         // takes x264 a third less CPU for 2% more bytes and the same quality)
@@ -1063,11 +1063,15 @@ fn pick_encoder<'a>(listed: &str, hw: &'a str, sw: &'a str, works: &dyn Fn(&str)
 /// ffmpeg options for the encoder. libx264: `veryfast` at CRF 22 against its default (`medium`, CRF 23), on a phone's
 /// screen scrolling Settings: about 43% less encode CPU, the same size, the same worst frame (41.5 dB PSNR, in motion),
 /// 1.5 dB less on average (still frames, already near 48 dB). A recording otherwise takes several cores at 60 fps
-fn encoder_opts(enc: &str) -> &'static [&'static str] {
-    match enc {
-        "libx264" => &["-preset", "veryfast", "-crf", "22"],
-        _ => &[],
+fn encoder_opts(enc: &str, cpus: usize) -> Vec<String> {
+    if enc != "libx264" {
+        return Vec::new();
     }
+    // Auto threads scale with the host, even under a CPU quota. Each extra frame in flight costs memory
+    // (30 x264 frame threads on a 20-core host). Bound both the filter pool and frame parallelism.
+    let filters = cpus.min(2).to_string();
+    let frames = cpus.min(8).to_string();
+    ["-preset", "veryfast", "-crf", "22", "-filter_threads", &filters, "-threads:v", &frames].map(str::to_owned).into()
 }
 
 /// simctl spawn's program in the simulator: a path in its root (a Darling /Volumes/SystemRoot path), or a name looked
@@ -1437,9 +1441,11 @@ mod tests {
 
     #[test]
     fn record_tunes_libx264_only() {
-        assert_eq!(encoder_opts("libx264"), ["-preset", "veryfast", "-crf", "22"]);
+        assert_eq!(encoder_opts("libx264", 20), ["-preset", "veryfast", "-crf", "22", "-filter_threads", "2", "-threads:v", "8"]);
+        assert_eq!(&encoder_opts("libx264", 4)[4..], ["-filter_threads", "2", "-threads:v", "4"]);
+        assert_eq!(&encoder_opts("libx264", 1)[4..], ["-filter_threads", "1", "-threads:v", "1"]);
         // the hardware encoders and libx265 (not measured) keep ffmpeg's defaults
-        assert!(encoder_opts("h264_nvenc").is_empty() && encoder_opts("libx265").is_empty());
+        assert!(encoder_opts("h264_nvenc", 20).is_empty() && encoder_opts("libx265", 20).is_empty());
     }
 
     #[test]
