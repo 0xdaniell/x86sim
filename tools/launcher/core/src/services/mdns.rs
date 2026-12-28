@@ -152,9 +152,16 @@ fn dotted(name: &str) -> String {
     }
 }
 
-/// DNSServiceConstructFullName's escaping of a service instance name
+/// DNSServiceConstructFullName's escaping of a service instance name: a backslash before a dot or a backslash, a space
+/// or a control character as a backslash and its three decimal digits ("My Svc" -> "My\\032Svc"), as dnssd_clientlib.c
 pub fn escape_label(name: &str) -> String {
-    name.chars().flat_map(|c| if c == '.' || c == '\\' { vec!['\\', c] } else { vec![c] }).collect()
+    name.chars()
+        .flat_map(|c| match c {
+            '.' | '\\' => vec!['\\', c],
+            '\0'..=' ' => format!("\\{:03}", c as u32).chars().collect(),
+            _ => vec![c],
+        })
+        .collect()
 }
 
 fn wire_name(name: &str) -> Vec<u8> {
@@ -884,6 +891,9 @@ mod tests {
         assert_eq!(norm_domain(""), "local.");
         assert_eq!(norm_domain("Local"), "local.");
         assert_eq!(escape_label("My.Svc\\x"), "My\\.Svc\\\\x");
+        // a client's full name for "My Svc" (DNSServiceConstructFullName), as NWBrowser queries its TXT record
+        assert_eq!(escape_label("Test Clementine 1"), "Test\\032Clementine\\0321");
+        assert_eq!(escape_label("a\tb"), "a\\009b");
         assert_eq!(wire_name("host.local."), b"\x04host\x05local\x00".to_vec());
         // the phone's network host name: a DNS label of the host's and the phone's names
         let h = short_host();
