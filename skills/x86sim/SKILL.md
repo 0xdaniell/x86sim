@@ -300,7 +300,7 @@ x86sim dev reload                             # React Native / Expo: reload the 
 `dev run DIR` builds whatever the directory is: an xtool Swift package, an Xcode project or workspace (Swift Build),
 CocoaPods, Carthage, XcodeGen, Tuist, React Native / Expo, Kotlin Multiplatform, .NET for iOS, Rust (Tauri, Dioxus,
 Bevy), Capacitor / Ionic, Cordova, NativeScript, Godot, Unity. A missing piece is named with its setup command
-(`x86sim dev setup swiftbuild|cocoapods|carthage|xcodegen|tuist`). docs/BUILDING-APPS.md has the table. Signing in to
+(`x86sim dev setup swiftbuild|cocoapods|carthage|xcodegen|tuist`). docs/reference/BUILDING-APPS.md has the table. Signing in to
 an Apple Account (`x86sim account`) is the user's to do: there is no MCP tool for it. After an x86Sim update, a
 **Tool files** line in `dev status` means `x86sim dev setup repair` (MCP `dev_setup step=repair`). Repair can download missing
 tools and dependencies. In no-Xcode mode it can also fetch an iOS update to rebuild the sysroot.
@@ -382,7 +382,7 @@ up only if the app sets `isInspectable = true` (as on Apple's simulator); Safari
   `swipe X1 Y1 X2 Y2` are *unrotated portrait framebuffer device pixels* (the old `simtouch` path; they do not rotate
   in landscape). Prefer refs, text, `id:`, or quoted `"X,Y"` points.
 - A phone's **first snapshot** turns on accessibility automation (as XCUITest does) and waits for SpringBoard to load
-  its accessibility bundles, so it is slower than later ones (docs/AGENT-TOOLS.md "First snapshot"); the setting
+  its accessibility bundles, so it is slower than later ones (docs/reference/AGENT-TOOLS.md "First snapshot"); the setting
   stays on in that phone.
 - An empty or thin snapshot means the screen has no accessibility elements (a game, a Metal view, a custom-drawn
   control): try `snapshot --ocr` (text read from pixels, tappable by text or ref), then a screenshot with `--marks`,
@@ -401,7 +401,7 @@ up only if the app sets `isInspectable = true` (as on Apple's simulator); Safari
     accessibility (activate, else a tap made inside the app), `scroll` moves the front app's scroll view, `press
     home` (Digital Crown) toggles the Home View. A point cannot be tapped; `pointer at NX NY` + `pointer click` drive
     the system pointer by display position.
-  - *Retail iPhone / iPad* (`kind: "retail"` in `device list --json` / `phones_list`, `docs/RETAIL.md`): full
+  - *Retail iPhone / iPad* (`kind: "retail"` in `device list --json` / `phones_list`, `docs/reference/RETAIL.md`): full
     `snapshot`, element actions, `fill`, `expect`, `flow`, `ax-audit`, `install` (unencrypted `.ipa`/`.app`),
     `launch`, `uninstall`, `openurl`, `spawn`, `logs BUNDLEID`, `ui`, `status_bar`, `locale`, `timezone`, `location`,
     `push`, `privacy`, `rotate`, `appswitcher`, `keyboard`, `memwarn`, `net`, `inspect`, `debug`, `erase`, `clone`,
@@ -424,7 +424,7 @@ up only if the app sets `isInspectable = true` (as on Apple's simulator); Safari
 
 The same features are MCP tools (`x86sim mcp`, stdio): `snapshot`, `tap`, `type`, `fill`, `set_value`, `drag`, `expect`, `batch`, `wait_for`, `sim_delete`, `app_state`, `sim_record_video` (`action=start|stop|status`), `sim_record_audio` (`action=start|stop|status`: a WAV and where there was sound), `screenshot`,
 `app_install`, `app_launch` (`args`, `env`), `pinch`, `sim_location`, `sim_privacy`, `sim_push`, `sim_addmedia`, `xctest_run`, `web_eval`, `phone_take`, `share_start`, `sim_ui`, `app_logs`, `dev_run`, `ax_audit`, `profile_start`, `net_log`, `sim_gpu`, `sim_translator`, `wait` and the rest (over 120 tools;
-docs/AGENT-TOOLS.md lists them by group; `tools/list` gives the exact list). Tools that act on a device take `phone`.
+docs/reference/AGENT-TOOLS.md lists them by group; `tools/list` gives the exact list). Tools that act on a device take `phone`.
 
 ```sh
 claude mcp add x86sim -- /path/to/x86sim-*.AppImage mcp       # AppImage

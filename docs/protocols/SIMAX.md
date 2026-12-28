@@ -15,7 +15,7 @@ dlopens it from the main queue once UIKitCore arrives, and the reader, finding t
 starts at once. `X86SIM_AX_OFF=1` turns it off, and `X86SIM_AX_LOG=1` logs to stderr. On a retail device ikernel
 inserts libsimshim (its loading part alone) into every program and puts `X86SIM_AX_DYLIB` and `X86SIM_AX_DIR` in their
 environment; the sockets are in the device's `/private/var/x86sim/ax`, named `x86sim-ax-phone-<pid>`
-([RETAIL.md](../RETAIL.md#x86sims-guest-parts)).
+([RETAIL.md](../reference/RETAIL.md#x86sims-guest-parts)).
 
 The first `tree` request in a process loads UIKit's accessibility bundles by turning accessibility automation on,
 as XCUITest does (`_AXSApplicationAccessibilitySetEnabled`, `_AXSSetAutomationEnabled`, `_UIAccessibilityInitialize`).

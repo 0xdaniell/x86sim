@@ -2,7 +2,7 @@
 
 > **Retail devices & macOS:** retail devices share the same `external/metal2vulkan` crate and `x86sim gpu` device
 > selection, driven through `reims-vgpu` (`gpu-host` + guest `reims-graphics.bundle`) instead of `metalhostd`/`mtlvk`.
-> See [RETAIL.md](RETAIL.md#gpu) for the retail GPU path and Dozen notes.
+> See [RETAIL.md](reference/RETAIL.md#gpu) for the retail GPU path and Dozen notes.
 
 Status: the five stages of the original plan work (handshake/device, buffers + textures over shared memory, blit and clear
 passes, command buffers with handlers, shared events; compute: metallibs and runtime-compiled source,
