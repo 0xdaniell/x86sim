@@ -624,3 +624,14 @@ prefix is a copy of the system image. This also applies where the container allo
 `/proc`, which a new process namespace then cannot mount. The overlay in the prefix falls back to fuse-overlayfs or to
 a copy by itself. Run x86Sim there as an ordinary user, as toolbox and distrobox do: as the container's root, Darling
 takes its root mode instead, which needs the namespaces the container does not give.
+
+**Firecracker.** x86Sim runs in a Firecracker microVM. It does not use KVM itself, so nothing has to be nested.
+- **Guest system:** one from the [requirements](../README.md#requirements), with glibc 2.39 or newer: Ubuntu 24.04,
+  for example. The host's own system does not matter to it, so an older or a musl host works this way too.
+- **Graphics:** Firecracker has no GPU, so devices draw on the CPU. For apps that draw a lot, a container with the
+  host's GPU is faster.
+- **AppImage:** in a VM without FUSE, unpack it with `--appimage-extract` and run `squashfs-root/AppRun`.
+- **Screen:** the VM has none. `x86sim serve` shows the devices in a browser on another machine
+  ([The device screen, locally and shared](#the-device-screen-locally-and-shared)).
+- **Last checked** with v0.7.2: Firecracker 1.18, a guest kernel 6.18 built from Firecracker's own configuration,
+  4 vCPUs, Ubuntu 24.04, installed with root.
