@@ -108,7 +108,8 @@ pub fn check(st: Option<Stats>, kind: &str, reference: Option<&Value>, tvos: boo
 ///   meanwhile, and the boot watch turns accessibility on in none of them.
 #[derive(Debug, Default)]
 pub struct DarkHome {
-    since: Option<Instant>,
+    /// the boot (its launchd's pid), and since when it shows something in colour
+    since: Option<(u32, Instant)>,
 }
 
 impl DarkHome {
@@ -128,7 +129,9 @@ impl DarkHome {
             self.since = None;
             return false;
         }
-        let ok = self.since.get_or_insert_with(Instant::now).elapsed() >= Self::SETTLE && crate::health::at_home(inst);
+        let since = self.since.filter(|s| s.0 == launchd).map_or_else(Instant::now, |s| s.1);
+        self.since = Some((launchd, since));
+        let ok = since.elapsed() >= Self::SETTLE && crate::health::at_home(inst);
         if ok {
             crate::instance::mark_home(inst, launchd);
         }
