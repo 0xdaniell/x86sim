@@ -1,6 +1,7 @@
 // Run: tests/arm64/run.sh tests/arm64/smallstack.sim   (PASS / FAIL)
 // Threads that ask for a small stack: guest calls nested as deep as that stack allows on iOS (16-byte frames), with a
-// libc call at the bottom. The translator keeps 16 bytes a call on the native stack, which has the size the app asked for.
+// libc call at the bottom. The translator keeps 16 bytes a call on the native stack, beside what it needs itself. The deepest
+// thread of a size goes first: what one before it ran, the translator finds without its slow path.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +15,7 @@ static void *fn(void *p) { struct arg *a = p; for (int i = 0; i < 50; i++) a->go
 int main(void) {
     int bad = 0;
     for (size_t kb = 16; kb <= 512; kb *= 2)
-        for (int part = 1; part <= 3; part++) {
+        for (int part = 3; part >= 1; part--) {
             struct arg a = {(long)(kb << 10) / 16 * part / 4, 0};
             pthread_attr_t at; pthread_t t; pthread_attr_init(&at);
             if (pthread_attr_setstacksize(&at, kb << 10) || pthread_create(&t, &at, fn, &a)) { puts("create failed"); bad++; continue; }
