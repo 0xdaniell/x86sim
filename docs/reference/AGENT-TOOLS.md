@@ -92,6 +92,9 @@ status bar: 2:23 AM | Cellular: No signal | 100% battery power: Not charging
   still takes 15-30 ms (it took 1.5 s, the whole settle wait, before); a full-resolution 1206x2622 one about 50 ms
   as JPEG, 40 ms as PNG (PNGs are written with fast compression: about 15% larger than zlib's default level, 5 to 35
   times faster to make).
+- **Text and picture in one call**: `snapshot` with `screenshot=true` (`x86sim snapshot --screenshot OUT.png`) also
+  gives the screen as a PNG, one pixel per point, so the elements' positions are pixels in it. It is the newest frame
+  once the elements were read.
 - **A complete screenshot**: a still screen can show grey placeholders. After a boot the Home Screen's icons and
   widgets, after an app's first open its row icons, are drawn by other processes seconds to minutes later.
   `populated=true` (or a number of seconds, default 180; `--populated[=SECONDS]`) waits first until this boot reached

@@ -118,6 +118,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
     let wait = opt("--wait");
     let (xlabel, xvalue, xcontains, xcount) = (opt("--label"), opt("--value"), opt("--contains"), opt("--count"));
     // --marks [actionable]: the value is optional (after every opt(): the closure borrows args)
+    let shot = crate::x86sim_parts::args::need(&mut args, "--screenshot")?;
     let marks = match args.iter().position(|a| a == "--marks") {
         Some(i) => {
             args.remove(i);
@@ -172,6 +173,11 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 }
             } else {
                 print!("{}", s.text());
+            }
+            if let Some(out) = shot {
+                let (png, w, h) = ax::screenshot_of(&inst, &s, inst.scale.round().max(1.0) as u32)?;
+                std::fs::write(&out, png)?;
+                eprintln!("{out} ({w}x{h})");
             }
             if !json && !compact {
                 eprintln!("({} elements, {} ms)", s.elements.len(), s.ms);
