@@ -276,6 +276,22 @@ for (const [w, hh] of [[1280, 860], [800, 700], [390, 760]]) {
 }
 await vp(1280, 860);
 
+{
+  const twin = join(T, "root/var/device-a64-twin");
+  mkdirSync(join(twin, "data/var/log"), { recursive: true });
+  writeFileSync(join(twin, "sim.env"), "SIMULATOR_UDID=00000000-0000-0000-0000-00000000AA02\n");
+  writeFileSync(join(twin, "name"), "device-a64-logtest\n");
+  const listed = async (n) => (await (await fetch(base + "/api/phones", { headers: h })).json()).phones.length === n;
+  const before = (await (await fetch(base + "/api/phones", { headers: h })).json()).phones.length;
+  for (let k = 0; k < 50 && !(await listed(before + 1)); k++) await sleep(100);
+  ok(await listed(before + 1), "Device page: a second device is listed, named like the first one's folder");
+  await cdp("Page.navigate", { url: base + "/?nodesync#/phone/device-a64-logtest" });
+  await cdp("Page.reload");
+  ok(await waitFor("document.querySelector('h1')?.textContent.trim() === 'logtest'", 8000), "Device page: the address's folder wins over another device's name");
+  rmSync(twin, { recursive: true, force: true });
+  for (let k = 0; k < 50 && (await listed(before + 1)); k++) await sleep(100);
+}
+
 // ---- the log panel (the fake device's log)
 await cdp("Page.navigate", { url: base + "/?nodesync#/phone/device-a64-logtest" });
 await ev("localStorage.setItem('x86sim.folds', JSON.stringify({logs: true})); localStorage.setItem('x86sim_prefs', JSON.stringify({codec: 'jpeg'}))");
