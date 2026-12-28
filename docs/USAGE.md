@@ -1,7 +1,8 @@
 # Using x86Sim
 
-The hub (x86Sim's window), the `x86sim` command line, device builds, the device pool and sharing devices. For agents
-see [AGENT-TOOLS.md](AGENT-TOOLS.md); for tests and accessibility [TESTING.md](TESTING.md); for LLDB, profiling and
+The hub (x86Sim's window), the `x86sim` command line, retail devices & macOS, device builds, the device pool and
+sharing devices. For retail devices and macOS in depth see [RETAIL.md](RETAIL.md); for agents
+[AGENT-TOOLS.md](AGENT-TOOLS.md); for tests and accessibility [TESTING.md](TESTING.md); for LLDB, profiling and
 Web Inspector [DEBUGGING.md](DEBUGGING.md); for building apps [BUILDING-APPS.md](BUILDING-APPS.md).
 
 ## The hub
@@ -42,9 +43,10 @@ Its pages:
   Xcode.xip (`x86sim account download-xcode` or `x86sim dev setup sdk --xip` put it in
   `~/.local/share/x86sim/devicemodels`) and is never shipped. Without it the Duo is shown flat: the screen in use
   (the outer one closed, the inner one open past 85°), the hinge panel and poses the same.
-- **Versions**: the runtimes on this computer and those available from Apple, with each download's progress. Delete
-  removes an installed version: only its files, or also its pre-translated code and caches. Devices that use it are
-  listed, and a running one has to be stopped first.
+- **Versions**: the simulator runtimes on this computer and those available from Apple, with each download's
+  progress. Delete removes an installed version: only its files, or also its pre-translated code and caches. Devices
+  that use it are listed, and a running one has to be stopped first. Retail device firmwares (macOS, retail iOS,
+  iPadOS, watchOS, tvOS, HomeView) are downloaded from **Add device** (the **Retail** family) or `x86sim firmware`.
 - **Pre-translate**: build or update the ahead-of-time image for a runtime (picked from a list grouped by platform),
   and see what it takes on disk. While the hub is in use (a page of it open in the last 10 minutes) it keeps the
   images up to date by itself (Options > Automatic off: only when you press Start or Update). A chunk whose build
@@ -91,8 +93,12 @@ x86sim device create --model "iPhone 17 Pro" work   # Siri/Search assets reflink
 x86sim runtime list all                       # runtimes in Apple's catalogue
 x86sim runtime delete 24K150 --dry-run        # what deleting a version frees (--all: its caches too)
 x86sim device delete work --stop              # the device's folder, state, prefix and frame ring
-x86sim firmware fetch iPhone14,7              # experimental: Apple's iPhone firmware for a retail device, 10.9 GB, 22 GB on disk (RETAIL.md)
-x86sim device create --retail phone1          # a retail device: the firmware itself, not the Simulator
+x86sim firmware list                          # retail device firmwares (MacBook Air macOS, iPhone, iPad, Watch, TV, HomeView)
+x86sim firmware fetch iPhone14,7              # experimental: Apple's iPhone firmware (10.9 GB, 22 GB on disk; RETAIL.md)
+x86sim firmware fetch MacBookAir10,1          # experimental: Apple's macOS firmware (13.7 GB, 30 GB on disk; RETAIL.md)
+x86sim device create --retail phone1          # a retail iPhone: the firmware itself, not the Simulator
+x86sim device create --retail --model "MacBook Air (M1)" mac1   # a retail Mac running macOS 27.3.1
+x86sim --phone mac1 pointer at 0.5 0.5        # absolute mouse pointer on a retail Mac (also: pointer click right)
 x86sim device prune --dry-run                 # LaunchAngels, work folders and run-dir sockets of deleted devices
 x86sim gpu work list                          # the host's GPUs and the one this device renders on
 x86sim gpu work set amd                       # auto | cpu | a GPU by name, id or list index; at the next start
@@ -306,11 +312,40 @@ Apple's behaviour); no scan sheet; iOS only. The tap format and how it works: [p
 The 4K Apple TV models have a 3840x2160 screen at scale 2 (1920x1080 points, as tvOS lays out); the "(at 1080p)"
 models a 1920x1080 screen at scale 1 and a quarter of the pixels to draw.
 
+## Retail devices and macOS
+
+Besides Apple's simulators, x86Sim can run **Apple's unmodified retail device firmware (27.3.1)** on x86-64 Linux,
+powered by iDroid's `ikernel`, dynarmic and `reims-vgpu` on `metal2vulkan`. Six firmwares are offered in the hub's
+**Add device** (under the **Retail** family) and via `x86sim firmware`:
+
+- **MacBook Air (M1)** (`MacBookAir10,1`, macOS 27.3.1 — 13.7 GB download, ~30 GB on disk): boots to the macOS
+  desktop with Metal GPU graphics, sound, 40+ stock Apple apps, full mouse & scroll wheel/touchpad control with
+  native macOS cursor shapes, keyboard shortcuts (left Ctrl = Command, right Ctrl = Control), and hardware-accelerated
+  H.264, HEVC, VP9 and AV1 video decoding via host FFmpeg (NVDEC / VA-API).
+- **iPhone 14** (`iPhone14,7`, iOS 27.3.1 — 10.9 GB / ~22 GB) and **iPad mini, 6th gen** (`iPad14,1`, iPadOS 27.3.1
+  — 10.6 GB / ~21 GB): boot to real iOS/iPadOS with GPU graphics, H.264/HEVC hardware video decode, sound,
+  unencrypted `.ipa` / `.app` installs, and x86Sim's guest parts — so app commands (`launch`, `terminate`,
+  `uninstall`, `listapps`, `openurl`, `spawn`, `logs`), agent/accessibility commands (`snapshot`, `tap`, `fill`,
+  `expect`, `ax-audit`, `flow`), settings (`ui`, `status_bar`, `locale`, `timezone`, `location`, `push`, `privacy`),
+  network capture & mocking (`net`), Web Inspector (`inspect`), LLDB debugging (`debug`), memory warnings (`memwarn`),
+  and erase/clone/saved states/pools work as on a simulator.
+- **Apple Watch Series 9** (`Watch7,1`, watchOS 27.3.1 — 5.0 GB / ~12 GB), **Apple TV 4K, 3rd gen** (`AppleTV14,1`,
+  tvOS 27.3.1 — 5.0 GB / ~13 GB) and **Apple HomeView** (`HomeAccessory17,1`, 27.3.1 — 7.4 GB / ~14 GB): boot to
+  their real home screens with platform input (Watch Digital Crown and side button; Apple TV Siri Remote; HomeView
+  touchscreen), GPU graphics, sound, screenshots/recordings, and erase/clone/saved states.
+
+Retail devices are experimental and use more disk and RAM (~5 GB at boot, ~3 GB after jetsam reclaim) than
+simulators. Commands in groups a retail device lacks (`test`, `features`, `profile`, `clock`, `pair`, `biometric`,
+`shake`, plus guest-part groups on Mac/Watch/TV/HomeView) refuse immediately with exit 3 and explain why, and the
+hub shows only the panels each device supports. See [RETAIL.md](RETAIL.md) for the full guide, benchmarks and
+command-by-command parity table.
+
 ## Device builds
 
 `x86sim install` (and the MCP tool `app_install`, and a drop on a device in the hub) also takes what you would install on an
-iPhone: an `.ipa`, an `.xcarchive` or a device `.app`. The arm64 code is the same either way, so the conversion is
-metadata, on a copy (the input is never changed):
+iPhone: an `.ipa`, an `.xcarchive` or a device `.app`. On a retail iPhone or iPad, unencrypted `.ipa` and `.app`
+bundles install directly through iDroid's guest installer without simulator conversion. On a simulator device, the
+arm64 code is the same either way, so the conversion is metadata, on a copy (the input is never changed):
 
 - every Mach-O in the bundle (app, frameworks, app extensions, a watch app) is retagged to the simulator platform
   (`LC_BUILD_VERSION`, or an old `LC_VERSION_MIN_*` rewritten as one); a fat file keeps its arm64 slice;
@@ -507,8 +542,11 @@ or twice that, shown at half its size, for colour as fine as the display (Sharp:
   (Toggle Software Keyboard, Connect Hardware Keyboard).
 - **Controls per platform**: iPhone / iPad buttons (Home, Lock, volume, Siri, Action, App Switcher), rotate, shake,
   the iPhone Duo's hinge slider and fold poses, drawn in 3D when Apple's model is there; an
-  Apple TV's Siri Remote; an Apple Watch's crown, side button and hand gestures; a
-  Vision Pro's crown, and the mouse as its system pointer (hover, click, drag; the wheel scrolls where it points).
+  Apple TV's Siri Remote; an Apple Watch's crown, side button and hand gestures (simulators); a
+  Vision Pro's crown, and the mouse as its system pointer (hover, click, drag; the wheel scrolls where it points); a
+  **retail Mac**'s absolute mouse pointer (hover, left/right/middle click, double click, drag, scroll wheel and
+  touchpad) with native macOS cursor shapes rendered locally without stream delay and hardware keyboard (left Ctrl =
+  Command, right Ctrl = Control); and **retail HomeView**'s touchscreen.
 - **Sound**: Sound on plays the device's audio in the page (Opus decoded by WebCodecs, 16-bit PCM where the browser
   lacks it), ~70 ms from the server to the speaker (a tap on a button that beeps is heard ~115 ms later), with a volume
   per viewer; browsers start audio only from a click, so it is off until then. Mic on (control links, HTTPS or this

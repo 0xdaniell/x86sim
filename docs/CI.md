@@ -2,7 +2,8 @@
 
 x86Sim boots Apple's simulator runtimes on an x86-64 Linux machine, so UI tests and agents can run on Linux CI
 runners: no Mac, no KVM, no GPU. This page covers the GitHub Action, the same steps on GitLab CI and self-hosted
-runners, and what the machine needs.
+runners, and what the machine needs. (This action uses simulator devices, which are lighter and support XCTest;
+experimental retail devices and macOS firmware are documented in [RETAIL.md](RETAIL.md).)
 
 ## What the machine needs
 

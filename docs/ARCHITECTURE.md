@@ -3,6 +3,7 @@
 Documentation map:
 
 - [USAGE.md](USAGE.md): the hub, the `x86sim` command line, device builds, the device pool, sharing
+- [RETAIL.md](RETAIL.md): retail devices & macOS (experimental): real Apple device firmware under iDroid's `ikernel`, `reims-vgpu`, hardware video decode, Mac mouse, guest parts, command parity
 - [AGENT-TOOLS.md](AGENT-TOOLS.md): the screen as text, actions on elements, OCR and marks, network capture, the MCP
   server; [skills/x86sim/SKILL.md](../skills/x86sim/SKILL.md) is the skill file for coding agents
 - [TESTING.md](TESTING.md): XCTest / XCUITest runs, the Accessibility Inspector
@@ -22,14 +23,16 @@ Documentation map:
   [protocols/NET.md](protocols/NET.md) (network capture)
 
 x86Sim runs Apple's **arm64 simulator runtimes** on x86-64 Linux: iOS and iPadOS 27 (default: iOS 27.2, 24B8117), tvOS
-27 (24K150), watchOS 27 (24S118) and visionOS 27 (24N120). The runtime's binaries are unchanged. They run under
-**Darling** (a Darwin compatibility layer: Mach-O loader + XNU syscall/Mach emulation + `darlingserver`), and their
-arm64 code is translated to x86-64 by **libarm64jit** (`linux/arm64jit`, built on dynarmic), just in time or from a
-pre-translated (AOT) image. Everything CoreSimulator and the Mac host would provide around the runtime (the launchd
-handshake, the display, touch input, GPU, cross-process surfaces, DNS, network state, host file services) is replaced by
-small programs in this repo: some run **inside Darling** as simulator binaries (`host/`, arm64 builds under
-`host/<name>/arm64`), some run **natively on Linux** (`linux/`). Phones are started by the hub
-(`tools/launcher`, x86sim serve) through `x86sim ctl boot` (core `src/boot/`).
+27 (24K150), watchOS 27 (24S118) and visionOS 27 (24N120) — plus experimental **retail Apple device firmware**
+(27.3.1: macOS on a MacBook Air M1, iOS on an iPhone 14, iPadOS on an iPad mini, watchOS, tvOS and HomeView; see
+[Retail devices](#retail-devices-and-macos-externalidroid) and [RETAIL.md](RETAIL.md)). For simulators, the runtime's
+binaries are unchanged. They run under **Darling** (a Darwin compatibility layer: Mach-O loader + XNU syscall/Mach
+emulation + `darlingserver`), and their arm64 code is translated to x86-64 by **libarm64jit** (`linux/arm64jit`, built
+on dynarmic), just in time or from a pre-translated (AOT) image. Everything CoreSimulator and the Mac host would
+provide around the runtime (the launchd handshake, the display, touch input, GPU, cross-process surfaces, DNS, network
+state, host file services) is replaced by small programs in this repo: some run **inside Darling** as simulator
+binaries (`host/`, arm64 builds under `host/<name>/arm64`), some run **natively on Linux** (`linux/`). Phones are
+started by the hub (`tools/launcher`, x86sim serve) through `x86sim ctl boot` (core `src/boot/`).
 
 ```
  Linux host                                             Darling container (one prefix per phone)
@@ -300,17 +303,39 @@ has no time limit and lives as long as its phone. When the phone's launchd_sim e
 darlingserver still holds the container and its scope, so the boot stops them itself and records why in
 `<state>/boot-ended` (the pool boots such a free member again).
 
-## Retail devices (external/idroid)
+## Retail devices and macOS (external/idroid)
 
-A retail device runs Apple's iPhone firmware itself under iDroid's `ikernel` instead of the Simulator runtime under
-Darling: [RETAIL.md](RETAIL.md). Core `retail/` fetches and prepares the firmware (`x86sim firmware`, fwprep). It
-boots a device as one process (`x86sim ctl retail run`, comm `x86sim-retail`): an overlay of the device's Data
-volume over the shared firmware root in a user and mount namespace, and ikernel as pid 1 of its own PID namespace.
-It bridges ikernel's panel link to the device's frame ring and simhid socket, so the hub, screenshots and input
-treat it as any device. `Instance::retail` marks one; the boot process stands in for launchd_sim in
-`instance::launchd_in` / `devlife::launchd_pid`. On an iPhone or iPad x86Sim's own guest parts (openurl, simax,
-libsimshim's loader) run in it, built for real iOS from the simulator's sources (`retail/guest.rs`), and core `caps.rs`
-says which groups of commands a device has, for the CLI, the MCP server and the hub.
+A retail device runs Apple's unmodified real-device firmware (27.3.1: macOS on a MacBook Air M1, iOS on an iPhone 14,
+iPadOS on an iPad mini, watchOS on an Apple Watch Series 9, tvOS on an Apple TV 4K, and HomeView) under iDroid's
+clean-room XNU stand-in (`ikernel`) instead of a Simulator runtime under Darling: [RETAIL.md](RETAIL.md).
+
+```
+ Linux host (x86sim ctl retail run / comm: x86sim-retail)     User + mount + PID namespace (overlay over runtimes/retail/<fw>/root)
+ --------------------------------------------------------     ----------------------------------------------------------------------
+ systemd scope x86sim-retail-<pid>.scope                      ikernel (PID 1; external/idroid + external/dynarmic, --jit-cache)
+   retail/panel.rs  <== panel socket ==>                      -> launchd -> SpringBoard / WindowServer / PineBoard / Carousel /
+     -> simfb frame ring + Mac cursor + simhid.sock              BreadBoard, backboardd, ~200 daemons, stock & installed apps
+   gpu-host (reims-vgpu on metal2vulkan) <== gpu.sock ==>     -> /System/Library/Extensions/reims-graphics.bundle (Metal driver)
+   retail/video.rs + libav.rs (NVDEC/VA-API) <== avc.sock ==> -> VideoToolbox hooks in videocodecd / Safari / QuickTime / Photos
+   retail/audio.rs (simaudio)  <== speaker socket ==>         -> iDroidAudio.driver
+   retail/net.rs (network-v4/dns)  ------------------>        -> idroid-dns, idroid-location, idroid-mac-input, idroid-installd
+   services/jetsam.rs (thread) <-- IDROID_JETSAM_DIR --       -> per-pid jetsam / suspended / exe records
+   lldb / lldb-dap  <== gdb-remote (IDDB hostlink) ==>        -> ikernel gdbstub.cpp (retail iPhone/iPad)
+   core ax/net/rwi/openurl  <== /proc/<ikernel>/root ==>      -> x86Sim guest parts (iPhone/iPad): openurl, libsimshim, libsimax, libsimnet
+```
+
+Core `retail/` fetches only the IPSW members a boot needs (`x86sim firmware`, `retail/ipsw.rs`) and prepares a shared
+root once with `fwprep install` (`runtimes/retail/<firmware>/root`). Each device (`var/device-a64-<name>` with
+`retail.json`) keeps its Data volume and writes in an overlay (`volume/upper`) and sparse disk (`disks/disk0s1`),
+booted by one `x86sim-retail` process (`retail/run.rs`) with `ikernel` as PID 1 of its own PID namespace so stopping
+ends every guest process cleanly. `retail/panel.rs` bridges ikernel's panel link into the same simfb frame ring and
+`simhid.sock` (plus Mac absolute pointer and local cursor shapes), `retail/audio.rs` into simaudio, and
+`retail/video.rs` + `retail/libav.rs` offloads H.264/HEVC (and VP9/AV1 on Mac) decoding to the host GPU via system
+FFmpeg. `Instance::retail` marks a retail device and the boot process stands in for `launchd_sim` in
+`instance::launchd_in` / `devlife::launchd_pid`. On retail iPhones and iPads, x86Sim's own guest parts
+(`host/{openurl,simshim,simax,simnet}/arm64-iphoneos`, `retail/guest.rs`) serve app commands, accessibility/agents,
+settings, network capture and Web Inspector; core `caps.rs` declares which groups each device supports for the CLI,
+MCP server and hub.
 
 ## Apple TV, Apple Watch and Apple Vision Pro (tvOS / watchOS / visionOS)
 

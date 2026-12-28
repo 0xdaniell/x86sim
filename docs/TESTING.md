@@ -1,7 +1,12 @@
 # Testing apps on x86Sim
 
 XCTest and XCUITest runs, and the Accessibility Inspector (inspection, audit, actions). For driving an app as an
-agent does (snapshots, `expect`, `batch`), see [AGENT-TOOLS.md](AGENT-TOOLS.md).
+agent does (snapshots, `expect`, `batch`, flows), see [AGENT-TOOLS.md](AGENT-TOOLS.md).
+
+> **Retail devices:** XCTest and XCUITest run on simulator devices only (retail devices have no XCTest runtime and
+> refuse `x86sim test` with exit 3). The Accessibility Inspector (`ax-inspect`, `ax-audit`, `ax-action`), test
+> environment setup (`x86sim env`), screen comparison (`compare`), saved states (`saved`), captures and flows all
+> work on retail iPhones and iPads too ([RETAIL.md](RETAIL.md#parity)).
 
 ## Tests (XCTest, XCUITest)
 

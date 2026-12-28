@@ -16,7 +16,8 @@ design, see [ARCHITECTURE.md](ARCHITECTURE.md), which also has the map of all do
 - **Darling's build dependencies**: clang/LLVM, cmake, ninja, bison, flex, FUSE, libcap, Python 3, and the rest of
   Darling's [build list](https://docs.darlinghq.org/build-instructions.html); dynarmic also needs boost headers.
 - **Rust** (stable, via rustup) for `linux/mtlvk` and metal2vulkan.
-- **Python 3** with `PIL` (Pillow) for the build tools and the tests (phones, their setup and the CLI run no Python; `x86sim dev` builds still do). `x86sim io recordVideo` needs `ffmpeg`, and `x86sim dismiss` needs `tesseract`.
+- **Python 3** with `PIL` (Pillow) for the build tools and the tests (phones, their setup and the CLI run no Python; `x86sim dev` builds still do). `x86sim io recordVideo` needs `ffmpeg`, `x86sim dismiss` needs `tesseract`, and retail devices use the system's FFmpeg (`libavcodec` 58–63) at run time for GPU hardware video decoding (H.264, HEVC, VP9, AV1).
+- **Go** (optional, for `make retail`): `build/retail.sh` builds iDroid's `fwprep` in Go; if the host's Go is missing or older than `go.mod`, the script downloads a pinned Go release into the scratch dir automatically.
 - **Apple's simulator runtimes**, not included: `x86sim runtime fetch` downloads them straight from Apple's catalogue
   (no Mac, no Apple ID). It needs [`ipsw`](https://github.com/blacktop/ipsw) and 7-Zip. An iOS 26.x runtime also needs
   `x86sim-dsc-builder` (`build/dsc-builder.sh`) to build its dyld shared cache, and iOS 26.0-26.3 (whose dyld_sim is
@@ -33,11 +34,12 @@ design, see [ARCHITECTURE.md](ARCHITECTURE.md), which also has the map of all do
 ```
 cli/        x86sim front end (a link to the x86sim binary); cli/libexec/arm64: the features
             list, placement tables and shipped pre-translate training); cli/lib: configuration and device types
-host/       simulator-side code (Mach-O, run inside Darling): simhost (x86_64), arm64host, and arm64 builds under
-            host/<name>/arm64 (iOS), arm64-tvos, arm64-watchos, arm64-xros of simfb, indigohid, simhid, simaudio, simax (the
-            accessibility reader), simnet (network capture), iosurfaced, metalhostd (+ vkmtl), fpsim2host, fseventsd,
-            netconfig, nisimhost, bluetoothsim, openurl, mmhost, pairsimhost, coremlc, ideagent (XCTest's IDE session), simswt
-            (Swift Testing's events), xcrt, simshim/{compat,diag}
+host/       guest-side code (Mach-O, run inside Darling or retail devices): simhost (x86_64), arm64host, arm64 simulator
+            builds under host/<name>/arm64 (iOS), arm64-tvos, arm64-watchos, arm64-xros of simfb, indigohid, simhid,
+            simaudio, simax (the accessibility reader), simnet (network capture), iosurfaced, metalhostd (+ vkmtl),
+            fpsim2host, fseventsd, netconfig, nisimhost, bluetoothsim, openurl, mmhost, pairsimhost, coremlc, ideagent
+            (XCTest's IDE session), simswt (Swift Testing's events), xcrt, simshim/{compat,diag}; and real-iOS builds
+            under host/{openurl,simshim,simax,simnet,idroid}/arm64-iphoneos for retail iPhones and iPads
 linux/      native Linux pieces: arm64jit (the JIT host library), mtlvk (Rust, Metal on Vulkan)
 tests/      sample apps and sdkcov (tests/apps), arm64 JIT tests (tests/arm64), Metal (tests/metal: mtlprobe +
             shaders), end-to-end checks through MCP (tests/ax, tests/dev, tests/mcp, tests/share, tests/account),
@@ -50,7 +52,7 @@ build/      build scripts for the host/ and tests/ binaries, run on Linux (mac-b
             linux-env.sh, linux-swiftc.sh, linux-metal.sh, linux-bin/); sdk/: the SDKs; release/: the AppImage
 docs/       ARCHITECTURE (with the map of all documents), protocols/, screens/
 skills/     x86sim/SKILL.md: the skill file for coding agents
-external/   git submodules: darling, dynarmic and metal2vulkan (x86sim branches of the x86sim forks)
+external/   git submodules: darling, dynarmic, metal2vulkan and idroid (x86sim branches of the x86sim forks)
 ```
 
 ## Setup
@@ -96,9 +98,12 @@ phone) from the hub's Setup page; see [docs/RELEASE.md](RELEASE.md). From source
    the build even when older).
 4. **Build the Linux pieces:**
    ```sh
-   make mtlvk                            # Metal on Vulkan
-   cli/x86sim build arm64jit             # the arm64 JIT, installed into Darling
+   make mtlvk                            # Metal on Vulkan (simulators)
+   cli/x86sim build arm64jit             # the arm64 JIT, installed into Darling (simulators)
+   make retail                           # optional: ikernel, fwprep, gpu-host / reims-vgpu & helpers for retail devices and macOS
    ```
+   To run a retail device or macOS after `make retail`, fetch a firmware (e.g. `cli/x86sim firmware fetch iPhone14,7`
+   or `MacBookAir10,1`) and create a device with `cli/x86sim device create --retail` ([RETAIL.md](RETAIL.md)).
    In a git worktree without `external/darling` checked out, point the build at the main checkout's Darling build:
    `X86SIM_DARLING_BUILD=<main checkout>/external/darling/build cli/x86sim build arm64jit` (arm64host takes Darling's
    headers from the tree that build dir was configured from).
@@ -162,8 +167,9 @@ software rendering), `MTLVK_DEVICE_ID=auto|cpu|<id>` (the GPU, [METAL.md](METAL.
 of its own), `X86SIM_A64_JITCACHE=0` / `X86SIM_A64_AOT=0` (no
 translation cache / no image), `A64_JOBS=min|slim|std|full`, `A64_DROP="label ..."`, `X86SIM_NODT=all,-<label>` (os_log
 text for one job), `X86SIM_INSERT=host/simshim/diag/...` (diagnostic shims, built with `make mac-diag`),
-`X86SIM_MDNS=0`, `X86SIM_JETSAM=0`, `X86SIM_MEM_MAX`. Debugging: `tools/debug/` (`lastcrash.sh`, `stuck.sh <process>`,
-`allstacks.sh`, `sigctx.py`).
+`X86SIM_MDNS=0`, `X86SIM_JETSAM=0`, `X86SIM_MEM_MAX`. Retail devices: `X86SIM_RETAIL_GPU=0`, `X86SIM_RETAIL_VIDEO=0`,
+`X86SIM_RETAIL_JITCACHE=0`, `X86SIM_RETAIL_JETSAM=0`, `X86SIM_RETAIL_ARGS`, `X86SIM_RETAIL_ENV` ([RETAIL.md](RETAIL.md)).
+Debugging: `tools/debug/` (`lastcrash.sh`, `stuck.sh <process>`, `allstacks.sh`, `sigctx.py`).
 
 Experiments with a device's jobs, read by mksimdevice at each boot (core `mksimdevice.rs`):
 `X86SIM_EAGER=1` (every job with Mach services starts at boot as Apple ships it, not at its first lookup),

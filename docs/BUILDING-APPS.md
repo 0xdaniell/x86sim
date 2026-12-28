@@ -350,12 +350,14 @@ Notes per toolchain:
   `x86sim dev ship-mac provision [ENTITLEMENTS] [--force]` enables the capabilities the entitlements claim and writes
   a Developer ID profile per bundle into `build/provision/` (certificate id from `DEVELOPER_ID_CERT_ID` or
   `$DEVELOPER_ID_DIR/certificate-id`). `PRODUCT`, `BUNDLE_ID`, `VERSION`, `BUILD_NUMBER`, `MACOS_MIN`,
-  `ENTITLEMENTS`, `APPICON` and `ACTOOL` override the defaults.
+  `ENTITLEMENTS`, `APPICON` and `ACTOOL` override the defaults. To run macOS itself on Linux, x86Sim also supports
+  experimental retail macOS 27.3.1 on a MacBook Air (M1) ([RETAIL.md](RETAIL.md)).
 - **Without Xcode.xip**: `x86sim dev setup toolchain --mode no-xcode` makes a sysroot from a connected iPhone (or
   Apple's public iOS update) instead, and `x86sim dev nosdk` builds Objective-C, Swift, Flutter, React Native and
   SwiftUI apps for a real iPhone with it, signs and uploads them ([NO-XCODE.md](NO-XCODE.md)).
-- A device build made here also runs on x86Sim: `x86sim install` converts an `.ipa`, an `.xcarchive` or a device
-  `.app` for the simulator ([USAGE.md](USAGE.md#device-builds)).
+- A device build made here also runs on x86Sim: on a simulator device, `x86sim install` converts an `.ipa`, an
+  `.xcarchive` or a device `.app` for the simulator ([USAGE.md](USAGE.md#device-builds)); on a retail iPhone or iPad,
+  `x86sim install` installs unencrypted `.ipa` and `.app` builds directly ([RETAIL.md](RETAIL.md)).
 
 ## Apple Account
 

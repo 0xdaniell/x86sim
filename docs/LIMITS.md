@@ -2,8 +2,14 @@
 
 x86Sim checks the host's limits before every boot, whatever starts it: the web hub, the MCP server (`sim_start`,
 `sim_restart`, the pool), `x86sim start`, `x86sim pool up`, `x86sim test` (its clone pool), the stand-in `xcodebuild`
-(through `x86sim test`), and `x86sim ctl boot` started by hand. Each device also runs in a systemd user
-scope with its own caps.
+(through `x86sim test`), and `x86sim ctl boot` started by hand. Each simulator device runs in a systemd user scope
+with its own caps.
+
+> **Retail devices & macOS** ([RETAIL.md](RETAIL.md)): each retail device also runs in its own systemd scope
+> (`x86sim-retail-<pid>.scope` under `x86sim.slice`), so per-device caps (`X86SIM_MEM_MAX`, `x86sim limits device`)
+> and `X86SIM_TOTAL_MEM_MAX` bound both `ikernel` and its `gpu-host`. A retail boot checks available memory (~5 GB
+> needed, `X86SIM_LIMITS=0` bypasses it) but does not yet participate in the host limits queue (`X86SIM_MAX_DEVICES`),
+> and retail devices do not opt in to KSM.
 
 ## Host-wide limits
 

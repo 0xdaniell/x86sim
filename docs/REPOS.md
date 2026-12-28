@@ -1,7 +1,7 @@
 # x86Sim repositories
 
 Everything lives in the GitHub organization **`x86sim`**. This repo (`x86sim/x86sim`, public) holds our own
-code; Darling, dynarmic and metal2vulkan are git submodules under `external/`. Only the repos we change are
+code; Darling, dynarmic, metal2vulkan and iDroid are git submodules under `external/`. Only the repos we change are
 **public GitHub forks** in the organization (`darlinghq/*`, `azahar-emu/dynarmic`, `steelbrain/metal2vulkan`, ...);
 every other submodule is fetched straight from its upstream. Our work is on branch **`x86sim`**; the upstream default
 branch (`main`/`master`) is mirrored unchanged. In the local checkouts, `origin` =
@@ -44,13 +44,12 @@ merge commits, which only the fork has. darling's `src/external/dynarmic` is not
 darling-swift can build it as a private catalog writer (`DARLING_ASSETKIT`, off in x86Sim's builds: nothing uses it),
 and `tools/dev/actool` (`x86sim dev`'s actool) takes it by SwiftPM at the commit in its `Package.swift`.
 
-iDroid (`external/idroid`, GPL-3.0) is the stand-in for XNU that retail devices run Apple's iPhone firmware on
-([RETAIL.md](RETAIL.md)). Its `x86sim` branch ports `ikernel` to x86-64 hosts: guest code runs under
-`external/dynarmic` (`kernel/jit.cpp`, built in with `-DIDROID_DYNARMIC`; `kernel/jit_fp16.cpp` comes from
-`linux/arm64jit/fp16.cpp`), and `--jit-cache` saves translations. iDroid's own contribution rules (DCO sign-off, its
-clean-room policy) apply to changes sent to tiann/iDroid, not to this branch. The retail build also needs dynarmic's
-`x86sim-retail` branch (`x86sim` plus `Jit::ResetSharedLockInChild`: a fork child re-creates the translation lock its
-parent held across fork). Nothing libarm64jit uses changes there; merge it into `x86sim` before pushing this repo.
+iDroid (`external/idroid`, GPL-3.0) is the stand-in for XNU that retail devices run Apple's unmodified device
+firmware on — iOS, iPadOS, macOS (MacBook Air M1), watchOS, tvOS and HomeView ([RETAIL.md](RETAIL.md)). Its `x86sim`
+branch ports `ikernel` to x86-64 hosts: guest code runs under `external/dynarmic` (`kernel/jit.cpp`, built in with
+`-DIDROID_DYNARMIC`; `kernel/jit_fp16.cpp` comes from `linux/arm64jit/fp16.cpp`), `--jit-cache` saves translations,
+and `gdbstub.cpp` / `avc.cpp` / `jetsam.h` support LLDB, hardware video decoding and jetsam. iDroid's own
+contribution rules (DCO sign-off, its clean-room policy) apply to changes sent to tiann/iDroid, not to this branch.
 
 metal2vulkan is dual-licensed GPL-2.0-or-later OR LGPL-3.0-or-later; LICENSE files are kept.
 

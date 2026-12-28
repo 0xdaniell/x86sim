@@ -1,12 +1,13 @@
 ---
 name: x86sim
-description: Drive x86Sim's simulated iPhones, iPads, Apple TVs, Apple Watches and Vision Pros on Linux from a shell - start or take a phone, install a .app / .ipa, launch it, read the screen as text, tap and type by element, wait for results, take screenshots, read logs and crash reports, run the build-install-launch loop, share a phone with a human in a browser. Use when testing, automating or debugging an iOS / iPadOS / tvOS / watchOS / visionOS app on x86Sim, or when asked to look at or operate a simulated Apple device on this machine.
+description: Drive x86Sim's simulated iPhones, iPads, Apple TVs, Apple Watches and Vision Pros — and experimental retail Apple devices including iOS, iPadOS, macOS (MacBook Air M1), watchOS, tvOS and HomeView — on Linux from a shell: start or take a device, install a .app / .ipa, launch it, read the screen as text, tap, click or type, wait for results, take screenshots, read logs and crash reports, run the build-install-launch loop, share a device with a human in a browser. Use when testing, automating or debugging an iOS / iPadOS / macOS / tvOS / watchOS / visionOS app on x86Sim, or when asked to look at or operate a simulated or retail Apple device on this machine.
 ---
 
 # Driving x86Sim phones
 
-x86Sim runs Apple's simulator runtimes on x86-64 Linux. Every device is called a *phone* (also iPads, TVs, watches,
-Vision Pros) and is named by its name (`ram2`), folder (`device-a64-ram2`) or path.
+x86Sim runs Apple's simulator runtimes and experimental retail device firmware (including macOS on a MacBook Air M1
+and real iOS/iPadOS/watchOS/tvOS/HomeView) on x86-64 Linux. Every device is called a *phone* (also iPads, Macs, TVs,
+watches, Vision Pros, HomeView) and is named by its name (`ram2`), folder (`device-a64-ram2`) or path.
 
 **Commands.** In a checkout: `cli/x86sim`. From the AppImage: `./x86sim-*.AppImage x86sim ...` (and
 `./x86sim-*.AppImage aot ...` for `x86sim aot ...`). Below, `x86sim` stands for those.
@@ -19,9 +20,12 @@ agents or the user may be using other phones.
 ## 1. Get a phone
 
 ```sh
-x86sim aot sim status                         # every phone: model, OS, off/starting/running, MB, CPU, "home"
-x86sim device models                          # models; then: x86sim device create --model "iPhone 17 Pro" qa
-x86sim aot --device qa sim start              # boots in the background (stop / restart likewise)
+x86sim aot sim status                         # every device (simulator and retail): model, OS, state, MB, CPU, "home"
+x86sim device models                          # simulator models; then: x86sim device create --model "iPhone 17 Pro" qa
+x86sim firmware list                          # retail firmwares (MacBookAir10,1 macOS, iPhone14,7, iPad14,1, Watch7,1, AppleTV14,1, HomeAccessory17,1)
+x86sim firmware fetch iPhone14,7              # download & prepare retail firmware (or MacBookAir10,1 for macOS)
+x86sim device create --retail phone1          # or --retail --model "MacBook Air (M1)" mac1
+x86sim aot --device qa sim start              # boots in the background (or: x86sim start qa; stop / restart likewise)
 x86sim --phone qa wait home 300               # returns once the home screen is drawn
 x86sim device delete qa --stop                # when done: folder, state, prefix, ring (MCP sim_delete stop=true)
 x86sim gpu qa list                            # the host's GPUs; `x86sim gpu qa set amd|nvidia|cpu|auto` (MCP sim_gpu)
@@ -397,6 +401,16 @@ up only if the app sets `isInspectable = true` (as on Apple's simulator); Safari
     accessibility (activate, else a tap made inside the app), `scroll` moves the front app's scroll view, `press
     home` (Digital Crown) toggles the Home View. A point cannot be tapped; `pointer at NX NY` + `pointer click` drive
     the system pointer by display position.
+  - *Retail iPhone / iPad* (`kind: "retail"` in `device list --json` / `phones_list`, `docs/RETAIL.md`): full
+    `snapshot`, element actions, `fill`, `expect`, `flow`, `ax-audit`, `install` (unencrypted `.ipa`/`.app`),
+    `launch`, `uninstall`, `openurl`, `spawn`, `logs BUNDLEID`, `ui`, `status_bar`, `locale`, `timezone`, `location`,
+    `push`, `privacy`, `rotate`, `appswitcher`, `keyboard`, `memwarn`, `net`, `inspect`, `debug`, `erase`, `clone`,
+    `saved` and `pool` work as on a simulator. Simulator-only groups (`test`, `features`, `profile`, `clock`, `pair`,
+    `biometric`, `shake`, `gamepad`) refuse with exit 3.
+  - *Retail Mac (macOS 27.3.1)* and *retail Watch / Apple TV / HomeView*: no guest parts yet, so `snapshot` / app /
+    `net` / `inspect` / `debug` refuse with exit 3. Drive a retail Mac with `screenshot`, `pointer at NX NY` /
+    `pointer click [left|right]` (MCP `sim_pointer`), `key` and `type`; drive retail TV/Watch/HomeView with
+    `screenshot`, `button`, `key`, `type` and pixel `tap`/`swipe`.
   - tvOS and watchOS have no `ui appearance` and no `status_bar` overrides (unsupported, as in Apple's simulator),
     and no software keyboard to toggle.
 - `ui` and `locale` on a phone that is off apply at its next boot; `status_bar` needs the phone running (the

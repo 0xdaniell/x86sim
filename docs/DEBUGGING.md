@@ -53,11 +53,17 @@ says so: C and Objective-C as above, Swift frames symbolized but Swift values on
 `X86SIM_SWIFT_TOOLCHAIN=<toolchain root>` is looked at first for a Swift toolchain with an lldb (then the dev home's
 `swift`, then the `swift` on `PATH`).
 
-How: the app's arm64 code runs translated by libarm64jit, so no debugserver can see it. libarm64jit has a GDB remote
-stub (`linux/arm64jit/gdbstub.cpp`) that speaks debugserver's dialect on `/run/user/<uid>/x86sim-dbg-<UDID>-<pid>.sock`.
-It is off until asked for: `X86SIM_A64_DEBUG=1` (or `wait`) in the launch environment, or at run time a request file
-and `SIGUSR1`. The stub reports an `os_version` per platform, so lldb keeps the right loader on tvOS, watchOS and
-visionOS. Breakpoints are substituted in the translator's code fetch, never written to the app's memory.
+How: on a simulator device, the app's arm64 code runs translated by libarm64jit, so no debugserver can see it.
+libarm64jit has a GDB remote stub (`linux/arm64jit/gdbstub.cpp`) that speaks debugserver's dialect on
+`/run/user/<uid>/x86sim-dbg-<UDID>-<pid>.sock`. It is off until asked for: `X86SIM_A64_DEBUG=1` (or `wait`) in the
+launch environment, or at run time a request file and `SIGUSR1`. The stub reports an `os_version` per platform, so
+lldb keeps the right loader on tvOS, watchOS and visionOS. Breakpoints are substituted in the translator's code fetch,
+never written to the app's memory.
+
+**Retail iPhones and iPads** ([RETAIL.md](RETAIL.md)): `x86sim debug` and MCP `debug_*` work on retail iPhones and
+iPads too, connecting to iDroid's Darwin `gdb-remote` stub in `ikernel` (`external/idroid/kernel/gdbstub.cpp`,
+launched with `X86SIM_A64_DEBUG=wait` or attached at run time via hostlink `IDDB`) and pointing lldb at the device's
+OS SDK. Retail Mac, Watch, Apple TV and HomeView do not support LLDB yet.
 
 Limits:
 
@@ -116,11 +122,15 @@ Limits:
   frame; time blocked in a system call is not CPU time and is not sampled (nor is kernel time).
 - Threads are named by their Linux name (`pthread_setname_np`); dispatch queue labels are not shown.
 - No allocations / Leaks instrument.
+- Simulator devices only: the sampler runs in `libarm64jit`, not in `ikernel` (retail devices refuse `profile` with
+  exit 3).
 
 ## Translator settings per device
 
-The arm64 translator (libarm64jit) has `X86SIM_A64_*` knobs: code cache size, the interpreter tier, statistics, guest
-backtraces and more (each is described where `linux/arm64jit` reads it). Environment given to a boot reaches
+The simulator arm64 translator (libarm64jit) has `X86SIM_A64_*` knobs: code cache size, the interpreter tier,
+statistics, guest backtraces and more (each is described where `linux/arm64jit` reads it). (Retail devices run
+dynarmic inside `ikernel` instead and take `X86SIM_RETAIL_ARGS` / `X86SIM_RETAIL_ENV`; see [RETAIL.md](RETAIL.md).)
+Environment given to a boot reaches
 launchd_sim only, not the daemons and apps it starts, so a device keeps its own in `<device>/translator.conf`, which
 every process of the device reads at its start:
 
@@ -233,9 +243,12 @@ console messages or requests (with status codes).
 
 - Safari's pages are always inspectable. An app's `WKWebView` (or `JSContext`) is listed only when the app sets
   `isInspectable = true`, as in Apple's simulator.
-- iPhone, iPad and Vision Pro have Safari and `WKWebView`. Apple TV has neither (no WebKit in tvOS): an app's
+- iPhone, iPad and Vision Pro (simulators) and retail iPhones and iPads have Safari and `WKWebView`. On a retail
+  iPhone or iPad, real iOS's `webinspectord` normally takes debuggers from `lockdownd` rather than binding a socket,
+  so `libsimshim`'s `simshim_rwi.c` creates `/private/var/x86sim/rwi.sock` once `RWIRelay` is set up and hands
+  connections to it ([RETAIL.md](RETAIL.md#x86sims-guest-parts)). Apple TV has neither (no WebKit in tvOS): an app's
   inspectable `JSContext` is what there is to inspect (`web_eval`, `web_console`). Apple Watch has no web content to
-  inspect.
+  inspect. Retail Mac, Watch, TV and HomeView do not have Web Inspector yet.
 - The phone side is the runtime's `webinspectord`, started on demand at the first inspect (the `webinspector`
   feature, on by default; nothing runs until then). Its socket is `x86sim-rwi-<UDID>.sock` next to the frame ring
   (core `rundir.rs`) and speaks Apple's Remote Web Inspector protocol (`tools/launcher/core/src/rwi.rs`). On a Mac launchd hands

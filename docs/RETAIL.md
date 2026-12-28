@@ -6,9 +6,12 @@ launcher, the hub and the CLI list, start, stop, show and delete it as they do a
 through the same frame ring and input socket.
 
 **It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
-simulator device, and much of what a simulator device has (accessibility, simctl app commands, erase, clone) it has not
-([Not done yet](#not-done-yet)). Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime
-is; x86Sim ships no file of it.
+simulator device, and some simulator features — XCTest, virtual hardware features (camera, motion, Bluetooth, NFC,
+ARKit, haptics, background tasks), CPU profiling, slowed clock, watch pairing, biometrics and shake — are not here
+([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
+accessibility/agent tools, settings, network capture, Web Inspector and LLDB debugging (plus erase, clone, saved
+states and pools); retail Mac, Apple Watch, Apple TV and HomeView do not have those guest parts yet ([Parity](#parity)).
+Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
 XNU. It runs the firmware's own processes (launchd, SpringBoard, backboardd and about 200 daemons) as Linux processes
@@ -40,15 +43,24 @@ From the AppImage, or from a checkout after `make retail` (which builds what the
 firmwares; it says that they are experimental and how large each is before you press Download.
 
 ```sh
+# Retail iPhone (iOS 27.3.1)
 x86sim firmware fetch iPhone14,7              # says it is experimental and the sizes, then 10.9 GB from Apple's CDN, prepared into runtimes/retail (~22 GB)
 x86sim device create --retail phone1          # or --model "iPhone 14 (retail)"
-x86sim start phone1                           # Home Screen in ~55-65 s (a new device's first boot: ~155 s)
+x86sim start phone1                           # Home Screen in ~55-65 s (a new device's first boot: ~155 s; warm cache: ~30 s)
 x86sim --phone phone1 screenshot shot.png
 x86sim --phone phone1 tap 719 1772            # device pixels; swipe, home, button side|volup|voldown, type
 x86sim --phone phone1 install App.ipa         # an unencrypted .ipa or .app, through the guest's installer
 x86sim --phone phone1 audio record --secs 5 out.wav
 x86sim stop phone1
 x86sim device delete phone1
+
+# Retail Mac (macOS 27.3.1 on a MacBook Air M1)
+x86sim firmware fetch MacBookAir10,1          # 13.7 GB from Apple's CDN, prepared into runtimes/retail (~30 GB)
+x86sim device create --retail --model "MacBook Air (M1)" mac1
+x86sim start mac1                             # open in the hub for live desktop, mouse + native cursor shapes, keyboard and sound
+x86sim --phone mac1 pointer at 0.5 0.5        # absolute pointer control (also: pointer click right, MCP sim_pointer)
+x86sim stop mac1
+
 x86sim firmware list [--json] | delete iPhone14,7
 ```
 
@@ -458,11 +470,18 @@ device's are:
 
 ## Parity
 
-Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulator iPhone 14 (iOS 27.3), 2026-12-25.
+Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulator iPhone 14 (iOS 27.3), 2026-12-25
+(with LLDB debugging and memory warnings added right after).
 **works**: as on the simulator, the same text and JSON (what differs is said). **not yet**: the device refuses it at once
 (exit 3, `not on a retail device yet (...)`, core `caps.rs`) or, where marked, fails otherwise; what is missing. **cannot**:
 meaningless or impossible on real iOS, and why. Commands that act on no device (`runtime`, `dev`, `account`, `build`,
 `repos`, `version`, `update`, `ctl`) are left out.
+
+On retail Mac, Apple Watch, Apple TV and HomeView, x86Sim's guest parts are not installed yet (`caps.rs`), so the
+device lifecycle, display, screenshots, recordings, audio, GPU, platform input (Mac mouse/keyboard, TV remote, Watch
+crown/touch, HomeView touch), copies (`erase`, `clone`, `saved`, `pool`) and limits commands work, while the groups
+served by guest parts (`Apps`, `Spawn`, `Settings`, `Ax`, `Network`, `WebInspector`, `Debug`, `Simulate`) refuse
+with exit 3.
 
 | Command | Retail | What, or what is missing |
 |---|---|---|
