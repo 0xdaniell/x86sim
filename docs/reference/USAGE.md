@@ -145,6 +145,7 @@ x86sim biometric match --wait 5               # Face ID: wait for the app's prom
 x86sim screenshot shot.png
 x86sim io recordVideo --secs 10 out.mp4       # each frame the phone showed once, at its own time; says how many were lost
                                               # NVENC if it works, else x264; X86SIM_RECORD_ENCODER=<encoder>
+                                              # x264 uses up to 8 frame threads and 2 filter threads per recording
 x86sim record start out.mp4                   # in the background; record stop finishes the file
 x86sim audio record --secs 5 out.wav          # what the phone plays, as a WAV: peak, RMS, where there was sound
 x86sim audio record start out.wav             # in the background; audio record stop finishes the WAV
