@@ -417,6 +417,7 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
         "dev" => Ok(Done::Exit(dev::main(a))),
         "account" => Ok(Done::Exit(account::main(a))),
         "devapp" => Ok(Done::Exit(devapp::main(a))),
+        "skill" => skill(a),
         "repos" => Ok(Done::Code(x86sim_core::repos::main(&a))),
         "upstream-sync" => Ok(Done::Code(x86sim_core::repos::main(&with(c, a)))),
         _ => {
@@ -424,6 +425,28 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
             Ok(Done::Code(2))
         }
     }
+}
+
+/// `x86sim skill [install [--scope user|project] [--dir DIR]]`
+fn skill(mut a: Vec<String>) -> Result<Done> {
+    use x86sim_core::skill;
+    let (scope, dir) = (x86sim_parts::args::need(&mut a, "--scope")?, x86sim_parts::args::need(&mut a, "--dir")?);
+    match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] if scope.is_none() && dir.is_none() => print!("{}", skill::TEXT),
+        ["install"] => {
+            let folders = match (dir, scope.as_deref()) {
+                (Some(d), None) => vec![d.into()],
+                (None, None | Some("user")) => skill::folders(std::env::var_os("HOME").context("HOME is not set")?.as_ref()),
+                (None, Some("project")) => skill::folders(&std::env::current_dir()?),
+                _ => bail!(exit::fail(2, "x86sim skill install: --scope user, --scope project or --dir DIR")),
+            };
+            for f in folders {
+                println!("{}", skill::install(&f)?);
+            }
+        }
+        _ => bail!(exit::fail(2, "usage: x86sim skill [install [--scope user|project] [--dir DIR]]")),
+    }
+    Ok(Done::Code(0))
 }
 
 /// Replaces this process with `c`
