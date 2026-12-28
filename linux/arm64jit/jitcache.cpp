@@ -98,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x5f libobjc's _collecting_in_critical and BackBoardServices' UI sensor connect return at once in the image too, and
+//        dyld_sim's replacement routines are in it (both were translated by every process)
 //   0x5e LDP and STP of two general registers are one access, but for pairs on the thread's own stack
 //        (x86sim/dynarmic#34, by SUKARDADDY)
 //   0x5d SCVTF and UCVTF from a general register to a half translated (x86sim/dynarmic#33, by willmcginnis)
@@ -157,7 +159,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x0000005eull;
+constexpr u64 kCodegenVersion = 0x0000005full;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).

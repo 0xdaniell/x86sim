@@ -113,9 +113,9 @@ void h_objc_msgSend(GuestThread &t, u32) {
 
 }  // namespace
 
-static u64 g_bks_text, g_bks_hi;  // BackBoardServices' __TEXT in this runtime's cache (sim_service_patches)
+static u64 g_bks_text, g_bks_hi;  // BackBoardServices' __TEXT in this runtime's cache
 static u64 g_rb_text, g_rb_hi;  // RenderBox's __TEXT in this runtime's cache (sim_service_patches)
-static u64 g_objc_text_lo, g_objc_text_hi;  // libobjc's __TEXT (objc_cache_gc_guard)
+static u64 g_objc_text_lo, g_objc_text_hi;  // libobjc's __TEXT
 
 void native_objc_prepare(const std::string &cache_path) {
     cache_exports(cache_path, "/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", nullptr,
@@ -204,25 +204,16 @@ void native_objc_install() {
 // Speed 4. Make _collecting_in_critical return true: old buckets are never freed (they stay on objc's
 // garbage list; a bounded leak, at most the caches' cumulative growth). X86SIM_A64_OBJC_CACHE_GC=1 restores
 // Apple's behaviour.
-// Replace a shared-cache function's entry with `mov x0/w0, #ret; ret` when its first instruction matches (the
-// cache text is a private mapping), and drop any translation of it (persistent cache / AOT image included).
-static bool patch_return(GuestThread &t, u64 addr, uint32_t expect, uint32_t mov_ret, const char *what) {
-    auto *p = (uint32_t *)addr;
-    if (!patch_found(what, addr && p[0] == expect)) return false;
-    u64 page = addr & ~0xfffull, len = ((addr + 8 + 0xfff) & ~0xfffull) - page;
-    std::unique_lock g(g_text_patch_mu);
-    if (mprotect((void *)page, len, PROT_READ | PROT_WRITE | PROT_EXEC)) {
-        logf("patch %s: mprotect %#lx failed", what, (unsigned long)page);
-        return false;
-    }
-    p[0] = mov_ret;
-    p[1] = 0xd65f03c0u;  // ret
-    mprotect((void *)page, len, PROT_READ | PROT_EXEC);
-    g.unlock();
-    t.jit->InvalidateCacheRange(addr, 8);
-    if (getenv("X86SIM_A64_STATS")) logf("patch %s at %#lx", what, (unsigned long)addr);
-    return true;
-}
+// A shared-cache function that returns a constant at once: its first two words read as `mov x0/w0, #v; ret` (MemoryReadCode; guest
+// memory is not written, so the image has the function like this and keeps the blocks next to it: a written word drops every
+// image block that starts in the 4 KB before it, 279 of them at each program's start for these two). The switches that leave them
+// alone (above, below) are for a program without the image: X86SIM_A64_LIVE_ONLY.
+struct ReturnPatch {
+    u64 at = 0;
+    std::once_flag once;
+    template <class F> u64 find(F f) { std::call_once(once, [&] { at = f(); }); return at; }  // the cache's text is mapped
+};
+static ReturnPatch g_cache_gc, g_ui_sensor;
 
 // Platforms 1: _collecting_in_critical is found by its first six instructions in libobjc's text (sub sp, sp, #368; stp x28, x27 / x22, x21 /
 // x20, x19 / x29, x30; add x29, sp, #352): one function in iOS 27.2, tvOS 27.2 (0x180062e48) and watchOS 27.2
@@ -233,6 +224,7 @@ static u64 find_collecting_in_critical() {
     // 27.x saves x28,x27 (0xa9136ffc) at [sp, #0x130]; 26.x saves x24,x23 (0xa9135ff8).
     static const uint32_t sig27[] = {0xd105c3ffu, 0xa9136ffcu, 0xa91457f6u, 0xa9154ff4u, 0xa9167bfdu, 0x910583fdu};
     static const uint32_t sig26[] = {0xd105c3ffu, 0xa9135ff8u, 0xa91457f6u, 0xa9154ff4u, 0xa9167bfdu, 0x910583fdu};
+    if (const char *e = getenv("X86SIM_A64_OBJC_CACHE_GC"); e && atoi(e) == 1) return 0;
     u64 hit = 0;
     int n = 0;
     if (g_objc_text_lo && g_objc_text_hi > g_objc_text_lo)
@@ -242,11 +234,6 @@ static u64 find_collecting_in_critical() {
                 n++;
             }
     return n == 1 ? hit : 0;
-}
-void objc_cache_gc_guard(GuestThread &t) {
-    if (const char *e = getenv("X86SIM_A64_OBJC_CACHE_GC"); e && atoi(e) == 1) return;
-    // sub sp, sp, #368 -> mov w0, #1
-    patch_return(t, find_collecting_in_critical(), 0xd105c3ffu, 0x52800020u, "libobjc _collecting_in_critical");
 }
 
 // Speed 5: the simulator backboardd has no UI sensor server. BKHIDUISensorCoordinator is compiled out of the sim
@@ -269,6 +256,7 @@ static u64 find_ui_sensor_connect() {
                                    0x910283fdu, 0xb4000000u, 0xaa0003f3u, 0x91004000u};
     static const uint32_t mask[] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, 0xff00001fu, ~0u, ~0u};
     constexpr size_t kN = sizeof sig / sizeof sig[0];
+    if (const char *e = getenv("X86SIM_A64_UISENSOR"); e && atoi(e) == 1) return 0;
     u64 hit = 0;
     int n = 0;
     if (g_bks_hi > g_bks_text)
@@ -280,6 +268,20 @@ static u64 find_ui_sensor_connect() {
         }
     return n == 1 ? hit : 0;
 }
+
+std::optional<u32> return_patch_read_code(u64 a) {
+    u64 at = 0;
+    u32 mov = 0;
+    if (a >= g_objc_text_lo && a < g_objc_text_hi) at = g_cache_gc.find(find_collecting_in_critical), mov = 0x52800020u;  // mov w0, #1
+    else if (a >= g_bks_text && a < g_bks_hi) at = g_ui_sensor.find(find_ui_sensor_connect), mov = 0xd2800000u;  // mov x0, #0
+    if (!at || (a != at && a != at + 4)) return std::nullopt;
+    return a == at ? mov : 0xd65f03c0u;  // ret
+}
+static void return_patches_found() {
+    patch_found("libobjc _collecting_in_critical", g_cache_gc.find(find_collecting_in_critical));
+    patch_found("BackBoardServices UI sensor connect", g_ui_sensor.find(find_ui_sensor_connect));
+}
+
 // Issue #333: RenderBox's RB::ImageProvider::wait_for_phase() uses a hardcoded 2000 ms GPU wait timeout
 // ({phase2=250, gpu=2000, cpu=5000} ms in RenderBox.__TEXT,__const). On a cold per-app Metal shader cache,
 // MTLCompilerService runs un-AOT'd ARM64 LLVM (GPUCompiler.framework) to specialize RenderBox pipelines, which
@@ -337,17 +339,9 @@ static void patch_rb_image_provider_timeout() {
              (unsigned long long)timeout_ms, (unsigned long)gpu_va);
 }
 
-void sim_service_patches(GuestThread &t) {
-    if (const char *e = getenv("X86SIM_A64_UISENSOR"); !e || atoi(e) != 1) {
-        if (!g_bks_text) {
-            patch_found("BackBoardServices UI sensor connect", false);
-        } else {
-            // sub sp, sp, #0xb0 -> mov x0, #0
-            patch_return(t, find_ui_sensor_connect(), 0xd102c3ffu, 0xd2800000u, "BackBoardServices UI sensor connect");
-        }
-    }
+void sim_service_patches() {
     patch_rb_image_provider_timeout();
-    if (patch_report()) swiftconf_found(), swifttype_found(), astc_found(), lzfse_found(), objc_hfa_found(), audio_found();
+    if (patch_report()) return_patches_found(), swiftconf_found(), swifttype_found(), astc_found(), lzfse_found(), objc_hfa_found(), audio_found();
 }
 
 // libobjc's _headerForAddress(addr): the header_info of the image whose __DATA, __DATA_CONST, ... (four names, a table in

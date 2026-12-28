@@ -176,6 +176,28 @@ static StartArg *start_arg(u64 fn, u64 arg, u64 attr) {
     }
     return new StartArg{fn, arg, ss, ++g_start_serial};
 }
+// The attr for the native thread. Guest code runs on a stack of its own (GuestThread's), and the native one of the size the app
+// asked for held a guest's calls (16 bytes each, the smallest frame a guest call has) and nothing else: a thread with a 16 KB
+// stack that called 768 deep ended the program when the translator then had a block to look up. So it gets room for the
+// translator on top (address space: only what is used takes memory). Not a stack that the app brings itself. A copy, as other
+// threads can create with the same attr.
+class NativeAttr {
+    u64 copy_[8] = {};  // pthread_attr_t: a signature and 56 bytes
+    u64 attr_;
+public:
+    explicit NativeAttr(u64 attr) : attr_(attr) {
+        constexpr size_t kRoom = 256 << 10;
+        static auto *size = (int (*)(u64, size_t *))dsym("pthread_attr_getstacksize");
+        static auto *addr = (int (*)(u64, void **))dsym("pthread_attr_getstackaddr");
+        static auto *set = (int (*)(void *, size_t))dsym("pthread_attr_setstacksize");
+        size_t n = 0;
+        void *own = nullptr;
+        if (!attr || !size || !addr || !set || size(attr, &n) != 0 || addr(attr, &own) != 0 || own) return;
+        memcpy(copy_, (const void *)attr, sizeof copy_);
+        if (set(copy_, n + kRoom) == 0) attr_ = (u64)copy_;
+    }
+    u64 get() const { return attr_; }
+};
 // pthread_create(thread, attr, start, arg) and the variants with the same arguments
 // A created thread's handle is marked pending (see g_stacks) unless it starts suspended: that one may not run for a
 // long time, and asking about it falls back to Darling's answer at once.
@@ -187,7 +209,8 @@ static void h_pthread_create(GuestThread &t, u32 i) {
     const u64 out = t.x(0);
     StartArg *a = start_arg(t.x(2), t.x(3), t.x(1));
     const u64 serial = a->serial;  // the child may have freed `a` by the time create returns
-    const int r = fn(out, t.x(1), thread_start, a);
+    const NativeAttr attr(t.x(1));
+    const int r = fn(out, attr.get(), thread_start, a);
     if (r != 0) delete a;
     created(out, r, g_thunks[i].name == "_pthread_create_suspended_np", serial);
     t.set_x(0, (u32)r);
@@ -197,7 +220,8 @@ static void h_pthread_create_with_workgroup(GuestThread &t, u32) {  // (thread, 
     const u64 out = t.x(0);
     StartArg *a = start_arg(t.x(3), t.x(4), t.x(2));
     const u64 serial = a->serial;
-    const int r = fn(out, t.x(2), thread_start, a);
+    const NativeAttr attr(t.x(2));
+    const int r = fn(out, attr.get(), thread_start, a);
     if (r != 0) delete a;
     created(out, r, false, serial);
     t.set_x(0, (u32)r);
@@ -685,8 +709,7 @@ static void h_dyld_cache_info(GuestThread &t, u32 i) {
 static void h_libkernel_init(GuestThread &t, u32) {
     native_malloc_install();
     native_objc_install();  // shared-cache text is mapped; patch before any guest objc runs
-    objc_cache_gc_guard(t);
-    sim_service_patches(t);
+    sim_service_patches();
     t.set_x(0, 0);
 }
 
