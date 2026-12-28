@@ -130,7 +130,7 @@ pub fn ring_from_env(id: &str, env: &HashMap<String, String>, default: PathBuf) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
     /// A fresh short directory under /tmp (the rule's paths must stay within MAX_DIR)
     fn scratch(tag: &str) -> PathBuf {
@@ -138,6 +138,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // Model a login's private runtime directories even with a group-writable umask.
+    fn runtime_dirs(s: &Path) -> (PathBuf, PathBuf) {
+        let dirs = (s.join("x"), s.join("r"));
+        for path in [&dirs.0, &dirs.1] {
+            std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        dirs
     }
 
     fn me() -> u32 {
@@ -154,9 +163,7 @@ mod tests {
     #[test]
     fn xdg_runtime_dir_first() {
         let s = scratch("a");
-        let (x, r) = (s.join("x"), s.join("r"));
-        std::fs::create_dir_all(&x).unwrap();
-        std::fs::create_dir_all(&r).unwrap();
+        let (x, r) = runtime_dirs(&s);
         let c = Candidates { xdg_runtime_dir: Some(x.clone()), run_user: r.clone(), private: s.join("p"), uid: me() };
         assert_eq!(pick(&c), Some(x));
         // unset, or not a directory: /run/user/<uid>
@@ -197,9 +204,7 @@ mod tests {
     #[test]
     fn shared_or_foreign_runtime_dir_skipped() {
         let s = scratch("e");
-        let (x, r) = (s.join("x"), s.join("r"));
-        std::fs::create_dir_all(&x).unwrap();
-        std::fs::create_dir_all(&r).unwrap();
+        let (x, r) = runtime_dirs(&s);
         // writable by others (an XDG_RUNTIME_DIR of /tmp): skipped
         std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o1777)).unwrap();
         let c = Candidates { xdg_runtime_dir: Some(x.clone()), run_user: r.clone(), private: s.join("p"), uid: me() };
