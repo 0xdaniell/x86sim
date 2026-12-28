@@ -129,7 +129,7 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "launch" | "terminate" | "openurl" | "listapps" | "appinfo" | "get_app_container" | "uninstall" | "pidof" | "app" | "install_app_data" => Cap::Apps,
         "spawn" => Cap::Spawn,
         "ui" | "status_bar" | "pbcopy" | "pbpaste" | "pbsync" | "keychain" | "locale" | "timezone" | "privacy" | "push" | "location" | "addmedia" | "env" | "documents" => Cap::Settings,
-        "snapshot" | "find" | "long-press" | "fill" | "drag" | "set-value" | "scroll" | "scroll-to" | "wait-for" | "expect" | "app-state" | "ax-inspect" | "ax-audit" | "ax-action" | "flow" => Cap::Ax,
+        "snapshot" | "find" | "long-press" | "fill" | "drag" | "set-value" | "scroll" | "scroll-to" | "wait-for" | "expect" | "app-state" | "ax-inspect" | "ax-audit" | "ax-action" | "flow" | "walk" => Cap::Ax,
         // with plain numbers: framebuffer pixels, the panel link's; else elements or snapshot points
         "tap" | "swipe" if !(a.len() >= 2 && num(first) && num(&a[1])) && !(c == "swipe" && matches!(first, "up" | "down" | "left" | "right" | "home" | "back")) => Cap::Ax,
         "type" if a.iter().any(|x| x == "--into") => Cap::Ax,

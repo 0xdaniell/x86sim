@@ -155,6 +155,12 @@ Agents (read the screen as text, act on elements; same core as the MCP server's 
                        record the phone: each agent command and MCP action that succeeds on it becomes a step; stop
                        writes the flow to OUT (.toml or .json). A bare name for FILE or OUT (login) is a flow kept in
                        var/flows (login.toml), also an MCP resource (x86sim://flow/login.toml)
+  walk BUNDLEID [-o MAP.json] [--screens N] [--depth N] [--controls N] [--minutes N] [--deny WORD] [--allow WORD] [--json]
+                       goes through an app by itself (no model): taps each control of each screen once and writes the
+                       map of what leads where (default BUNDLEID.map.json; given one, it goes on from it). Leaves
+                       switches, fields, system alerts and words such as Delete, Buy, Sign Out alone. Exit 1: it crashed
+  walk show MAP [--mermaid] | walk route MAP NAME [-o FLOW]
+                       the map as text or a Mermaid flowchart; the shortest way to a screen or control as a flow
 
 Display and input
   view [DEVICE]        the same as open: the device in the hub

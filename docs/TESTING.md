@@ -134,6 +134,15 @@ expect = { target = "About", timeout = 5 }
 When a long flow fails, `flow shrink` finds the shortest one that still does.
 [Everything a flow can do](reference/AGENT-TOOLS.md#flows)
 
+**Look for crashes without writing anything.** `walk` taps through every screen of an app and fails when it crashes:
+
+```sh
+x86sim --phone work walk com.example.myapp
+```
+
+It prints the command that writes the shortest way to the crash as a flow.
+[Walking an app](reference/AGENT-TOOLS.md#walking-an-app)
+
 ## Differences from Xcode
 
 Results match Xcode's on x86Sim's test projects, on iPhone, iPad, Apple TV, Apple Watch and Vision Pro. What still differs

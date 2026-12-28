@@ -60,6 +60,7 @@ mod tests {
             "net-request" => net::Request,
             "flow-run" => flow::Report,
             "flow-shrink" => flow::Shrunk,
+            "walk" => walk::Map,
             "device-delete" => devdelete::Deleted,
             "device-prune" => devdelete::Pruned,
             "runtime-list" => runtimefetch::Catalogue,

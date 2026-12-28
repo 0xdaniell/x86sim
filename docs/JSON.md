@@ -890,6 +890,40 @@ Why a run failed: the step and the kind of failure ([`Failure::same`] tells a sh
 | `tool` | string | always |  |
 <!-- /fields -->
 
+### walk
+
+<!-- fields walk -->
+`walk`
+
+An app's screens and the ways between them (`x86sim walk --json`, the map file)
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `app` | string | always | the app's bundle id |
+| `schema` | 1 | always | the layout version of this JSON |
+| `screens` | [Screen] | always | in the order they were found; the first is the app's first screen |
+
+`Control`
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `below` | boolean | optional | it showed only after scrolling down |
+| `result` | Outcome | always |  |
+| `target` | string | always | what `x86sim tap` takes: `button:General`, or `id:...` for one without a label |
+
+`Outcome`: "todo" or object or object or object or object or object
+
+`Screen`
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `controls` | [Control] | always |  |
+| `depth` | integer | always | taps from the first screen when it was found |
+| `id` | string | always | s1, s2, ... |
+| `keys` | [string] | always | what it is recognised by: its elements' roles and labels, digits as #, no values |
+| `title` | string | always | its first heading, else the control that led to it |
+<!-- /fields -->
+
 ## Devices and the host
 
 ### phones
