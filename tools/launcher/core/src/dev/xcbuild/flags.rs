@@ -1,6 +1,7 @@
 //! The compiler and linker command lines of a target, from its settings
 use super::settings::Settings;
 use super::{path, Build};
+use anyhow::Result;
 use std::path::Path;
 
 /// "Debug", "Debug-Staging", ...
@@ -175,13 +176,13 @@ impl Build {
 
     /// A macro plugin executable built for macOS (CocoaPods takes the npm package's universal binary) -> the package's
     /// Linux build next to it (@scope/<name>-linux-<arch>/<binary>)
-    fn swift_plugin(&self, p: &str) -> String {
+    fn swift_plugin(&self, p: &str) -> Result<String> {
         let is_elf = std::fs::File::open(p).and_then(|mut f| {
             let mut m = [0u8; 4];
             std::io::Read::read_exact(&mut f, &mut m).map(|_| m == *b"\x7fELF")
         });
         if !Path::new(p).is_file() || is_elf.unwrap_or(false) {
-            return p.to_string();
+            return Ok(p.to_string());
         }
         let arch = match std::env::consts::ARCH {
             "x86_64" => "x64",
@@ -204,12 +205,65 @@ impl Build {
             .map(|e| e.path().join(path::basename(p)))
             .collect();
         hits.sort();
-        use std::os::unix::fs::PermissionsExt;
-        hits.into_iter().find(|c| c.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)).map_or(p.to_string(), |c| c.to_string_lossy().into_owned())
+        if let Some(c) = hits.into_iter().find(|c| crate::fsx::is_exe(c)) {
+            return Ok(c.to_string_lossy().into_owned());
+        }
+        // Expo SDK 57 ships a universal Mach-O with Swift sources and no Linux package.
+        if let Some(apple) = Path::new(p).parent().filter(|_| path::basename(p) == "ExpoModulesMacros-tool") {
+            let src = apple.join("Sources/ExpoModulesMacros");
+            if src.join("Plugin.swift").is_file() {
+                return self.expo_plugin(&src);
+            }
+        }
+        Ok(p.to_string())
+    }
+
+    /// Compile for the host, outside node_modules. A change to the sources, toolchain or entry point
+    /// changes the plugin path in the Swift command and invalidates the consuming build steps too.
+    fn expo_plugin(&self, src: &Path) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        use std::fs;
+        let host = Path::new(&self.tc).join("../lib/swift/host");
+        let bridge = include_str!("ExpoPlugin.swift");
+        let mut key = Sha256::new();
+        key.update(bridge);
+        key.update(&self.swiftc);
+        key.update(crate::fsx::mtime_secs(Path::new(&self.swiftc)).unwrap_or_default().to_le_bytes());
+        let mut files = crate::dev::project::entries(src);
+        files.retain(|p| p.extension().is_some_and(|ext| ext == "swift"));
+        files.sort();
+        for file in &files {
+            key.update(file.file_name().unwrap().as_encoded_bytes());
+            key.update(Sha256::digest(fs::read(file)?));
+        }
+        let dir = Path::new(&self.dd).join("HostPlugins");
+        let name = format!("ExpoModulesMacros-{}", crate::hex(&key.finalize()));
+        let out = dir.join(&name);
+        if !crate::fsx::is_exe(&out) {
+            let tmp = crate::dev::tempdir(&dir, &name)?;
+            let exe = tmp.0.join("plugin");
+            let mut cmd = std::process::Command::new(&self.swiftc);
+            cmd.args(["-parse-as-library", "-swift-version", "5", "-module-name", "ExpoModulesMacros"])
+                .arg("-I").arg(&host).arg("-L").arg(&host).args(["-Xlinker", "-rpath", "-Xlinker"]).arg(&host);
+            for file in files {
+                if file.ends_with("Plugin.swift") {
+                    // The Linux toolchain ships the compiler protocol and SwiftSyntax but omits SwiftCompilerPlugin.
+                    let entry = tmp.0.join("Plugin.swift");
+                    fs::write(&entry, fs::read_to_string(file)?.replacen("import SwiftCompilerPlugin", bridge, 1))?;
+                    cmd.arg(entry);
+                } else {
+                    cmd.arg(file);
+                }
+            }
+            let build = crate::cancel::output(cmd.arg("-o").arg(&exe))?;
+            anyhow::ensure!(build.status.success(), "building ExpoModulesMacros for Linux: {}", String::from_utf8_lossy(&build.stderr));
+            fs::rename(exe, &out)?;
+        }
+        Ok(out.to_string_lossy().into_owned())
     }
 
     /// UNDERLYING: how the target imports its own Objective-C module (-import-underlying-module and its module map)
-    pub(super) fn swift_flags(&self, s: &Settings, hmaps: &[String], underlying: &[String]) -> Vec<String> {
+    pub(super) fn swift_flags(&self, s: &Settings, hmaps: &[String], underlying: &[String]) -> Result<Vec<String>> {
         let mut f: Vec<String> = vec![];
         let mut add = |xs: &[&str]| f.extend(xs.iter().map(|x| x.to_string()));
         let rd = path::join(&self.toolchain, "usr/lib/swift");
@@ -274,14 +328,14 @@ impl Build {
         while i < other.len() {
             if other[i] == "-load-plugin-executable" && i + 1 < other.len() {
                 let (p, m) = other[i + 1].split_once('#').map_or((other[i + 1].as_str(), None), |(p, m)| (p, Some(m)));
-                f.extend([other[i].clone(), format!("{}{}", self.swift_plugin(p), m.filter(|m| !m.is_empty()).map(|m| format!("#{m}")).unwrap_or_default())]);
+                f.extend([other[i].clone(), format!("{}{}", self.swift_plugin(p)?, m.filter(|m| !m.is_empty()).map(|m| format!("#{m}")).unwrap_or_default())]);
                 i += 2;
             } else {
                 f.push(other[i].clone());
                 i += 1;
             }
         }
-        f
+        Ok(f)
     }
 
     pub(super) fn link_flags(&self, s: &Settings) -> Vec<String> {
@@ -333,6 +387,36 @@ impl Build {
 mod tests {
     use super::super::settings::{Layer, Settings};
     use super::super::{Build, COMMON};
+
+    #[test]
+    fn expo_host_plugin() {
+        let Some(swiftc) = crate::dev::shims::real_swiftc() else { return };
+        let tc = swiftc.parent().unwrap();
+        if !tc.join("../lib/swift/host/SwiftCompilerPluginMessageHandling.swiftmodule").exists() {
+            return;
+        }
+        let tmp = crate::dev::tempdir(&crate::aot::scratch(), "expo-macro").unwrap();
+        let mut b = build();
+        b.tc = tc.to_string_lossy().into_owned();
+        b.swiftc = swiftc.to_string_lossy().into_owned();
+        b.dd = tmp.0.to_string_lossy().into_owned();
+        let app = tmp.0.join("node_modules/@expo/example/apple");
+        let src = app.join("Sources/ExpoModulesMacros");
+        std::fs::create_dir_all(&src).unwrap();
+        let tool = app.join("ExpoModulesMacros-tool");
+        let entry = src.join("Plugin.swift");
+        std::fs::write(&tool, [0xca, 0xfe, 0xba, 0xbe]).unwrap();
+        let code = "import SwiftCompilerPlugin\nimport SwiftSyntaxMacros\n@main struct Example: CompilerPlugin { let providingMacros: [Macro.Type] = [] }";
+        std::fs::write(&entry, code).unwrap();
+        let plugin = || b.swift_plugin(tool.to_str().unwrap()).unwrap();
+        let built = plugin();
+        assert_eq!(&std::fs::read(&built).unwrap()[..4], b"\x7fELF");
+        assert_eq!(plugin(), built);
+        assert_eq!(std::fs::read(&tool).unwrap(), [0xca, 0xfe, 0xba, 0xbe]);
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), code);
+        std::fs::write(entry, format!("{code}\n")).unwrap();
+        assert_ne!(plugin(), built);
+    }
 
     fn build() -> Build {
         let t = String::new;

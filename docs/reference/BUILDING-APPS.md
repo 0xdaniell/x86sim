@@ -122,7 +122,9 @@ Notes per toolchain:
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
   their own localhost (port 8081; Metro listens on 127.0.0.1 only, not on the network); `x86sim dev run` starts it and edits arrive by Fast Refresh. `x86sim dev reload`
   reloads the JavaScript (`r` in Metro), `x86sim dev metro DIR --stop` ends Metro. `x86sim dev device` makes a
-  Release device build and installs it with `xtool install`.
+  Release device build and installs it with `xtool install`. For Expo SDK 57 packages that ship a Mac-only
+  `ExpoModulesMacros-tool` with Swift sources, xcbuild builds the compiler plugin for Linux in DerivedData.
+  It uses the Swift toolchain's host libraries and leaves the npm package intact.
 - **Flutter on the simulator.** `x86sim dev build` / `x86sim dev run` (MCP `dev_build` / `dev_run`) in a Flutter app,
   or `x86sim dev flutter build --simulator [DIR] [KEY=VALUE ...]`, make what `flutter run` / `flutter build ios
   --simulator` make on a Mac: a debug build in which Flutter's simulator engine (the `ios-arm64_x86_64-simulator` slice

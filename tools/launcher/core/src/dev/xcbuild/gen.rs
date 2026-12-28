@@ -518,7 +518,7 @@ impl Gen {
                         let obj = path::join(&objdir, &format!("{module}-swift.o"));
                         let step = Step::Swiftc {
                             swiftc: bb.swiftc.clone(),
-                            flags: bb.swift_flags(ts, &hm, &underlying),
+                            flags: bb.swift_flags(ts, &hm, &underlying)?,
                             files: swift.clone(),
                             obj: obj.clone(),
                             module: sm.clone(),
