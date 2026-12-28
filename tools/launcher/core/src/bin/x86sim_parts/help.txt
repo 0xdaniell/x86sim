@@ -326,6 +326,9 @@ Apps (as xcrun simctl install/uninstall/launch)
                        index.html (docs/TESTING.md "Captures"; MCP sim_capture)
   capture [PHONE] ring start [--secs 12] [--fps 8] | ring stop | ring status | ring dump OUT.mp4
                        the frame keeper: the device's last seconds of screen in memory, for the video
+  capture check VIDEO [--still S] [--json]
+                       where a recording stood still (S seconds, default 5) or went round the same 2 to 4 screens, from
+                       its pixels alone; exit 1 when it did
   capture index DIR    index.html and summary.md over a folder of captures
   record [PHONE] start OUT.mp4 [--max S] | stop | status
                        record the screen in the background until stop (at most --max s, 300); JSON answers (MCP

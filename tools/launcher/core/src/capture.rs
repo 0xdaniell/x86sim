@@ -511,7 +511,12 @@ pub fn bundle(inst: &Instance, dir: &Path, o: &BundleOpts) -> Result<Capture> {
             }
             // (the seconds up to the bundle's start: the moment it is about, not the snapshot's time after it)
             let v = ring_dump_until(inst, &dir.join("video.mp4"), o.secs, Some(t_start))?;
-            Ok(if v.path.is_some() { json!({"file": "video.mp4", "duration_ms": v.duration_ms, "frames": v.distinct}) } else { json!({"dir": "video.frames", "frames": v.frames, "note": v.note}) })
+            Ok(if let Some(p) = &v.path {
+                let seen = crate::stuck::check(p, crate::stuck::STILL).map(|c| c.lines()).unwrap_or_default();
+                json!({"file": "video.mp4", "duration_ms": v.duration_ms, "frames": v.distinct, "stuck": seen})
+            } else {
+                json!({"dir": "video.frames", "frames": v.frames, "note": v.note})
+            })
         })(),
     );
     let app = o.app.clone().filter(|a| !a.is_empty()).or(front);
@@ -580,6 +585,11 @@ pub fn local_time(t: f64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// Where the video stood still or went round in a circle (stuck.rs)
+fn stuck(m: &Value) -> impl Iterator<Item = &str> {
+    m["files"]["video"]["stuck"].as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
 fn summary_md(m: &Value) -> String {
     let mut s = format!("# {}\n\n", m["label"].as_str().unwrap_or("Capture"));
     s += &format!(
@@ -591,6 +601,9 @@ fn summary_md(m: &Value) -> String {
     );
     if let Some(a) = m["app"].as_str() {
         s += &format!("- App: {a}\n");
+    }
+    for l in stuck(m) {
+        s += &format!("- The screen {l}\n");
     }
     if let Some(n) = m["note"].as_str() {
         s += &format!("\n## Failure\n\n```\n{n}\n```\n");
@@ -631,6 +644,9 @@ fn index_html(m: &Value) -> String {
     );
     if let Some(n) = m["note"].as_str() {
         b += &format!("<h2>Failure</h2><pre>{}</pre>", html_escape(n));
+    }
+    for l in stuck(m) {
+        b += &format!("<p>The screen {}</p>", html_escape(l));
     }
     let f = &m["files"];
     b += "<div class=\"row\">";
@@ -699,11 +715,12 @@ mod tests {
         let one = d.join("A.testB");
         std::fs::create_dir_all(&one).unwrap();
         let m = json!({"phone": "p<1>", "model": "iPhone", "os": "iOS 27.2", "label": "-[A testB]", "note": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\")",
-                       "time": 1.0, "files": {"screenshot": {"file": "screen.png"}}, "errors": {"video": "no frame keeper"}});
+                       "time": 1.0, "files": {"screenshot": {"file": "screen.png"}, "video": {"dir": "video.frames", "stuck": ["stood still for the last 9.1 s"]}}, "errors": {"video": "no frame keeper"}});
         std::fs::write(one.join("capture.json"), m.to_string()).unwrap();
         let h = index_html(&m);
         assert!(h.contains("p&lt;1&gt;") && h.contains("screen.png") && !h.contains("video.mp4") && h.contains("no frame keeper"));
         assert!(summary_md(&m).contains("## Not captured"));
+        assert!(summary_md(&m).contains("- The screen stood still for the last 9.1 s\n\n## Failure") && h.contains("stood still"));
         let v = index(&d).unwrap();
         assert_eq!(v.captures, 1);
         assert!(std::fs::read_to_string(d.join("summary.md")).unwrap().contains("[-[A testB]](A.testB/summary.md)"));

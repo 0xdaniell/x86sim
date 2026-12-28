@@ -189,7 +189,7 @@ fn leading(c: &str, a: &[String]) -> bool {
         "keyboard" => !["software", "sw", "hardware", "hw", "status"].contains(&f),
         "gpu" => not(&["list", "ls", "set"]),
         "translator" => not(&["show", "list", "ls", "set", "unset", "rm", "clear"]),
-        "capture" => not(&["ring", "index"]),
+        "capture" => not(&["ring", "index", "check"]),
         "record" => not(&["start", "stop", "status"]),
         "compare" => n >= 2 && not(&[]) && !f.ends_with(".png") && !f.ends_with(".PNG"),
         "documents" | "docs" => not(&["list", "ls", "add", "remove", "rm"]),

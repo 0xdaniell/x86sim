@@ -68,6 +68,12 @@ For something you found by hand:
 x86sim capture work --app com.example.myapp --label "login hangs" --out bug-123
 ```
 
+Its summary says when the screen stood still or kept going round the same few screens. Ask the same of any recording:
+
+```sh
+x86sim capture check recording.mp4
+```
+
 [What is in a capture](reference/TESTING.md#captures-on-failure)
 
 ## Accessibility
