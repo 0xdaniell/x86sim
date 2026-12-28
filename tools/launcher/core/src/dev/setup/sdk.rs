@@ -140,6 +140,20 @@ pub fn fetch_commit(repo: &str, sha: &str, dir: &Path) -> Result<()> {
 /// "GNU ld version 2.47.20260726" (Fedora, #271). Passed to --show-bin-path too, whose path depends on it.
 pub const NATIVE: [&str; 2] = ["--build-system", "native"];
 
+/// `--static-swift-stdlib`, with Foundation's Array and Set bridging linked in. libFoundation.a has one member per
+/// source file, and nothing in a whole-module-optimized Foundation refers to Array.swift.o or Set.swift.o, so a static
+/// link leaves them out together with their `_ObjectiveCBridgeable` conformances: an array then becomes a __SwiftValue
+/// as an object, and PropertyListSerialization refuses a plist with one ("property lists cannot contain objects of
+/// type 'Not A Type'": every XcodeGen project.yml with an array in an Info.plist's properties).
+/// swiftlang/swift-corelibs-foundation#5580
+pub const STATIC_STDLIB: [&str; 5] = [
+    "--static-swift-stdlib",
+    "-Xlinker",
+    "--undefined=$sSa10FoundationE19_bridgeToObjectiveCAA7NSArrayCyF",
+    "-Xlinker",
+    "--undefined=$sSh10FoundationE19_bridgeToObjectiveCAA5NSSetCyF",
+];
+
 /// `swift build ARGS` in DIR (SwiftPM's native build system) with the toolchain first on PATH, stdout dropped (its
 /// errors stay on stderr)
 fn swift_build(dir: &Path, args: &[&str], say: Say) -> Result<()> {
@@ -448,11 +462,12 @@ pub(crate) fn actool_bin() -> PathBuf {
 }
 
 /// The built actool's stamp (actool_build()/stamp): a hash of tools/dev/actool's files and how it links the Swift
-/// runtime (statically; an older build's stamp hashed the runtime dir it linked, so those builds are rebuilt once)
+/// runtime (STATIC_STDLIB; an older build's stamp hashed the runtime dir it linked, or "static-swift-stdlib" alone,
+/// so those builds are rebuilt once)
 fn actool_stamp() -> String {
     use sha2::Digest;
     let mut h = sha2::Sha256::new();
-    h.update(b"static-swift-stdlib");
+    h.update(STATIC_STDLIB.concat().as_bytes());
     for (rel, f) in crate::diagnose::files_under(&assets().join("actool")) {
         h.update(rel.as_bytes());
         h.update(std::fs::read(&f).unwrap_or_default());
@@ -491,7 +506,7 @@ pub fn actool_current() -> bool {
 pub fn build_actool(say: Say) -> Result<PathBuf> {
     let pkg = assets().join("actool");
     if !actool_current() {
-        swift_build(&pkg, &["-c", "release", "--static-swift-stdlib", "--product", "actool", "--package-path", &pkg.to_string_lossy(), "--scratch-path", &actool_build().to_string_lossy()], say)?;
+        swift_build(&pkg, &[&["-c", "release"][..], &STATIC_STDLIB, &["--product", "actool", "--package-path", &pkg.to_string_lossy(), "--scratch-path", &actool_build().to_string_lossy()]].concat(), say)?;
         std::fs::write(actool_build().join("stamp"), actool_stamp())?;
     }
     Ok(actool_bin())
@@ -636,7 +651,7 @@ pub fn install_oam(say: Say) -> Result<()> {
         }
     }
     say(&format!("Building OpenAppleMacrosServer {} (first run: about 5 minutes)", p.commit));
-    swift_build(&src, &["-c", "release", "--static-swift-stdlib", "--product", "OpenAppleMacrosServer"], say)?;
+    swift_build(&src, &[&["-c", "release"][..], &STATIC_STDLIB, &["--product", "OpenAppleMacrosServer"]].concat(), say)?;
     install(&src.join(".build/release/OpenAppleMacrosServer"), &bundle.join("OpenAppleMacrosServer"), 0o755)?;
     let plugins = crate::dev::platform_dir(&bundle, "iPhoneOS").join("Developer/usr/lib/swift/host/plugins");
     std::fs::create_dir_all(&plugins)?;
