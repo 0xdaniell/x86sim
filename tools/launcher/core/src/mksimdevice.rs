@@ -28,9 +28,10 @@ const STALE_ACTIVITIES: [(&str, &[&str]); 1] = [("com.apple.searchd", &["com.app
 const SIMRUNTIME_ROOT: &str = "simruntime/Contents/Resources/RuntimeRoot";
 /// libsimshim's Metal switches (docs/METAL.md): sim.env carries them to every process of the phone, launchd jobs and
 /// XPC services such as MTLCompilerService included
-const SIMSHIM_METAL_KEYS: [&str; 9] = [
+const SIMSHIM_METAL_KEYS: [&str; 10] = [
     "X86SIM_METAL_RETARGET",
     "X86SIM_METAL_FBFETCH",
+    "X86SIM_METAL_APPLE3",
     "X86SIM_METAL_ERRLOG",
     "X86SIM_METAL_LIMITS",
     "X86SIM_METAL_MAX_BUFFER_MB",
