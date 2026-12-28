@@ -226,6 +226,12 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path, f
     if keep > 0 {
         cmd.env("GPU_KEEPALIVE_MS", keep.to_string());
     }
+    // macOS's compositor draws into the screen, samples it and draws on, dozens of times a picture (glass, blurs), and
+    // each turn has a Radeon decompress it: without colour compression a screen took a processor's own Radeon 610M
+    // 6.0 ms instead of 7.4 (docs/reference/RETAIL.md "A Mac in use")
+    if fw.driver == super::Driver::Mac && g.kind == "integrated" && g.driver.starts_with("radv") && std::env::var_os("RADV_DEBUG").is_none() {
+        cmd.env("RADV_DEBUG", "nodcc");
+    }
     // gpu-host's Rust allocations are jemalloc's (reims-vgpu-c), which purges freed pages only as it allocates again,
     // so an idle gpu-host kept them: its own threads purge them after 1 s (docs/RETAIL.md "Memory overhead"), unless
     // _RJEM_MALLOC_CONF is set already
