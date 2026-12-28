@@ -455,8 +455,11 @@ pub fn walk(map: &mut Map, app: &mut dyn App, lim: &Limits, save: &mut dyn FnMut
     anyhow::ensure!(at.is_some(), "{} is not in front after its launch", w.map.app);
     save(w.map)?;
     while w.map.screens.len() < lim.screens && Instant::now() < end {
-        let todo = |s: &Screen| s.controls.iter().position(|c| c.result == Outcome::Todo);
-        let Some((s, c)) = w.map.screens.iter().enumerate().filter(|(_, s)| s.depth < lim.depth).find_map(|(i, s)| Some((i, todo(s)?))) else { break };
+        // what no screen has tried comes first: a sidebar or tab bar is on every page
+        let tried: BTreeSet<_> = w.map.screens.iter().flat_map(|s| &s.controls).filter(|c| matches!(c.result, Outcome::Screen(_))).map(|c| &c.target).collect();
+        let todo = |s: &Screen, new| s.controls.iter().position(|c| c.result == Outcome::Todo && !(new && tried.contains(&c.target)));
+        let next = |new| w.map.screens.iter().enumerate().filter(|(_, s)| s.depth < lim.depth).find_map(|(i, s)| Some((i, todo(s, new)?)));
+        let Some((s, c)) = next(true).or_else(|| next(false)) else { break };
         if !w.go(at.take(), s)? {
             for c in w.map.screens[s].controls.iter_mut().filter(|c| c.result == Outcome::Todo) {
                 c.result = Outcome::Failed("its screen did not come up again".into());
@@ -569,6 +572,8 @@ mod tests {
         assert!(matches!(result(&m, "Home", "button:Delete Account"), Outcome::Skipped(w) if w.contains("delete")));
         assert!(matches!(result(&m, "Home", "switch:Wi-Fi"), Outcome::Skipped(_)));
         assert!(!app.taps.iter().any(|t| t.contains("Delete") || t.contains("Wi-Fi")));
+        // what another screen tried already comes last
+        assert_eq!(app.taps.last().unwrap(), "button:News");
         // two stories, one screen; its crash once, with the shortest way there as a flow
         assert_eq!(result(&m, "News", "button:Story 2"), result(&m, "News", "button:Story 1"));
         assert_eq!(app.crashes, 1);

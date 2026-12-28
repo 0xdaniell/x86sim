@@ -233,9 +233,10 @@ x86sim --phone qa flow run export.toml                     # goes there again
 ```
 
 - **What it does.** Breadth first from the app's first screen: it scrolls each new screen to its end to list the
-  controls, then taps each one once. What comes up is a screen it knows or a new one. Rows that open the same kind of
-  page (`Note 1`, `Note 2`) lead to one screen, because digits don't count and most of the two pages is the same. It
-  goes on by a control that leads there, by the back button, or by starting the app again.
+  controls, then taps each one once; one that another screen has too (a sidebar, a tab bar) after all the others. What
+  comes up is a screen it knows or a new one. Rows that open the same kind of page (`Note 1`, `Note 2`) lead to one
+  screen, because digits don't count and most of the two pages is the same. It goes on by a control that leads there,
+  by the back button, or by starting the app again.
 - **What it leaves alone.** Switches, sliders, text fields, web pages, a system alert's answers other than a refusal
   (`Don't Allow`, `Not Now`, `Cancel`), and every control whose label has a word that may change or cost something
   (`Delete`, `Buy`, `Send`, `Sign Out`, `Reset`, ...). `--deny WORD` adds a word and `--allow WORD` takes one off the
