@@ -1507,7 +1507,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     let (streamer, sub) = video::join(&inst, key(if both { Screen::Inner } else { Screen::Auto }, width), tx.clone());
     let outer = both.then(|| video::join(&inst, key(Screen::Outer, width2), tx.clone()));
     let mut r = s;
-    let _ = r.set_read_timeout(Some(Duration::from_millis(if mouse { 50 } else if inst.inner.is_some() { 250 } else { 1000 })));
+    let _ = r.set_read_timeout(Some(Duration::from_millis(if mouse { 50 } else { 100 })));
     let mut input = Input::new(&inst);
     // the phone's sound once the page asks for it ({"t": "audio", "on": true, "codec": "opus" | "pcm"}), the viewer's
     // microphone once it sends one (control role)
@@ -1519,7 +1519,12 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     // a Mac's cursor, for the viewer's own pointer (retail/panel.rs writes the message)
     let cursor = (mouse && control).then(|| crate::retail::panel::cursor_file(&inst.ring));
     let mut cursor_time = None;
+    // what agents do on the phone, drawn over the picture (acts.rs)
+    let mut acts = crate::acts::Tail::new(&inst).ok();
     loop {
+        for a in acts.iter_mut().flat_map(|t| t.next()) {
+            let _ = tx.send(Out::Text(a));
+        }
         if let Some(f) = &cursor {
             let t = std::fs::metadata(f).and_then(|m| m.modified()).ok();
             if t.is_some() && t != cursor_time {

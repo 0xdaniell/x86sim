@@ -1843,6 +1843,7 @@ fn still(inst: &Instance, drew: bool, idle: Duration, first: Duration, quiet: Du
 pub fn touch_at(inst: &Instance, sp: Space, x: f64, y: f64, hold_ms: u64) {
     let (nx, ny) = sp.norm(x, y);
     let mut h = hid_for(inst, sp);
+    crate::acts::touch(inst, sp.rot, &[((nx, ny), (nx, ny))], hold_ms);
     h.touch("down", nx, ny, None);
     if hold_ms > 200 {
         // a still finger keeps reporting (a digitizer does at its scan rate)
@@ -1863,6 +1864,7 @@ pub fn drag(inst: &Instance, sp: Space, from: (f64, f64), to: (f64, f64), ms: u6
     let (a, b) = (sp.norm(from.0, from.1), sp.norm(to.0, to.1));
     let mut h = hid_for(inst, sp);
     let edge = hid::edge_at(a.0, a.1, scr.0 as u32, scr.1 as u32);
+    crate::acts::touch(inst, sp.rot, &[(a, b)], ms);
     // ease out into a hold, so UIKit sees the finger stop (no momentum)
     h.swipe(a, b, ms as f64, hold_ms as f64, edge);
 }
@@ -2051,6 +2053,7 @@ pub fn outcome(inst: &Instance, did: String, before: Option<Snapshot>, after: Af
 
 /// `outcome` waiting at most `cap` for a still screen (an app's first screens after a launch take longer)
 pub fn outcome_within(inst: &Instance, did: String, before: Option<Snapshot>, after: After, cap: Duration) -> Outcome {
+    crate::acts::did(inst, &did);
     // (a device without the reader: no snapshot to answer with)
     if after == After::None || crate::caps::lacks(inst, crate::caps::Cap::Ax).is_some() {
         return Outcome { did, ..Default::default() };
@@ -2772,6 +2775,9 @@ pub fn pinch(inst: &Instance, center: Option<&str>, at: Option<(f64, f64)>, (r1,
     anyhow::ensure!(simhid_up(inst), "{}: its touch input (simhid.sock) does not answer (is the device still starting?)", inst.name);
     let mut hd = hid_for(inst, sp);
     let n = (ms.max(50) / 16).clamp(4, 200);
+    let (from, to) = (fingers(r1, a0), fingers(r2, a1));
+    let at = |p: (f64, f64)| sp.norm(p.0, p.1);
+    crate::acts::touch(inst, sp.rot, &[(at(from.0), at(to.0)), (at(from.1), at(to.1))], ms);
     // the fingers rest a moment before they lift, so the gesture ends without a fling
     hd.touch2_path(ms.max(50) as f64, n, |t| {
         let ((x1, y1), (x2, y2)) = fingers(r1 + (r2 - r1) * t, a0 + (a1 - a0) * t);

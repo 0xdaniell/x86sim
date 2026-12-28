@@ -513,6 +513,9 @@ class Engine {
     } else if (m.t === "cursor") {
       this.cursor = m;
       this.showCursor();
+    } else if (m.t === "act") {
+      if (m.did) this.emit("onAct", m.did);
+      else if (!this.duo) this.showAct(m);
     } else if (m.t === "expired") {
       this.setScreen("expired");
       this.alive = false;
@@ -588,8 +591,37 @@ class Engine {
   // a device with a mouse of its own (a Mac): each event is its pointer's place and the buttons held there
   hasMouse(e) { return !!this.info?.mouse && e.pointerType !== "touch"; }
   mouse(e) { const [x, y] = this.norm(e); this.send({ t: "pointer", a: "at", x, y, b: e.buttons }); }
+  dotAt(tag, x, y) { const e = document.createElement(tag); e.style.left = x * 100 + "%"; e.style.top = y * 100 + "%"; return e; }
   showDots(list) {
-    this.o.dots.replaceChildren(...list.map(([x, y]) => { const i = document.createElement("i"); i.style.left = x * 100 + "%"; i.style.top = y * 100 + "%"; return i; }));
+    for (const i of this.o.dots.querySelectorAll("i")) i.remove();
+    this.o.dots.append(...list.map(([x, y]) => this.dotAt("i", x, y)));
+  }
+  // an agent's touch (acts.rs): a ring where a finger is, a trail to where it goes; under reduced motion it only shows
+  showAct({ fingers, ms }) {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches, stay = Math.min(ms, 5000), end = stay + 500;
+    for (const [x1, y1, x2, y2] of fingers) {
+      const ring = this.dotAt("b", still ? x2 : x1, still ? y2 : y1), els = [ring];
+      if (x1 !== x2 || y1 !== y2) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 1 1");
+        svg.setAttribute("preserveAspectRatio", "none");
+        for (const c of ["edge", "line"]) {
+          const l = document.createElementNS(svg.namespaceURI, "line");
+          l.setAttribute("class", c);
+          for (const [k, v] of Object.entries({ x1, y1, x2, y2 })) l.setAttribute(k, v);
+          svg.append(l);
+        }
+        els.unshift(svg);
+      }
+      this.o.dots.append(...els);
+      if (!still) {
+        const at = (x, y) => ({ left: x * 100 + "%", top: y * 100 + "%" });
+        ring.animate([at(x1, y1), at(x2, y2)], { duration: stay, fill: "forwards", easing: "ease-out" });
+        ring.animate([{ transform: "scale(1)" }, { transform: "scale(1.8)" }], { duration: 500, delay: stay, fill: "forwards", easing: "ease-out" });
+        for (const e of els) e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500, delay: stay, fill: "forwards" });
+      }
+      setTimeout(() => els.forEach((e) => e.remove()), end);
+    }
   }
   synth() {
     const [x, y] = this.cur, a = this.anchor;

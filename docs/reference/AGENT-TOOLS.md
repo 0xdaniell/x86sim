@@ -99,6 +99,10 @@ status bar: 2:23 AM | Cellular: No signal | 100% battery power: Not charging
 - **Text and picture in one call**: `snapshot` with `screenshot=true` (`x86sim snapshot --screenshot OUT.png`) also
   gives the screen as a PNG, one pixel per point, so the elements' positions are pixels in it. It is the newest frame
   once the elements were read.
+- **Watching an agent**: the hub's device page draws what the CLI's and MCP's actions do over the picture: a ring where
+  a finger touches, a line along a swipe, a drag or a pinch, and the action's line for 4 s (`tapped button "General"`).
+  A typed text or a value set and an address's query are left out of it. Only the page draws them: screenshots,
+  recordings and `screenshot`'s frames stay clean.
 - **A complete screenshot**: a still screen can show grey placeholders. After a boot the Home Screen's icons and
   widgets, after an app's first open its row icons, are drawn by other processes seconds to minutes later.
   `populated=true` (or a number of seconds, default 180; `--populated[=SECONDS]`) waits first until this boot reached
