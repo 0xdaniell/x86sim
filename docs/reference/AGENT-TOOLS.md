@@ -318,7 +318,7 @@ action=start|stop|status` what the device plays, into a WAV: start, make the sou
 the file with its peak and RMS level and the stretches with sound ([audio-record](../JSON.md#audio-record)); without
 `action` it records `secs` seconds and answers when done. A video has each frame the device showed once, at
 the time it was shown, so an animation can be looked at and counted frame by frame (`ffprobe -show_frames`); the answer
-says how many are missing (`lost_frames`).
+reports the duration to the nearest millisecond (`duration_ms`) and how many frames are missing (`lost_frames`).
 `sim_env` sets a device's test environment in one call (appearance, text size, language, time zone, status bar,
 location, permissions, keychain), `screen_compare` checks the screen against a baseline PNG (tolerance, threshold,
 masks, a diff image), and `sim_saved` saves a device's state and makes devices from it ([TESTING.md](TESTING.md#test-setup-environment-screen-compare-saved-devices)).

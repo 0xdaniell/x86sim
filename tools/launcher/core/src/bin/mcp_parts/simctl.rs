@@ -262,7 +262,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                             stopped: true,
                             bytes: Some(std::fs::metadata(&path)?.len()),
                             path: Some(path.into()),
-                            duration_ms: Some((w.secs * 1000.0) as u64),
+                            duration_ms: Some((w.secs * 1000.0).round() as u64),
                             frames: Some(w.frames),
                             lost_frames: Some(w.lost),
                             ..Default::default()
