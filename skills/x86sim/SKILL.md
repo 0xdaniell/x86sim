@@ -364,6 +364,7 @@ link: use them only when asked.
 ```sh
 x86sim inspect qa --list                      # inspectable pages: id, app, title, URL
 x86sim inspect qa --url example.com           # WebKit's Web Inspector on that page, in the browser
+x86sim inspect qa --cdp                       # Playwright, Puppeteer, Chrome DevTools MCP: http://127.0.0.1:9222
 ```
 
 MCP: `web_targets`, `web_eval` (`expression`; a promise is awaited), `web_console` (`follow_s`), `web_dom`

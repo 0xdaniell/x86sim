@@ -176,7 +176,7 @@ pub fn pct_encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn read_req(s: &mut TcpStream, peer: SocketAddr) -> Option<Req> {
+pub(super) fn read_req(s: &mut TcpStream, peer: SocketAddr) -> Option<Req> {
     let local = s.local_addr().ok()?;
     let r = read_head(Deadline { s, end: Instant::now() + HEAD_DEADLINE }, peer, local);
     // what follows (a WebSocket session) sets its own timeouts; a plain request is answered at once

@@ -5,6 +5,8 @@
 //! find it there and talk to it over loopback with its control token.
 pub mod app;
 pub mod audio;
+/// the pages for Chrome DevTools Protocol clients: x86sim inspect --cdp
+pub mod cdp;
 /// the Accessibility Inspector's routes (/api/phones/<id>/ax/...)
 pub mod axapi;
 pub mod device;
