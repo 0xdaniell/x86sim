@@ -23,6 +23,10 @@ x86sim dev test --xctest MyPackage    # a Swift package's XCTest / Swift Testing
 x86sim dev device | ship | ship-mac | convert | auth   # real iPhones, App Store / TestFlight, macOS apps, Xcode projects
 ```
 
+`dev run` confirms that the launch returned a PID. An app can exit during startup, for example when
+UIKit checks scene lifecycle adoption on iOS 27. Use `dev test` (MCP `dev_test`) to check that the
+same PID is running after the wait. Check an app-specific control before relying on the screen.
+
 `x86sim dev help` lists every command. `--bg` runs a setup step in the background (one at a time; the Develop page
 and MCP `dev_status` show its progress, `x86sim dev job --follow` its log).
 

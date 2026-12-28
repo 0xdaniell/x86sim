@@ -347,14 +347,14 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
         Cmd::Run(r) => {
             let inst = dev::pick_phone(r.phone.as_deref())?;
             let res = dev::run(&dir(r.dir.clone()), &inst, &opts(r), &mut |l| println!("{l}"))?;
-            println!("== {} running on {} ({:.0} s)", res.bundle_id, res.phone, res.secs);
+            println!("== {} launched on {} ({:.0} s)", res.bundle_id, res.phone, res.secs);
             0
         }
         Cmd::Test { run: r, secs, shot, .. } => {
             let inst = dev::pick_phone(r.phone.as_deref())?;
             let t = dev::smoke_test(&dir(r.dir.clone()), &inst, &opts(r), secs, shot.as_deref(), &mut |l| println!("{l}"))?;
             let id = &t.run.bundle_id;
-            println!("== {}: {id} {} after {secs} s", if t.passed { "PASS" } else { "FAIL" }, if t.passed { "still running" } else { "not running" });
+            println!("== {}: {id} {} after {secs} s", if t.passed { "PASS" } else { "FAIL" }, if t.passed { "still running" } else { "original process not found" });
             (!t.passed).into()
         }
         Cmd::Metro { dir: d, stop } => {
