@@ -793,6 +793,9 @@ pub struct SnapOpts {
     /// also read the text of the whole screen from its pixels (OCR) and add what no element says; without it only
     /// large views with no elements inside (Metal, OpenGL, games, a web page's canvas) are read
     pub ocr: bool,
+    /// a look at what is on screen that nobody asked to see (health::at_home): no text read from pixels (OCR may have
+    /// its models to download) and the phone's refs and last snapshot (what `--diff` compares with) left as they are
+    pub probe: bool,
 }
 
 fn layer_of(bundle: &str, window: &str, class: &str, id: &str) -> &'static str {
@@ -1370,6 +1373,10 @@ fn snapshot_once(inst: &Instance, opt: SnapOpts) -> Result<Snapshot> {
     home.sort_by(|a, b| ((a.frame[1] / 20.0).round(), a.frame[0]).partial_cmp(&((b.frame[1] / 20.0).round(), b.frame[0])).unwrap_or(std::cmp::Ordering::Equal));
     for (i, e) in idx.into_iter().zip(home) {
         snap.elements[i] = e;
+    }
+    if opt.probe {
+        snap.ms = t0.elapsed().as_millis() as u64;
+        return Ok(snap);
     }
     // text in pixels (views with no elements, the whole screen with ocr)
     crate::ocr::augment(inst, &mut snap, pixels, opt.ocr);

@@ -172,16 +172,19 @@ pub fn icons_answer(inst: &Instance, max: Duration) -> bool {
     }
 }
 
-/// Whether an iPhone's or iPad's home screen is what is on screen, as a snapshot tells it: unlocked, no app in front, an
-/// icon with a name that nothing covers. SpringBoard's tree alone does not say: it lists the icons under an app too. Up
-/// to 2 s for each process's answer. Turns accessibility on, as icons_answer does.
+/// Whether an iPhone's or iPad's home screen is what is on screen, as a snapshot tells it: unlocked, no app in front
+/// (nor one too busy to say so, nor in an iPad's window), an icon with a name that nothing covers. SpringBoard's tree
+/// alone does not say: it lists the icons under an app too. Up to 2 s for each process's answer. Turns accessibility on,
+/// as icons_answer does.
 pub fn at_home(inst: &Instance) -> bool {
-    inst.platform == "ios" && crate::ax::snapshot(inst, crate::ax::SnapOpts { timeout_ms: 2000, ..Default::default() }).is_ok_and(|s| shows_home(&s))
+    inst.platform == "ios" && crate::ax::snapshot(inst, crate::ax::SnapOpts { timeout_ms: 2000, probe: true, ..Default::default() }).is_ok_and(|s| shows_home(&s))
 }
 
 fn shows_home(s: &crate::ax::Snapshot) -> bool {
     !s.locked
         && s.front.iter().all(|b| b == "com.apple.springboard")
+        && s.busy_apps.is_empty()
+        && !s.elements.iter().any(|e| e.layer == "window")
         && s.elements.iter().any(|e| e.layer == "home" && e.role == "icon" && !e.covered && e.label.as_deref().is_some_and(|l| !l.is_empty()))
 }
 
@@ -275,6 +278,10 @@ mod tests {
         assert!(shows_home(&home));
         assert!(!shows_home(&crate::ax::Snapshot { locked: true, ..home.clone() }));
         assert!(!shows_home(&crate::ax::Snapshot { front: vec!["com.apple.Preferences".into()], ..home.clone() }));
+        // an iPad's app that is too busy to answer, the dock beside it; its window
+        assert!(!shows_home(&crate::ax::Snapshot { busy_apps: vec!["com.apple.Preferences".into()], ..home.clone() }));
+        let chrome = crate::ax::El { layer: "window".into(), ..Default::default() };
+        assert!(!shows_home(&crate::ax::Snapshot { elements: vec![icon.clone(), chrome], ..home.clone() }));
         // an app opening over the home screen: the dock's icon is still listed, covered
         assert!(!shows_home(&crate::ax::Snapshot { elements: vec![crate::ax::El { covered: true, ..icon.clone() }], ..home.clone() }));
         // SpringBoard before its accessibility bundles

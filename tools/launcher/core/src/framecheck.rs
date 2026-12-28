@@ -123,8 +123,8 @@ impl DarkHome {
         }
         let Some(launchd) = crate::devlife::launchd_pid(&inst.dir) else { return false };
         let Some(boot) = Proc(launchd).stat().map(|s| proc::boot_time() + s.start as f64 / proc::hz()) else { return false };
-        let shown = |r: &Path| ring::Ring::new(r).latest().is_some_and(|f| f.t_ns as f64 / 1e9 >= boot - 2.0 && in_colour(&f));
-        if !(shown(&inst.ring) || inst.inner.as_ref().is_some_and(|d| shown(&d.ring))) {
+        let shown = ring::Ring::new(&crate::ax::screen_ring(inst)).latest().is_some_and(|f| f.t_ns as f64 / 1e9 >= boot - 2.0 && in_colour(&f));
+        if !shown {
             self.since = None;
             return false;
         }
@@ -173,11 +173,12 @@ impl Source {
             return (false, format!("no device {} (x86sim device list)", self.device.display()));
         }
         let end = Instant::now() + Duration::from_secs_f64(secs.max(0.0));
-        let mut dark = DarkHome::default();
+        // (a ring of no device is checked on its pixels alone)
+        let mut dark = (kind == "home" && self.ring.as_deref().is_none_or(|r| device_of_ring(r).is_some())).then(DarkHome::default);
         loop {
             let (ok, info) = self.check(kind, reference);
             let inst = crate::instance::load(&self.device);
-            let ok = ok || (kind == "home" && dark.poll(&inst));
+            let ok = ok || dark.as_mut().is_some_and(|d| d.poll(&inst));
             if ok {
                 let left = || end.saturating_duration_since(Instant::now()).max(Duration::from_secs(30));
                 if kind == "home" {
