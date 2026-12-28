@@ -527,8 +527,10 @@ pub fn drag(inst: &Instance, from: &str, to: &str, hold_ms: u64, ms: u64, after:
             h.touch("move", p.0, p.1, None);
         }
     };
+    crate::acts::touch(inst, sp.rot, &[(na, na)], hold_ms);
     h.touch("down", na.0, na.1, None);
     still(&mut h, na, hold_ms);
+    crate::acts::touch(inst, sp.rot, &[(na, nb)], ms);
     let n = (ms / 16).max(4);
     for i in 1..=n {
         h.rest(Duration::from_millis(ms / n));

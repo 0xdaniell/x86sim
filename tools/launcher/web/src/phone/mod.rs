@@ -401,6 +401,19 @@ pub fn PhoneView(id: String, #[props(default)] float: bool) -> Element {
     let keep: Keep = use_hook(|| Rc::new(RefCell::new(vec![])));
     let mut side = use_signal(|| None::<Rc<MountedData>>);
     let mut tools_w = use_signal(|| 0.0f64);
+    // what an agent did last on the device (acts.rs), for a few seconds
+    let mut act = use_signal(|| (0u32, String::new()));
+    use_effect(move || {
+        let (n, did) = act();
+        if !did.is_empty() {
+            spawn(async move {
+                gloo_timers::future::TimeoutFuture::new(4000).await;
+                if act.peek().0 == n {
+                    act.set((n, String::new()));
+                }
+            });
+        }
+    });
     // the engine, once the elements are there; closed with the page, its callbacks dropped after it
     let k2 = keep.clone();
     let id_for = pid.clone();
@@ -427,6 +440,7 @@ pub fn PhoneView(id: String, #[props(default)] float: bool) -> Element {
         set("onRec", &keep_fn(k, move |v| { let mut x = rec; x.set(v.is_truthy()) }));
         set("onScreen", &keep_fn(k, move |v| { let s = v.as_string().unwrap_or_default(); if *screen.peek() != s { let mut x = screen; x.set(s) } }));
         set("onSendTab", &keep_fn(k, move |v| { let b = v.is_truthy(); if *send_tab.peek() != b { let mut x = send_tab; x.set(b) } }));
+        set("onAct", &keep_fn(k, move |v| { let mut a = act; let n = a.peek().0.wrapping_add(1); a.set((n, v.as_string().unwrap_or_default())) }));
         set("toast", &keep_fn(k, move |v| toast(v.as_string().unwrap_or_default())));
         let audio = Closure::<dyn Fn(bool, bool)>::new(move |s, m| { let (mut a, mut b) = (sound, mic); a.set(s); b.set(m); });
         set("onAudio", audio.as_ref());
@@ -545,6 +559,15 @@ pub fn PhoneView(id: String, #[props(default)] float: bool) -> Element {
                 if let Some(pp) = peer.clone().filter(|p| p.platform != "watchos") { PairBox { key: "{pp.id}", partner: pp, control, first: false } }
                 // in its own window beside the screen at every width
                 ToolColumn { vertical: true, class: if float { "flex" } else { "hidden sm:flex" }, onwidth: move |w: f64| if (*tools_w.peek() - w).abs() > 0.5 { tools_w.set(w) } }
+                div { class: "pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-4rem)]", role: "status",
+                    if !act.read().1.is_empty() {
+                        p { class: "flex items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs text-white shadow-sm ring-1 ring-white/20",
+                            Icon { name: "bot", class: "size-3.5 shrink-0" }
+                            span { class: "sr-only", "Agent: " }
+                            span { class: "truncate", "{act.read().1}" }
+                        }
+                    }
+                }
                 if !float {
                     Tip { text: "Panels", class: "absolute right-2 bottom-2 lg:hidden",
                         button { class: "btn outline icon-sm", r#type: "button", "aria-label": "Panels",

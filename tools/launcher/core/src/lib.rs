@@ -38,6 +38,7 @@ pub(crate) fn rename2(from: &std::path::Path, to: &std::path::Path, flags: libc:
 }
 
 pub mod aar;
+pub mod acts;
 pub mod account;
 pub mod aot;
 pub mod arm64jit;
