@@ -439,7 +439,9 @@ What still differs from Xcode 27.2 on a Mac, measured with the fixtures above (n
   lists them (text and JSON, hierarchical and flat: equal to Xcode's for XCTestDemo); nothing runs, and the result
   bundle is Xcode's for it (no tests, no action log). Swift Testing's tests are listed too (libsimswt asks Testing's own
   tools entry point, `listTests`): suites as classes, nested suites, free functions; spm-multi's listing and a mixed
-  selection equal Xcode's.
+  selection equal Xcode's. A listing process that crashes or does not finish is an error (exit status 2, the
+  stand-in's 65) and no list is written, where Xcode exits 0 and names the crash in the JSON list's `errors`
+  ([PARITY.md](PARITY.md)); a target without tests is listed as empty.
 - **A test process that ends before any test runs** (a host app that crashes at launch): as Xcode, the target has
   one failed "System Failures" test ("XCTestDemo (60721) encountered an error": "The test runner crashed before
   establishing connection: XCTestDemo"), xcodebuild's "Testing failed:" block, no relaunch (console and xcresulttool's
