@@ -424,8 +424,9 @@ fn service(cfg: &Cfg, st: &Path, name: &str, args: &[&std::ffi::OsStr], extra: &
     }
 }
 
-/// The x86sim-ctl of `args` is a host service of state dir `st`: the socket services by the socket in it their argv
-/// names, jetsam (no argument) by its environment's X86SIM_STATE (`state`)
+/// Identify a host service by the socket or state directory in its argv. A stop in another
+/// user namespace can read cmdline and signal the worker yet be unable to read /proc/PID/environ.
+/// Only boots before --boot-state need the X86SIM_STATE lookup.
 fn service_of(args: &[String], st: &Path, state: impl FnOnce() -> Option<String>) -> bool {
     let [_, ctl, tool, rest @ ..] = args else { return false };
     if ctl != "ctl" {
@@ -434,6 +435,7 @@ fn service_of(args: &[String], st: &Path, state: impl FnOnce() -> Option<String>
     // (in the state dir itself: a service a boot before #455 started)
     let socket = |arg: &str, name: &str| [st.to_path_buf(), crate::rundir::sockets(st)].iter().any(|d| same_path(Path::new(arg), &d.join(name)));
     match (tool.as_str(), rest) {
+        ("jetsam", [flag, dir]) => flag == "--boot-state" && !dir.is_empty() && same_path(Path::new(dir), st),
         ("jetsam", []) => state().is_some_and(|s| !s.is_empty() && same_path(Path::new(&s), st)),
         ("simaudio", [s]) => socket(s, "simaudio.sock"),
         // (--phone NAME; without it: a boot from before #719)
@@ -1154,7 +1156,7 @@ impl Boot {
         let play = if matches!(self.cfg.or("X86SIM_AUDIO", "0").as_str(), "0") { "0" } else { "1" };
         service(&self.cfg, st, "simaudio", &[&*os(Path::new("simaudio")), &os(&sk.join("simaudio.sock"))], &[("X86SIM_AUDIO_PLAYBACK", play)]);
         if self.cfg.var("X86SIM_JETSAM") != "0" {
-            service(&self.cfg, st, "jetsam", &["jetsam".as_ref()], &[]);
+            service(&self.cfg, st, "jetsam", &["jetsam".as_ref(), "--boot-state".as_ref(), st.as_os_str()], &[]);
         }
         // the virtual camera's frames (x86sim camera; idle until a capture session runs), with the device feature "camera"
         if crate::features::load(dev).enabled("camera") {
@@ -1659,6 +1661,11 @@ mod tests {
         assert!(service_of(&jetsam, &dir, state));
         assert!(!service_of(&jetsam, &other, state));
         assert!(!service_of(&jetsam, &dir, || None));
+        let worker = ["bin", "ctl", "jetsam", "--boot-state", alias.to_str().unwrap()].map(String::from);
+        assert!(service_of(&worker, &other, || None));
+        assert!(!service_of(&worker, &dir, state));
+        let probe = ["bin", "ctl", "jetsam", "--simulate", alias.to_str().unwrap()].map(String::from);
+        assert!(!service_of(&probe, &other, || None));
         assert!(!service_of(&["bin", "ctl", "boot"].map(String::from), &dir, state));
         for (tool, sock) in [("mdnsresponder", "mDNSResponder"), ("simaudio", "simaudio.sock"), ("fmrelay", "fmrelay.sock"), ("simcam", "simcam.sock")] {
             let mut args = vec!["bin".into(), "ctl".into(), tool.into(), alias.join(sock).display().to_string()];

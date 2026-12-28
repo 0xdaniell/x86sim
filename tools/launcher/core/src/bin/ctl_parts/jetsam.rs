@@ -5,6 +5,9 @@ use x86sim_core::services::jetsam;
 
 #[derive(Parser)]
 struct Args {
+    /// Identifies a boot worker to stop_services even when its environment is private.
+    #[arg(long, hide = true)]
+    boot_state: Option<std::path::PathBuf>,
     /// one sweep, then exit
     #[arg(long)]
     once: bool,
