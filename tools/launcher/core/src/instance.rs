@@ -929,7 +929,7 @@ pub fn home_marker(dir: &Path) -> PathBuf {
 /// is on screen now, and the marker is written. The marker also tells other processes: a home frame may be long gone
 /// from the ring (an app on screen, the ring trimmed), which kept a healthy phone "starting" for every new MCP server
 /// or CLI call. Pixels only, as it is polled for every phone at once: a home screen too black for them is found, and
-/// marked, by the boot's own watch and `wait home` (crate::framecheck::DarkHome).
+/// marked, by the boot's own watch and the waits for home (crate::framecheck::DarkHome).
 pub fn reached_home(inst: &Instance, launchd: u32, boot_time: f64) -> bool {
     if std::fs::read_to_string(home_marker(&inst.dir)).is_ok_and(|t| t.trim() == launchd.to_string()) {
         return true;

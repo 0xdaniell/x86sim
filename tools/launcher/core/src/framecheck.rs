@@ -2,7 +2,7 @@
 //! framecheck`, the launcher's sim status), on a 118x256 grid of samples:
 //! - home: not the boot logo (~98% dark) and either colourful wallpaper (mean saturation > 25) or enough bright pixels
 //!   (icons / dock, > 5%) for a black wallpaper; tvOS: the dim grey shelf, under 90% dark. An iPhone's or iPad's with
-//!   too few icons on black for that: [`DarkHome`], in `wait home` and the boot watch;
+//!   too few icons on black for that: [`DarkHome`], in the waits for home and the boot watch;
 //! - app: a light-mode app page (> 60% bright) and, with a reference `stats`, different from it (mean abs diff > 20).
 //!
 //! `wait home` also waits for the device's input, and `wait home|app` for its app list to answer once (crate::health,
