@@ -24,6 +24,7 @@ use dioxus::prelude::*;
 pub use route::{go, Route};
 use std::rc::Rc;
 use ui::*;
+use wasm_bindgen::prelude::*;
 
 fn main() {
     // before the router writes the address: the link's token (out of the address) and ?phone=
@@ -342,12 +343,23 @@ fn Shell() -> Element {
 pub fn use_appearance() {
     let hubstate = hub().hub;
     let appearance = use_memo(move || hubstate.read().as_ref().map(|h| h.hub.appearance.clone()).unwrap_or_else(|| "system".into()));
+    // the system's, followed while the page is up
+    let media = use_hook(|| api::window().match_media("(prefers-color-scheme: dark)").ok().flatten());
+    let sys_dark = use_signal(|| media.as_ref().is_some_and(|m| m.matches()));
+    dioxus::dioxus_core::use_hook_with_cleanup(
+        || {
+            let f = Closure::<dyn Fn(web_sys::MediaQueryListEvent)>::new(move |e: web_sys::MediaQueryListEvent| sys_dark.clone().set(e.matches()));
+            if let Some(m) = &media {
+                m.set_onchange(Some(f.as_ref().unchecked_ref()));
+            }
+            (media.clone(), Rc::new(f))
+        },
+        |(media, _)| media.iter().for_each(|m| m.set_onchange(None)),
+    );
     use_effect(move || {
         let a = appearance();
-        let w = api::window();
-        let sys_dark = w.match_media("(prefers-color-scheme: dark)").ok().flatten().map(|m| m.matches()).unwrap_or(false);
-        let dark = a == "dark" || (a != "light" && sys_dark);
-        if let Some(e) = w.document().and_then(|d| d.document_element()) {
+        let dark = a == "dark" || (a != "light" && sys_dark());
+        if let Some(e) = api::window().document().and_then(|d| d.document_element()) {
             let _ = e.class_list().toggle_with_force("dark", dark);
         }
     });
