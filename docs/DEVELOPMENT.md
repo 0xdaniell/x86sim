@@ -50,7 +50,8 @@ tools/      launcher/: the hub (web/: its page, Rust/Dioxus → WebAssembly; web
             count_round.py: the line count of a port round
 build/      build scripts for the host/ and tests/ binaries, run on Linux (mac-build-*.sh keep their names;
             linux-env.sh, linux-swiftc.sh, linux-metal.sh, linux-bin/); sdk/: the SDKs; release/: the AppImage
-docs/       ARCHITECTURE (with the map of all documents), protocols/, screens/
+docs/       the user guides (README.md is the index), reference/ (every option and detail), ARCHITECTURE and the
+            other documents for contributors, protocols/, schema/, screens/ (the pictures)
 skills/     x86sim/SKILL.md: the skill file for coding agents
 external/   git submodules: darling, dynarmic, metal2vulkan and idroid (x86sim branches of the x86sim forks)
 ```
@@ -238,7 +239,7 @@ clang + ld64.lld, `build/linux-swiftc.sh`). Two ways to fill `sdks/`:
   `sdks/<Platform>Simulator.sdk`), `--force` (replace both SDKs; without it an existing one is kept), `--list` (the
   Command Line Tools releases in the catalog), `--catalog URL`, `--firmware MODEL` (`sdks/iPhoneOS.sdk` for a retail
   device's guest parts instead: stubs from that prepared firmware's shared cache, iOS headers from the macOS SDK's
-  `System/iOSSupport`; [RETAIL.md](RETAIL.md#x86sims-guest-parts)). The code is core's `dev/setup/sdks.rs`.
+  `System/iOSSupport`; [RETAIL.md](reference/RETAIL.md#x86sims-guest-parts)). The code is core's `dev/setup/sdks.rs`.
 - **From Xcode.xip** (a free Apple ID; `x86sim account download-xcode` fetches it, and it is unpacked on Linux, never
   copied from a Mac): Xcode's own `iPhoneSimulator.sdk` and `MacOSX.sdk` in `sdks/`, its watchOS and visionOS SDKs as
   `sdks/WatchSimulator-xcode.sdk` and `sdks/XRSimulator-xcode.sdk` (the test apps and simax build against those: the
