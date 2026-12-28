@@ -96,6 +96,11 @@ mod tests {
     }
 
     #[test]
+    fn batch_is_left_to_the_dispatcher() {
+        assert!(family_of("batch", &json!({})).is_some_and(|f| (f.call)("batch", &json!({}), &|| anyhow::bail!("no phone")).is_none()));
+    }
+
+    #[test]
     fn record_audio_arguments() {
         assert!(all_tools().as_array().unwrap().iter().any(|x| x["name"] == "sim_record_audio"));
         assert_eq!(unknown_args("sim_record_audio", &json!({"phone": "qa", "action": "stop"})), None);
