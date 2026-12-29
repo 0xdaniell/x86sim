@@ -681,6 +681,33 @@ fn same_launch(launched: &str, bundle: &str, pid: Option<&str>) -> bool {
     launched.lines().any(|line| line == expected)
 }
 
+/// The PID in the original launch response selects the log, even after a background relaunch.
+/// A missing scene manifest alone does not tell us why an app quit.
+fn scene_failure(inst: &Instance, r: &RunResult) -> Option<&'static str> {
+    let pid = r.launched.lines().find_map(|line| line.strip_prefix(&format!("{}: ", r.bundle_id))?.parse::<u32>().ok().filter(|p| *p > 0))?;
+    let build = crate::apps::build_of(&r.app)?;
+    if build.platform != "iossimulator" || build.sdk.split('.').next()?.parse::<u32>().ok()? < 27 {
+        return None;
+    }
+    let (_, exe) = crate::devctl::app_bundle(&inst.dir, &r.bundle_id)?;
+    if Path::new(&exe).file_name()? != exe.as_str() {
+        return None;
+    }
+    let log = crate::appstate::translator_log(inst, &exe, i64::from(pid));
+    let crash = &log[crate::devctl::crash_at(&log)?..];
+    let mut sym = crate::devctl::Symbolizer::new(&inst.runtime_root);
+    scene_hint(crash.lines().take(80).map(|line| sym.line(line)))
+}
+
+fn scene_hint(lines: impl Iterator<Item = String>) -> Option<&'static str> {
+    for line in lines {
+        if line.contains("UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption") {
+            return Some("UIKit rejected this launch because the app does not use the UIScene lifecycle. Migrate the app delegate and scene configuration (Apple TN3187). For Expo, update the native template and rebuild the iOS project. Changing the deployment target alone does not change the linked SDK.");
+        }
+    }
+    None
+}
+
 /// A smoke test: run, wait `secs`, check the launched app is still running, take a screenshot
 pub fn smoke_test(dir: &Path, inst: &Instance, o: &RunOpts, secs: u64, shot: Option<&Path>, say: &mut dyn FnMut(&str)) -> Result<TestResult> {
     let r = run(dir, inst, o, say)?;
@@ -696,6 +723,11 @@ pub fn smoke_test(dir: &Path, inst: &Instance, o: &RunOpts, secs: u64, shot: Opt
     let passed = same_launch(&r.launched, &r.bundle_id, pid.as_deref());
     if !passed && pid.is_some() {
         say("the current pid does not match the launch response");
+    }
+    if !passed {
+        if let Some(reason) = scene_failure(inst, &r) {
+            say(reason);
+        }
     }
     Ok(TestResult { passed, run: r, pid, screenshot })
 }
@@ -941,6 +973,14 @@ mod tests {
         assert!(!super::same_launch(launch, "example.app", Some("43")));
         assert!(!super::same_launch("other.app: 42", "example.app", Some("42")));
         assert!(!super::same_launch("example.app: 0", "example.app", Some("0")));
+    }
+
+    #[test]
+    fn scene_diagnosis_requires_the_uikit_failure() {
+        let hint = |s: &str| super::scene_hint(s.lines().map(String::from));
+        assert!(hint("SIGTRAP\nUIKitCore ____UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke").unwrap().contains("TN3187"));
+        assert!(hint("UIKitCore UIApplicationMain\nUIScene lifecycle will soon be required").is_none());
+        assert!(hint("dyld: Library not loaded").is_none());
     }
 
     /// The SDK bundle's layout, as Xcode's Developer dir has it
