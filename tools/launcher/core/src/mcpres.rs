@@ -159,7 +159,7 @@ pub fn read(uri: &str, call: &dyn Fn(&str, &Value) -> Result<Vec<Value>>) -> std
         }
         Uri::State(_) => {
             let i = inst.as_ref().unwrap();
-            let all: Value = serde_json::from_str(&text(&tool("phones_list", json!({}))?)).unwrap_or_default();
+            let all: Value = serde_json::from_str(&text(&tool("phones_list", json!({"phone": i.id}))?)).unwrap_or_default();
             let device = all["phones"].as_array().into_iter().flatten().find(|p| p["id"] == i.id.as_str() || p["name"] == i.name.as_str()).cloned().unwrap_or(Value::Null);
             let apps = match running() {
                 Ok(()) => serde_json::from_str(&text(&tool("app_state", json!({"phone": phone}))?)).unwrap_or(Value::Null),

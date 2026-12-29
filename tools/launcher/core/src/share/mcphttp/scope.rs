@@ -85,7 +85,10 @@ impl Scope {
             if MANY_DEVICES.contains(&tool) {
                 return Err(format!("{tool}: this link is for one device"));
             }
-            check_phone(p, args)?;
+            // (a list without a device named stays every device: the paired watch is found there)
+            if !matches!(tool, "phones_list" | "sim_status") || args.get("phone").is_some() || args.get("device").is_some() {
+                check_phone(p, args)?;
+            }
         }
         check_paths(tool, args)?;
         if tool == "batch" {

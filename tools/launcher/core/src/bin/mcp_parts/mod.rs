@@ -112,11 +112,13 @@ fn tools() -> Value {
     let phone = json!({"type": "string", "description": "the device: its name (as in the hub, e.g. \"QA\"), folder (device-a64-qa) or path. Default: the only running device, else the configured one"});
     let priority = json!({"type": "string", "enum": x86sim_core::queue::PRIORITIES, "description": "your place among those you work with (the same X86SIM_GROUP; default: this session alone) while you wait: background (nice to have: takes free room only, nothing is stopped for it), normal (default), high. It never moves you ahead of another group"});
     let after = json!({"type": "string", "enum": ["full", "diff", "none"], "description": "what to answer with after the action settled: the whole screen (default), only what changed, or nothing"});
+    let listed = json!({"phone": {"type": "string", "description": "only this device (name, folder or path; default: every device)"},
+        "cpu": {"type": "boolean", "description": "false: answer at once instead of sampling CPU for a second (cpu_pct is then the use since the last call, 0 at the first), e.g. to poll a start"}});
     let mut t = json!([
         {"name": "phones_list", "description": "Every device, as the hub shows it: name, model, iOS version and whether it is installed, state (off / starting / running / stopping, or unresponsive: its processes run but SpringBoard has not answered for 10 s or more, restart it with sim_restart), home screen reached, memory (MB), CPU %, processes, uptime; the GPU helper's memory and the GPU it renders on (gpu_name, gpu_id; sim_gpu); responsive (SpringBoard answers; null while not known), locked (the Lock Screen is up: sim_system unlock; from the last few seconds' check) and hung (running, but SpringBoard has not answered for 10 s or more: restart the device).",
-         "inputSchema": {"type": "object", "properties": {}}},
+         "inputSchema": {"type": "object", "properties": listed}},
         {"name": "sim_status", "description": "Same as phones_list (kept for older clients).",
-         "inputSchema": {"type": "object", "properties": {}}},
+         "inputSchema": {"type": "object", "properties": listed}},
         {"name": "features_list", "description": "List a device's optional features: id, title, on/off, default, measured memory cost (MB) and whether it is paid every boot or only when used. Changes apply at the next boot.",
          "inputSchema": {"type": "object", "properties": {"phone": phone}}},
         {"name": "feature_get", "description": "Whether one feature is on.",
@@ -552,7 +554,9 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
         return mcp_actions::batch(a, &|n, args| call(n, args).map(parts_of), &phone).map(|p| Answer::Parts(p, None));
     }
     if matches!(name, "phones_list" | "sim_status") {
-        return Ok(Answer::Json(x86sim_core::json::value(&instance::Phones::now())?));
+        let one = a["phone"].is_string() || a["device"].is_string();
+        let insts = if one { vec![phone()?] } else { instance::list() };
+        return Ok(Answer::Json(x86sim_core::json::value(&instance::Phones::of(insts, if a["cpu"] == false { 0 } else { 1000 }))?));
     }
     if name == "sim_devices" {
         return Ok(Answer::Json(json!({"devices": instance::list().into_iter().map(|i| json!({"name": i.name, "id": i.id, "label": format!("{} · {}", i.model, i.name), "path": i.dir, "os": i.ios, "installed": i.runtime_present, "unavailable": i.unavailable})).collect::<Vec<_>>(),
@@ -1123,8 +1127,9 @@ pub fn main() -> std::process::ExitCode {
     let turns: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>> = Default::default();
     let mut tools = all_tools().clone();
     annotate(&mut tools);
+    // (not the lists: a device's state is asked for while something else runs on it)
     let with_phone: std::collections::HashSet<String> =
-        tools.as_array().into_iter().flatten().filter(|t| t["inputSchema"]["properties"].get("phone").is_some()).filter_map(|t| t["name"].as_str().map(String::from)).collect();
+        tools.as_array().into_iter().flatten().filter(|t| t["inputSchema"]["properties"].get("phone").is_some() && !matches!(t["name"].as_str(), Some("phones_list" | "sim_status"))).filter_map(|t| t["name"].as_str().map(String::from)).collect();
     let tools = Arc::new(tools);
     let with_phone = Arc::new(with_phone);
     let stdin = std::io::stdin();
