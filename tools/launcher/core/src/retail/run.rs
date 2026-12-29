@@ -15,6 +15,7 @@ use super::{bin, of_dir, paths, COMM};
 use anyhow::{bail, Context, Result};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
@@ -40,10 +41,24 @@ fn sys(r: libc::c_int, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// A setgid workspace can give the writable layers a group absent from enter's single-gid map. Then
+/// overlayfs cannot create work/work (EACCES), and new files in upper inherit an unmapped gid.
+fn prepare_overlay_dir(path: &Path, gid: libc::gid_t) -> Result<()> {
+    let dir = std::fs::File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)?;
+    let meta = dir.metadata()?;
+    if meta.gid() != gid && meta.mode() & libc::S_ISGID != 0 {
+        dir.set_permissions(std::fs::Permissions::from_mode(meta.mode() & !libc::S_ISGID))?;
+    }
+    Ok(())
+}
+
 /// The user and mount namespace, and the overlay in it
 fn enter(lower: &Path, upper: &Path, work: &Path, root: &Path) -> Result<()> {
     // SAFETY: plain libc calls on this (still single-threaded) process
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    for path in [upper, work] {
+        prepare_overlay_dir(path, gid).with_context(|| path.display().to_string())?;
+    }
     sys(unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) }, "unshare (user and mount namespace; kernel.unprivileged_userns_clone, AppArmor's restrict_unprivileged_userns)")?;
     write_file("/proc/self/setgroups", "deny")?;
     write_file("/proc/self/uid_map", &format!("{uid} {uid} 1"))?;
@@ -602,4 +617,17 @@ pub fn run(dir: &Path) -> Result<i32> {
         let _ = std::fs::remove_file(s);
     }
     Ok(code)
+}
+
+#[test]
+fn overlay_inherits_only_a_mapped_group() {
+    let t = crate::dev::tempdir(&crate::aot::scratch(), "retail-setgid").unwrap();
+    let work = t.0.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o2750)).unwrap();
+    let gid = work.metadata().unwrap().gid();
+    prepare_overlay_dir(&work, gid).unwrap();
+    assert_eq!(work.metadata().unwrap().mode() & 0o7777, 0o2750);
+    prepare_overlay_dir(&work, gid ^ 1).unwrap();
+    assert_eq!(work.metadata().unwrap().mode() & 0o7777, 0o750);
 }
