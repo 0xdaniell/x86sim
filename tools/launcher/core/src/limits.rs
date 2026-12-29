@@ -535,8 +535,19 @@ pub(crate) fn swap_mb() -> (f64, f64) {
 
 /// Active swap devices from /proc/swaps: (name, is zram)
 pub fn swaps() -> Vec<(String, bool)> {
-    let s = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
-    s.lines().skip(1).filter_map(|l| l.split_whitespace().next()).map(|n| (n.to_string(), n.starts_with("/dev/zram"))).collect()
+    swaps_in(&std::fs::read_to_string("/proc/swaps").unwrap_or_default())
+}
+
+/// The kernel gives a device's path as the reader sees it: "/zram0" where the /dev it was turned on in is not the
+/// reader's (WSL 2). A swap file of that name is no zram.
+fn swaps_in(table: &str) -> Vec<(String, bool)> {
+    let zram = |n: &str, kind: &str| kind == "partition" && n.rsplit('/').next().and_then(|n| n.strip_prefix("zram")).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+    let row = |l: &str| {
+        let mut f = l.split_whitespace();
+        let n = f.next()?;
+        Some((n.to_string(), zram(n, f.next().unwrap_or(""))))
+    };
+    table.lines().skip(1).filter_map(row).collect()
 }
 
 /// A setting that says off
@@ -946,6 +957,14 @@ pub fn headroom(st: &Value) -> (f64, Option<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zram_under_the_name_wsl_gives_it() {
+        let head = "Filename\tType\tSize\tUsed\tPriority\n";
+        let zram = |row: &str| swaps_in(&format!("{head}{row}\n"))[0].1;
+        assert!(zram("/dev/zram0 partition 4194300 0 100") && zram("/zram0 partition 4194300 0 100"));
+        assert!(!zram("/zram0 file 4194300 0 -2") && !zram("/dev/sdc partition 2097148 0 -2") && !zram("/zram partition 1 0 -2"));
+    }
 
     /// (a pool's sizing and the gates read the one meminfo reader)
     #[test]
