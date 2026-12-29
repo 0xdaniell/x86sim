@@ -2372,6 +2372,17 @@ impl State {
         } else {
             touched.iter().filter_map(|id| self.mirrors.get(id).cloned()).collect()
         };
+        // An address passed through an argument buffer or setBytes need not have a slot of its
+        // own. Name the mirrors for the runtime's Shared-memory flush before submission and
+        // invalidate at completion, including C_TOUCH records that followed the last encoder.
+        if !mirrors.is_empty() && (cb.reads_unbound() || cb.writes_unbound()) {
+            let usage = if cb.writes_unbound() { ResourceUsage::READ | ResourceUsage::WRITE } else { ResourceUsage::READ };
+            let mut uses = cb.compute_command_encoder(DispatchType::Serial).map_err(err("mirror declarations"))?;
+            for m in &mirrors {
+                uses.use_resource(Resource::Buffer(&m.buffer), usage).map_err(err("mirror use"))?;
+            }
+            uses.end_encoding();
+        }
         for m in &mirrors {
             m.to_gpu();
         }
