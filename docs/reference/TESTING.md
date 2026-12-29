@@ -737,3 +737,29 @@ the frameworks the passing apps use and those no passing app covers yet.
   and `libtool` first on `PATH` as Xcode's are on a Mac, and the build timeout). `apple` marks an app Xcode 27.2
   fails to build too, `toolchain` one the swift.org toolchain fails (the report shows why). The corpus builds with
   x86Sim's swift-frontend when it is set up ([BUILDING-APPS.md](BUILDING-APPS.md#x86sims-swift-compiler)).
+
+### Screen recording cadence
+
+On a spare portrait iPhone with a 1206 × 2622 framebuffer (402 × 874 points), build the optimized
+display-link fixture and run the stdio MCP benchmark. Use a new output directory and have ffmpeg and
+ffprobe on PATH.
+
+```sh
+tests/apps/build.sh RecordMotion
+tests/ax/record_motion.py --phone NAME --app "$X86SIM_SCRATCH/apps/RecordMotion.app" --out ./motion
+tests/ax/record_motion.py motion/0-sustained.mp4
+python3 tests/ax/test_record_motion.py
+```
+
+Each of two rounds installs or relaunches the fixture, warms up, and records 10 s, 30 s, 10 s with
+taps between start and stop, and a 5 s still control. The MCP transcript, MP4s and results.jsonl stay
+in the output directory. The strip encodes a wrapping 16-bit callback count. Keep it unobscured.
+The analyzer accepts one or more clips without a phone. It measures changes per elapsed second
+between the first and last displayed frames and gaps between successive frame PTS. A one-frame
+still has no rate or gaps. The script never pads the clip or requires a particular FPS to pass.
+
+Compare repeats and skipped display-link values with the recorder's lost_frames and the gaps.
+A long gap with consecutive values can include time the app itself stalled. Skips with zero
+reported losses can occur before the frame ring. CPU busy percentage, available memory before
+and after, and one-minute load describe the entire Linux host during capture. They cannot attribute
+a slowdown to the encoder alone. Report the host, runtime, codec and other load with the results.
