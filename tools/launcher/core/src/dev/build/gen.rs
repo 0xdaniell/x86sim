@@ -2,7 +2,7 @@
 //! tuist.rs) and XcodeGen (project.yml), each as `x86sim dev setup` built it. Bazel rules_apple workspaces are
 //! recognised and refused with the reason (tools/dev/bazel/README.md).
 use super::Say;
-use crate::dev::setup::gen::current;
+use crate::dev::setup::gen::{current, old_note};
 use crate::dev::tools::{self, Place};
 use crate::dev::{assets, stream, xdg, Kind};
 use anyhow::{Context, Result};
@@ -66,6 +66,9 @@ pub fn prepare(d: &Path, kind: Kind, platform: &str, say: Say) -> Result<()> {
         say(&format!("== carthage bootstrap ({plat})"));
         let rc = stream(c, say)?;
         anyhow::ensure!(rc == 0, "carthage bootstrap failed (exit {rc}; its xcodebuild log is named above)");
+    }
+    if let Some(n) = matches!(kind, Kind::Tuist | Kind::Xcodegen).then(|| old_note("xcodegen")).flatten() {
+        say(&n);
     }
     match kind {
         Kind::Tuist => {
