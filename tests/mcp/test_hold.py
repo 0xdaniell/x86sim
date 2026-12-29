@@ -92,6 +92,52 @@ class Hold(unittest.TestCase):
         self.assertIn("no longer this session's", text[0])
         self.assertFalse(self.call("sim_limits", phone="a")[1])
 
+    def test_scoped_handoff(self):
+        # Simulate successive takes of one member without booting a runtime.
+        pool = os.path.join(self.tmp, "root", "var", "pool")
+        os.makedirs(pool, exist_ok=True)
+
+        def take(token):
+            self.held_by_session(self.a, pool="test")
+            h = self.queue()["holds"][self.a]
+            lease = dict(holder=h["holder"], holder_pid=h["pid"], holder_start=h["start"], taken=int(h["t"]),
+                         expires=int(h["expires"]), reset="none", apps_at_take=[], held=True, parks=True, allocation=token)
+            member = dict(id="device-a64-a", state="leased", note="", lease=lease)
+            with open(os.path.join(pool, "test.json"), "w") as f:
+                json.dump(dict(pool="test", model="", cost_mb=0, freeze_idle=False, members={member["id"]: member}), f)
+
+        first, second = "@lease:test:old", "@lease:test:new"
+        take(first)
+        for tool, args in [("phone_park", dict(phone=first)), ("phone_take", dict(renew=first, ttl_s=300)),
+                           ("sim_limits", dict(phone=first)), ("phone_release", dict(phone=first, reset="none"))]:
+            text, err = self.call(tool, **args)
+            self.assertFalse(err, text)
+        take(second)
+        for tool, args in [("sim_limits", dict(phone=first)), ("phone_take", dict(renew=first)),
+                           ("batch", dict(phone=first, steps=[dict(tool="sim_stop")])),
+                           ("phone_release", dict(phone=first)), ("sim_stop", dict(phone=first)),
+                           ("sim_limits", dict(phone=first))]:
+            text, err = self.call(tool, **args)
+            self.assertTrue(err, text)
+            self.assertIn("stale phone handle", text[0])
+        self.assertFalse(self.call("sim_limits", phone=second)[1])
+        self.assertTrue(self.call("phone_release", phone=second, pool="other")[1])
+        self.assertEqual(self.queue()["holds"][self.a]["pid"], self.mcp.pid)
+        other = subprocess.Popen([X86SIM, "mcp"], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+        self.mcp, other = other, self.mcp
+        try:
+            for tool in ("sim_limits", "phone_release", "sim_stop"):
+                text, err = self.call(tool, phone=second)
+                self.assertTrue(err, text)
+                self.assertIn("stale phone handle", text[0])
+        finally:
+            self.mcp, other = other, self.mcp
+            other.stdin.close()
+            other.wait(10)
+            other.stdout.close()
+        self.assertFalse(self.call("phone_release", phone=second, reset="none")[1])
+
     def test_only_its_own_device(self):
         self.queue({"holds": {self.a: {"holder": "hub", "group": "hub", "priority": "normal", "expires": time.time() + 600}}})
         text, err = self.call("phone_park", phone="a")

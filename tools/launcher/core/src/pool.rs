@@ -70,6 +70,9 @@ pub fn default_reserve_mb() -> f64 {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Lease {
+    /// Identity of this allocation, distinct even for two takes by the same process.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub allocation: String,
     pub holder: String,
     pub holder_pid: Option<u32>,
     /// the holder's start time (/proc/<pid>/stat field 22): a pid reused by another process is not the holder
@@ -1366,6 +1369,8 @@ fn pick_runtime(model: &str, want: &str) -> Result<PathBuf> {
 
 #[derive(Debug, Clone, Default)]
 pub struct TakeOpts {
+    /// Set by the MCP server for a scoped take. Ordinary leases keep the empty default.
+    pub allocation: String,
     pub holder: String,
     pub holder_pid: Option<u32>,
     pub ttl_s: u64,
@@ -1403,6 +1408,9 @@ const HANDOVER_WAIT_S: f64 = 120.0;
 /// `x86sim pool take --json`, MCP phone_take: a leased device
 #[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct Taken {
+    /// Only with MCP phone_take scoped=true. Pass as phone or renew in the same session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_handle: Option<String>,
     pub schema: crate::json::Schema<1>,
     /// the phone's name (as x86sim / MCP tools take it)
     pub phone: String,
@@ -1524,6 +1532,7 @@ pub fn take(pool: &str, o: &TakeOpts) -> Result<Taken> {
             let restarts = !boots && !fits(&st.members[&id]);
             let prov = prov || restarts;
             let l = Lease {
+                allocation: o.allocation.clone(),
                 holder: who.holder.clone(),
                 holder_pid: o.holder_pid,
                 holder_start: o.holder_pid.and_then(ProcId::of).map(|p| p.start),
@@ -1552,6 +1561,7 @@ pub fn take(pool: &str, o: &TakeOpts) -> Result<Taken> {
             }
             let wi = w.as_ref().and_then(|w| lv.get(w));
             Ok(Some(Taken {
+                phone_handle: (!o.allocation.is_empty()).then(|| o.allocation.clone()),
                 phone: lv[&id].name.clone(),
                 id: id.clone(),
                 path: dev,
@@ -1671,7 +1681,36 @@ fn none_free(pool: &str, s: &PoolStatus, wait_s: u64, waited_s: u64, booted_only
     msg
 }
 
+/// Resolve under the pool lock, including for renew and release. Never fall back to
+/// a device name after a handover, even if the next owner has the very same PID.
+fn allocation(st: &State, handle: &str) -> Result<String> {
+    st.members.values().find(|m| m.state == "leased" && m.lease.as_ref().is_some_and(|l|
+        l.held && !l.allocation.is_empty() && l.allocation == handle &&
+        l.holder_pid == Some(std::process::id()) && holder_alive(l)))
+        .map(|m| m.id.clone()).context("stale phone handle or different MCP session")
+}
+
+pub fn handle_pool(handle: &str) -> Result<&str> {
+    let pool = handle.strip_prefix("@lease:").and_then(|s| s.split_once(':')).context("invalid phone handle")?.0;
+    check_name(pool)?;
+    Ok(pool)
+}
+
+/// Take back the matching hold on every scoped use, even during a burst. A waiter
+/// may have taken its room since the previous call.
+pub fn resolve_handle(handle: &str) -> Result<PathBuf> {
+    let pool = handle_pool(handle)?;
+    with_state(pool, |st| {
+        let dir = var_dir(&allocation(st, handle)?);
+        anyhow::ensure!(queue::touch(&dir, std::process::id() as i64)?, "stale phone handle");
+        Ok(dir)
+    })
+}
+
 fn member_of(st: &State, phone: &str) -> Result<String> {
+    if phone.starts_with("@lease:") {
+        return allocation(st, phone);
+    }
     // a name devices share: this pool's member of that name (#454), else an error naming them
     let shared = instance::ambiguous(phone).map(|dirs| dirs.into_iter().find(|d| st.members.contains_key(&*d.file_name().unwrap_or_default().to_string_lossy())));
     let inst = match shared {

@@ -28,8 +28,44 @@ pub fn took(dir: &Path) {
     MINE.lock().unwrap().insert(real(dir), (Instant::now(), false));
 }
 
-pub fn gave(dir: &Path) {
+/// Pool release already returned the queue hold. Don't release a subsequent hold
+/// acquired by this process while returning the answer.
+pub fn forgot(dir: &Path) {
     MINE.lock().unwrap().remove(&real(dir));
+}
+
+pub fn scoped(name: &str, a: &serde_json::Value) -> anyhow::Result<Option<serde_json::Value>> {
+    let field = if name == "phone_take" { "renew" } else if a.get("phone").is_some() { "phone" } else { "device" };
+    let Some(handle) = a[field].as_str().filter(|h| h.starts_with("@lease:")) else {
+        anyhow::ensure!(!a["device"].as_str().is_some_and(|h| h.starts_with("@lease:")), "give only one phone selector");
+        return Ok(None);
+    };
+    anyhow::ensure!(a.get("phone").is_none() || a.get("device").is_none(), "give only one phone selector");
+    let mut args = a.clone();
+    if matches!(name, "phone_take" | "phone_release") {
+        let pool = x86sim_core::pool::handle_pool(handle)?;
+        anyhow::ensure!(a["pool"].as_str().is_none_or(|p| p.is_empty() || p == pool), "phone handle belongs to another pool");
+        args["pool"] = pool.into();
+        args[if name == "phone_take" { "renew" } else { "phone" }] = handle.into();
+    } else {
+        let dir = x86sim_core::pool::resolve_handle(handle)?;
+        args["phone"] = dir.to_string_lossy().into_owned().into();
+        if name == "batch" {
+            for step in args["steps"].as_array_mut().into_iter().flatten() {
+                if step.get("phone").is_none() && step.get("device").is_none() {
+                    step["phone"] = handle.into();
+                }
+            }
+        }
+    }
+    if field == "device" {
+        args.as_object_mut().unwrap().remove("device");
+    }
+    Ok(Some(args))
+}
+
+pub fn gave(dir: &Path) {
+    forgot(dir);
     let _ = queue::release(dir, Some(me()));
 }
 

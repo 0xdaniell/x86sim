@@ -1864,6 +1864,7 @@ One that waits, as `x86sim limits` shows it
 | `needs` | [string] | optional | the features asked for (--needs), all on |
 | `path` | string | always |  |
 | `phone` | string | always | the phone's name (as x86sim / MCP tools take it) |
+| `phone_handle` | string | optional | Only with MCP phone_take scoped=true. Pass as phone or renew in the same session. |
 | `reset` | string | always |  |
 | `schema` | 1 | always | the layout version of this JSON |
 | `ttl_ms` | integer | always |  |
