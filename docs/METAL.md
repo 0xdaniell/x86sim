@@ -196,11 +196,11 @@ Each device has a GPU setting, applied at its next start: `auto` (mtlvk's own pi
 metal2vulkan-runtime's floor: a discrete GPU, else an integrated one, else the first, a CPU device last; the floor
 reads only what a device reports, so a device whose creation fails (`vkCreateDevice`) gives way to the next one in that
 order (issue #362: Dozen listed an RX 6750 XT above the floor that it could not create, and the phone drew in software
-without Metal); where the loader finds no usable device, or none of them could be created, and the host has no lavapipe
-of its own, mtlvk runs again with the one that comes with x86Sim and takes it, as Apple's simulator always gives apps a
+without Metal); where the loader finds no usable device, or none of them could be created, mtlvk
+runs again with vrooom, the CPU driver that comes with x86Sim, and takes it, as Apple's simulator always gives apps a
 Metal device. A GPU named in the setting is never swapped for another: when it cannot be created, mtlvk fails and the
-boot's log says so), `cpu` (a software Vulkan device,
-lavapipe: no GPU at all, slow) or one GPU. Set it with `x86sim gpu [PHONE] set
+boot's log says so), `cpu` (vrooom, a software
+Vulkan device: no GPU at all, slow) or one GPU. Set it with `x86sim gpu [PHONE] set
 auto|cpu|NAME|ID`, MCP `sim_gpu`, or the device page's GPU section in the hub; `x86sim gpu [PHONE] list` shows the host's GPUs
 and the one a running device renders on.
 
@@ -218,7 +218,7 @@ and the one a running device renders on.
   `MTLVK_DEVICE_ID`. `MTLVK_DEVICE_ID=<id>|cpu|auto` in the boot's environment wins over the setting; in `x86sim.env` it is a
   host-wide default for devices left on auto. `MTLVK_DEVICE=<n>` (the n-th device in the loader's order) applies when
   none of them names a GPU. A choice that is not
-  there (`cpu` on a host without lavapipe, a GPU taken out) falls back to mtlvk's own pick; the boot's log names the
+  there (`cpu` in a checkout without vrooom, a GPU taken out) falls back to mtlvk's own pick; the boot's log names the
   device used and warns when `cpu` got a GPU.
 - **One mtlvk per GPU choice**: the boot derives a key from the choice (`boot::mtlvk::key`: none for auto, `-cpu`,
   `-i<n>` for an index, else `-` and the first 8 hex digits of the UUID) and runs that choice's mtlvk at
@@ -243,38 +243,20 @@ and the one a running device renders on.
   device on it. `x86sim stop` and the other launcher stops then end every unused helper of every device, whatever its
   age, and mtlvk's own `MTLVK_IDLE_EXIT` is the last resort. Helpers are ended by pid and start time. Stopping a
   device starts no mtlvk.
-- **lavapipe for `cpu`**: x86Sim comes with its own lavapipe, so `cpu` is a choice on every computer: one with no GPU,
-  one with no Vulkan driver or loader installed, or one whose user wants a device off the GPU. `build/lavapipe.sh`
-  builds it from Mesa's pinned source release (26.2.8, sha256 checked) with only llvmpipe and lavapipe, no window
-  system, and LLVM 23 from apt.llvm.org linked in statically: `libvulkan_lvp.so` (about 77 MB, 18 MB compressed)
-  needs only libc, libm, zlib, zstd, libudev and libdrm, and a copy of `libdrm.so.2` and of the Vulkan loader
-  (`libvulkan.so.1`) sit beside it. One source change: lavapipe offers `VK_KHR_swapchain` only when a window system
-  is built in, and the runtime's floor asks for the extension, so the script turns it on for Mesa's headless
-  surfaces. The result is in `linux/mtlvk/target/lavapipe` (`make lavapipe` in a checkout, which needs an LLVM
-  with static libraries; an AppImage's payload has it at the same path), where mtlvk looks beside its own binary.
-  Which lavapipe `cpu` uses (`gpus.rs` `lavapipe_icd`): `MTLVK_LAVAPIPE_ICD=<lvp_icd.json>`, else
-  `~/.local/share/x86sim/lavapipe/lvp_icd.json` (a user's own), else ours, added to the loader's search with
-  `VK_ADD_DRIVER_FILES`, else the distribution's, which the loader finds itself. It is added only for `--list-gpus`
-  and for `cpu`: `auto` and a named GPU do not load it, except that when the distribution has a lavapipe too, ours
-  takes its place for every choice (`prefer_own_lavapipe`): its manifest is `x86sim_lvp_icd.json`, so
-  `VK_LOADER_DRIVERS_DISABLE=lvp_icd*` leaves the distribution's out and the CPU is listed once (loaders before 1.3.234
-  ignore that and list it twice). The distribution's may be built with LLVM 20 (Ubuntu 24.04's is), which compiles
-  some half-float shaders wrong: SwiftUI's path fills drew nothing in one winding direction (x86sim#905,
-  llvm/llvm-project#152913, fixed in LLVM 21.1). Ours is built with a newer LLVM, `build/lavapipe.sh` refuses LLVM 20
-  and older, and `build/lavapipe-check.c` runs that shader on every build before it is kept. On a
-  computer without a Vulkan loader, mtlvk first loads the copy beside our lavapipe, so the runtime's own
-  `dlopen("libvulkan.so.1")` finds it loaded. Checked in a container with no Vulkan and no DRM libraries
-  (`mtlvk --list-gpus` lists llvmpipe as usable) and with an iPhone 17 Pro booted on it to its home screen and
-  Settings.
-- **vrooom, a second CPU driver**: `x86sim gpu [PHONE] set vrooom` renders on
-  [Google's vrooom](https://github.com/google/vrooom) (Rust, shaders compiled by Cranelift) instead of lavapipe. It is
-  newer and less tested, so neither `auto` nor `cpu` ever takes it; the setting stores its id like a GPU's.
-  `build/vrooom.sh` (`make vrooom`; an AppImage's payload has it) builds a pinned commit of
+- **vrooom for `cpu`**: x86Sim comes with its own CPU Vulkan driver, so `cpu` is a choice on every computer: one with no
+  GPU, one with no Vulkan driver or loader installed, or one whose user wants a device off the GPU. It is
+  [Google's vrooom](https://github.com/google/vrooom) (Rust, shaders compiled by Cranelift). `build/vrooom.sh`
+  (`make vrooom`; an AppImage's payload has it) builds a pinned commit of
   [our fork](https://github.com/x86sim/vrooom), which holds what iOS's shaders need to run fast, without its window
   systems: one 16 MB library that needs libc, libm and libgcc_s, and no LLVM to build, in
-  `linux/mtlvk/target/vrooom`. mtlvk gives it at most 8 threads (`VROOOM_THREADS` in the environment wins): on a
-  Core Ultra 7 155U 13 threads cost a core more and drew no more frames. There, scrolling Settings for 8 s drew 120-124
-  frames on it and 94-102 on lavapipe, for about 280 and 257 ms of CPU time a frame.
+  `linux/mtlvk/target/vrooom`, where mtlvk looks beside its own binary (`gpus.rs` `vrooom`). mtlvk adds it to the
+  loader's search with `VK_ADD_DRIVER_FILES` only for `--list-gpus`, for `cpu`, and for an `auto` that found no GPU, and
+  gives it at most 8 threads (`VROOOM_THREADS` in the environment wins): on a Core Ultra 7 155U 13 threads cost a core
+  more and drew no more frames. On a computer without a Vulkan loader, mtlvk first loads the copy beside it
+  (`libvulkan.so.1`), so the runtime's own `dlopen("libvulkan.so.1")` finds it loaded.
+- **No other CPU driver**: Mesa's lavapipe, which `cpu` was until December 2026, no longer comes with x86Sim, and a
+  distribution's is neither listed nor taken: it is left out of the loader's search
+  (`VK_LOADER_DRIVERS_DISABLE=lvp_icd*`).
 
 ## How buffers reach the GPU
 

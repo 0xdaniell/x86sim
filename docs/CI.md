@@ -20,7 +20,7 @@ Tests run on simulators, which are lighter and support XCTest. [Retail devices](
 | **inotify** | `fs.inotify.max_user_instances` of 70 per device or more; the kernel's default, 128, is too low for two booting at once ([LIMITS.md](reference/LIMITS.md#many-devices-on-one-host)) |
 | **CPU** | any x86-64 with SSE4.1, POPCNT and CX16; boots and the first pre-translation take longer on 2-4 cores |
 | **KVM** | not needed: x86Sim translates, it does not virtualize |
-| **GPU** | not needed: without one, Metal draws through lavapipe on the CPU (slower, the same pictures) |
+| **GPU** | not needed: without one, Metal draws through vrooom on the CPU (slower, the same pictures) |
 | **User namespaces** | Darling runs without root in an unprivileged user namespace. Ubuntu 24.04+ blocks them through AppArmor; the setup step allows them with one `sysctl` when passwordless sudo is there (GitHub's runners). In a container without them Darling uses its nonroot mode |
 | **systemd user session** | optional. With one, each device gets a systemd scope with caps (memory, disk IO, CPU weight); without one (most CI containers, GitHub's hosted runners) devices run uncapped and the host-wide boot checks still apply |
 | **Network** | the first run downloads the runtime from Apple (about 8 GB) and the AppImage from GitHub |

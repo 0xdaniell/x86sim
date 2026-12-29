@@ -1,8 +1,7 @@
 //! The GPU a device renders on (BootSettings::gpu, per device; applies at the next start).
 //!
-//! The setting: "auto" (mtlvk's own pick: a discrete GPU, else an integrated one), "cpu" (a software Vulkan device,
-//! lavapipe: everything on the CPU, no GPU at all), or a device's id as `mtlvk --list-gpus` gives it (a GPU's, or that
-//! of vrooom, the other software device):
+//! The setting: "auto" (mtlvk's own pick: a discrete GPU, else an integrated one), "cpu" (vrooom, a software
+//! Vulkan device: everything on the CPU, no GPU at all), or a GPU's id as `mtlvk --list-gpus` gives it:
 //! "<deviceUUID>,<vendor>:<device>" (the UUID stays the same across reboots and driver updates; vendor:device takes
 //! over when it changed, e.g. a card moved to another slot). The loader's index is never stored: its order can change.
 //!
@@ -42,24 +41,16 @@ pub struct Gpu {
     pub missing: Vec<String>,
 }
 
-/// vrooom's vendor:device (linux/mtlvk/src/gpus.rs `VROOOM`)
-const VROOOM: &str = "1ae0:56520001";
-
-/// Whether the setting "cpu" means this device: a software one, but not vrooom, which its id names
-fn is_cpu(kind: &str, pci: &str) -> bool {
-    kind == "cpu" && pci != VROOOM
-}
-
 impl Gpu {
     /// Whether the setting "cpu" means it
     pub fn is_cpu(&self) -> bool {
-        is_cpu(&self.kind, &self.pci)
+        self.kind == "cpu"
     }
     /// The setting that names it
     pub fn setting(&self) -> String {
         if self.is_cpu() { "cpu".into() } else { self.id.clone() }
     }
-    /// "NVIDIA GeForce RTX 5090 · discrete"; a CPU device as "CPU (llvmpipe)"
+    /// "NVIDIA GeForce RTX 5090 · discrete"; a CPU device as "CPU (vrooom)"
     pub fn label(&self) -> String {
         label(&self.name, &self.kind)
     }
@@ -91,13 +82,13 @@ pub struct GpuInfo {
     pub needs_restart: bool,
     /// the host's Vulkan devices
     pub gpus: Vec<Gpu>,
-    /// why `cpu` is not among them (no CPU Vulkan device, lavapipe) and how to get it; absent when it is there
+    /// why `cpu` is not among them (no CPU Vulkan device, vrooom) and how to get it; absent when it is there
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_missing: Option<String>,
 }
 
 /// Why `cpu` is not offered, and how to get it
-pub const NO_CPU_DEVICE: &str = "no CPU Vulkan device (lavapipe), so cpu is not offered: install your distribution's (Arch: vulkan-swrast; Debian / Ubuntu / Fedora: mesa-vulkan-drivers; mtlvk uses it when it is there), or in a checkout build x86Sim's own with build/lavapipe.sh (it links LLVM statically: it needs an llvm-config whose LLVM has static libraries, which Arch's llvm package does not have; there run it in the release container, build/release/docker-build.sh); release AppImages carry it";
+pub const NO_CPU_DEVICE: &str = "no CPU Vulkan device (vrooom), so cpu is not offered: in a checkout build it with build/vrooom.sh (make vrooom); release AppImages carry it";
 
 fn cpu_missing(gpus: &[Gpu]) -> Option<String> {
     (!gpus.iter().any(|g| g.usable && g.is_cpu())).then(|| NO_CPU_DEVICE.to_string())
@@ -126,16 +117,13 @@ pub fn info(phone: Option<&crate::instance::Instance>, changed: bool) -> Result<
 }
 
 /// "AMD Ryzen 7 9800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)" -> "AMD Radeon (RADV RAPHAEL_MENDOCINO)",
-/// "llvmpipe (LLVM 23.1.3, 256 bits)" -> "llvmpipe", "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)" -> "vrooom":
+/// "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)" -> "vrooom":
 /// RADV names an APU's GPU after the CPU
 pub fn short_name(n: &str) -> String {
     if let Some(i) = n.find("(RADV ") {
         if !n.to_lowercase().contains("radeon") {
             return format!("AMD Radeon {}", &n[i..]);
         }
-    }
-    if n.starts_with("llvmpipe") {
-        return "llvmpipe".into();
     }
     if n.starts_with("VROOOM") {
         return "vrooom".into();
@@ -173,7 +161,7 @@ pub fn compact(name: &str, kind: &str) -> String {
 impl HelperGpu {
     /// The setting that names it
     pub fn setting(&self) -> String {
-        if is_cpu(&self.kind, &self.pci) { "cpu".into() } else { self.id.clone() }
+        if self.kind == "cpu" { "cpu".into() } else { self.id.clone() }
     }
     pub fn compact(&self) -> String {
         compact(&self.name, &self.kind)
@@ -233,18 +221,18 @@ pub fn serves(helper: Option<&HelperGpu>, want: &str, l: Option<&[Gpu]>) -> bool
     let Some(h) = helper else { return want == "auto" };
     match l.and_then(|l| resolve(want, l)) {
         Some(g) => g.uuid == h.uuid,
-        None => h.want == want || (want == "cpu" && is_cpu(&h.kind, &h.pci)),
+        None => h.want == want || (want == "cpu" && h.kind == "cpu"),
     }
 }
 
 /// A setting from what a person typed: auto, cpu, an index of the list, an id or UUID, or part of a name ("nvidia",
-/// "amd", "5090", "radeon", "vrooom")
+/// "amd", "5090", "radeon")
 pub fn parse(input: &str, l: &[Gpu]) -> Result<String> {
     let s = input.trim();
     let lc = s.to_lowercase();
     match lc.as_str() {
         "auto" | "default" => return Ok("auto".into()),
-        "cpu" | "none" | "no-gpu" | "nogpu" | "lavapipe" | "llvmpipe" | "software" => {
+        "cpu" | "none" | "no-gpu" | "nogpu" | "vrooom" | "software" => {
             if !l.iter().any(|g| g.usable && g.is_cpu()) {
                 bail!("{NO_CPU_DEVICE}");
             }
@@ -280,7 +268,7 @@ fn vendor(g: &Gpu) -> &'static str {
     }
 }
 
-/// What the setting means, for a picker or a list: "Auto", "CPU (llvmpipe)", "NVIDIA GeForce RTX 5090 · discrete",
+/// What the setting means, for a picker or a list: "Auto", "CPU (vrooom)", "NVIDIA GeForce RTX 5090 · discrete",
 /// or the stored id when the GPU is not there now
 pub fn setting_label(want: &str, l: &[Gpu]) -> String {
     match want {
@@ -295,13 +283,12 @@ pub fn setting_label(want: &str, l: &[Gpu]) -> String {
     }
 }
 
-/// The choices a picker offers: (setting, label) — Auto, every usable GPU, then the CPU devices, `cpu` first
+/// The choices a picker offers: (setting, label) — Auto, every usable GPU, then the CPU
 pub fn choices(l: &[Gpu]) -> Vec<(String, String)> {
     let auto = l.iter().find(|g| g.auto).map(|g| format!("Auto ({})", short_name(&g.name))).unwrap_or_else(|| "Auto".into());
     let mut v = vec![("auto".to_string(), auto)];
     v.extend(l.iter().filter(|g| g.usable && g.kind != "cpu").map(|g| (g.id.clone(), g.label())));
     v.extend(l.iter().find(|g| g.usable && g.is_cpu()).map(|g| (g.setting(), g.label())));
-    v.extend(l.iter().filter(|g| g.usable && g.pci == VROOOM).map(|g| (g.setting(), g.label())));
     v
 }
 
@@ -444,7 +431,7 @@ mod tests {
         vec![
             g(0, "db9f2c19-5281-1700-f6e4-7ed08fa734f0,10de:2b85", "NVIDIA GeForce RTX 5090", "discrete", true),
             g(1, "00000000-7a00-0000-0000-000000000000,1002:13c0", "AMD Ryzen 7 9800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)", "integrated", false),
-            g(2, "6d657361-3236-2e32-2e35-2d6172636800,10005:0000", "llvmpipe (LLVM 23.1.3, 256 bits)", "cpu", false),
+            g(2, "56524f4f-4f4d-2d44-4556-2d3030303031,1ae0:56520001", "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)", "cpu", false),
         ]
     }
     #[test]
@@ -463,33 +450,14 @@ mod tests {
         assert_eq!(resolve("auto", &l).unwrap().index, 0);
         assert_eq!(resolve("ffffffff-0000-0000-0000-000000000000,1002:13c0", &l).unwrap().index, 1);
         assert_eq!(l[1].label(), "AMD Radeon (RADV RAPHAEL_MENDOCINO) · integrated");
-        assert_eq!(l[2].label(), "CPU (llvmpipe)");
+        assert_eq!(l[2].label(), "CPU (vrooom)");
+        // a setting from when vrooom was stored by its id
+        assert_eq!(parse("vrooom", &l).unwrap(), "cpu");
+        assert_eq!((resolve(&l[2].id, &l).unwrap().index, setting_label(&l[2].id, &l)), (2, "CPU (vrooom)".into()));
         assert_eq!(setting_label(&l[1].id, &l), l[1].label());
         assert_eq!(choices(&l).len(), 4);
         assert_eq!(compact(&l[0].name, "discrete"), "RTX 5090");
         assert_eq!(compact(&l[1].name, "integrated"), "Radeon");
-    }
-    /// vrooom beside lavapipe, listed first: "cpu" stays lavapipe
-    #[test]
-    fn two_cpu_devices() {
-        let mut l = l();
-        let vrooom = "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)";
-        l.insert(2, Gpu { index: 3, id: format!("56524f4f-4f4d-2d44-4556-2d3030303031,{VROOOM}"), uuid: "56524f4f-4f4d-2d44-4556-2d3030303031".into(), pci: VROOOM.into(), name: vrooom.into(), ..l[2].clone() });
-        let id = l[2].id.clone();
-        assert_eq!(parse("cpu", &l).unwrap(), "cpu");
-        assert_eq!(parse("lavapipe", &l).unwrap(), "cpu");
-        assert_eq!(parse("vrooom", &l).unwrap(), id);
-        assert_eq!(resolve("cpu", &l).unwrap().index, 2);
-        assert_eq!(resolve(&id, &l).unwrap().index, 3);
-        assert_eq!(setting_label(&id, &l), "CPU (vrooom)");
-        let c: Vec<String> = choices(&l).into_iter().map(|c| c.1).collect();
-        assert_eq!(c[3..], ["CPU (llvmpipe)", "CPU (vrooom)"]);
-        let helper = HelperGpu { want: id.clone(), id: id.clone(), uuid: l[2].uuid.clone(), pci: VROOOM.into(), kind: "cpu".into(), ..Default::default() };
-        assert!(serves(Some(&helper), &id, Some(&l)) && !serves(Some(&helper), "cpu", Some(&l)));
-        assert!(!serves(Some(&helper), "cpu", None));
-        assert_eq!(helper.setting(), id);
-        l.remove(3);
-        assert!(parse("cpu", &l).is_err());
     }
     #[test]
     fn sharing() {

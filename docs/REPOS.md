@@ -83,7 +83,7 @@ takes the guest's Metal driver from an iDroid release. When either moves, sync t
 (`x86sim-<date>` for what we build, `idroid-<version>` for the release's).
 
 Two forks are not submodules. **`vrooom`** (`git@github.com:x86sim/vrooom.git`, default branch `x86sim`; upstream
-`https://github.com/google/vrooom.git`, `main`) is the CPU Vulkan driver behind the GPU setting `vrooom`
+`https://github.com/google/vrooom.git`, `main`) is the CPU Vulkan driver behind the GPU setting `cpu`
 ([METAL.md](METAL.md#gpu-selection)): `build/vrooom.sh` fetches the commit it pins, so a change there takes effect here
 when `VROOOM_COMMIT` moves. The other is **`mesa`** (`git@github.com:x86sim/mesa.git`, default branch `x86sim`), Mesa's
 Dozen driver (Vulkan on Direct3D 12, `src/microsoft/vulkan`), the only GPU Vulkan driver under WSL 2 (#362). Mesa's

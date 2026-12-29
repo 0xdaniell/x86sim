@@ -172,10 +172,8 @@ A model can be created only on a runtime that takes it (the runtime's own profil
 
 ### GPU per device
 
-Each device renders on its own GPU setting: `auto` (a discrete GPU first), one GPU, or `cpu` (lavapipe, Mesa's CPU
-Vulkan driver: no GPU is used). `cpu` is always there: x86Sim comes with its own lavapipe and needs no driver installed.
-`vrooom` is a second CPU driver, often faster at drawing the screen than lavapipe but newer and less tested; try it with
-`x86sim gpu [PHONE] set vrooom`, and go back with `set cpu` or `set auto`.
+Each device renders on its own GPU setting: `auto` (a discrete GPU first), one GPU, or `cpu` (vrooom, a Vulkan
+driver that draws on the CPU: no GPU is used). `cpu` is always there: vrooom comes with x86Sim and needs no driver installed.
 `x86sim gpu [PHONE] list` shows the host's GPUs, the setting and the GPU a running device uses; `x86sim gpu [PHONE]
 set auto|cpu|NAME|ID` changes it for the next start, however the device is started (the hub: the device's GPU fold;
 MCP `sim_gpu`). Devices on the same GPU share one GPU helper process (mtlvk). On an AMD GPU, give your user read-write access to `/dev/udmabuf`
@@ -625,7 +623,7 @@ x86Sim runs on Windows inside WSL 2, as on any other Linux. Two things differ:
   `http://127.0.0.1:7380` in Windows (WSL 2 passes localhost through).
 - **The GPU needs x86Sim's build of Mesa's Dozen.** WSL 2's only GPU Vulkan driver is Dozen (Vulkan on Windows'
   Direct3D 12). Distributions' Mesa leaves it out, and upstream Dozen lacks features x86Sim's GPU helper needs, so
-  out of the box devices render on the CPU with the lavapipe that comes with x86Sim (`auto` picks it by itself).
+  out of the box devices render on the CPU with the vrooom that comes with x86Sim (`auto` picks it by itself).
   For the GPU, build the Vulkan driver from the `x86sim` branch of `x86sim/mesa` and export the variables the `mesa`
   fork's notes in [REPOS.md](../REPOS.md) show (`VK_ADD_DRIVER_FILES`, `dzn_enable_8bit_loads_stores=true`) before
   starting the hub or a device; `auto` then picks Dozen. `x86sim gpu floor` lists what each Vulkan device lacks. On

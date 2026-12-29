@@ -48,14 +48,10 @@ usr/share/x86sim/
                                reims-vgpu-compile, libreims_vgpu.so, guest reims-graphics.bundle per platform:
                                reims-vgpu GPL-2.0+/LGPL-3.0+), bin/guest/ + bin/guest-mac/ (iDroid guest daemons &
                                iDroidAudio.driver, pinned from iDroid's release APK; ~16 MB total for retail)
-  payload/linux/mtlvk/target/lavapipe/
-                               lavapipe for a device's GPU setting "cpu" (build/lavapipe.sh: Mesa 26.2.8 from source,
-                               sha256 pinned, LLVM 23 from apt.llvm.org linked in; MIT + Apache-2.0 with LLVM
-                               exceptions, its LICENSE), with libdrm.so.2 and the Vulkan loader beside it. About 76
-                               MiB unpacked, 18 MiB of the AppImage ([METAL.md](METAL.md#gpu-selection))
   payload/linux/mtlvk/target/vrooom/
-                               vrooom, the other CPU driver (build/vrooom.sh: a pinned commit of our fork; Apache-2.0,
-                               its LICENSE lists the crates linked in). About 16 MiB unpacked
+                               vrooom for a device's GPU setting "cpu" (build/vrooom.sh: a pinned commit of our fork;
+                               Apache-2.0, its LICENSE lists the crates linked in), with the Vulkan loader beside it.
+                               About 16 MiB unpacked ([METAL.md](METAL.md#gpu-selection))
   webinspector/                WebKit's Web Inspector frontend for `x86sim inspect` (build/webinspector.sh: the
                                WebInspectorUI files of Arch's webkit2gtk-4.1 2.54.3-1 package, sha256 pinned; BSD-2 + MIT,
                                its LICENSE); AppRun copies it to <app>/webinspector. 227 files, 6.3 MiB unpacked,
@@ -65,8 +61,7 @@ usr/share/x86sim/
   darling-nonroot.sh           the no-root, no-namespace Darling wrapper (nonroot mode)
   licenses/                    Darling (GPL-3 / APSL parts), dynarmic (0BSD), metal2vulkan (GPL-2+/LGPL-3+), iDroid
                                (GPL-3.0-or-later), reims-vgpu (GPL-2+/LGPL-3+), SDL3 (Zlib), astcenc (Apache-2),
-                               lzfse (BSD-3), omarchy-apple-dev (MIT), webinspector (BSD-2 + MIT), lavapipe (MIT +
-                               Apache-2.0 with LLVM exceptions), vrooom (Apache-2.0), dsc-builder (APSL-2.0/GPL-3+),
+                               lzfse (BSD-3), omarchy-apple-dev (MIT), webinspector (BSD-2 + MIT), vrooom (Apache-2.0), dsc-builder (APSL-2.0/GPL-3+),
                                x86Sim's own (GPL-3); NOTICE lists them all
 ```
 
@@ -273,7 +268,7 @@ for the result and any phones to restart.
 - `build/release/deps-ubuntu.sh`: packages on Ubuntu 24.04 + clang 23 from apt.llvm.org (+ `/usr/include/asm` link:
   Darling's fseventsd includes `<linux/types.h>` without Debian's multiarch dir).
 - `build/release/build.sh`: Darling (prefix `/opt/x86sim/darling`, `DESTDIR`), arm64jit, arm64host, mtlvk, launcher,
-  retail (`ikernel`, `fwprep`, `gpu-host` / `reims-vgpu`, guest helpers), lavapipe, vrooom, dscbuilder; reads the
+  retail (`ikernel`, `fwprep`, `gpu-host` / `reims-vgpu`, guest helpers), vrooom, dscbuilder; reads the
   checkout only, writes `build/release/out` (gitignored). `CCACHE=1` uses ccache (hits only when the checkout
   and OUT paths are the same as the cached build's: Darling's compile lines carry both). Reproducible Darling:
   `ZERO_AR_DATE=1` (ld64's N_OSO object timestamps) and `SOURCE_DATE_EPOCH` = Darling's commit time (`__DATE__`), so
@@ -285,7 +280,7 @@ for the result and any phones to restart.
 - `build/release/docker-build.sh`: the same in an `ubuntu:24.04` container with the checkout mounted read-only (local
   check of the CI build).
 - `.github/workflows/build.yml` (reusable): builds only what changed. `build/release/ci.sh keys` gives each component
-  (Darling + arm64host, arm64jit, mtlvk, launcher, retail, lavapipe, vrooom, dscbuilder) a cache key from the git
+  (Darling + arm64host, arm64jit, mtlvk, launcher, retail, vrooom, dscbuilder) a cache key from the git
   objects of its inputs (its dirs, its submodule's commit, the build scripts, files it compiles in); a component whose
   key is cached is restored (`ci.sh stage`; Darling's setuid/sticky modes are reapplied, the cache's tar drops them),
   the others are built and cached (`ci.sh collect`, which also keeps their submodules' licenses for appimage.sh). Free
@@ -317,7 +312,7 @@ Fedora 39+, Arch/derivatives; not Ubuntu 22.04 / Debian 12. The simulator-side b
 Darling: GPL-3.0 with APSL-2.0 / BSD parts (Apple's open-source releases) — source is our public fork; the release
 notes should point at the exact submodule commits (GPL offer). iDroid (`ikernel`, `fwprep`, `idroid-installd` and guest
 daemons) GPL-3.0-or-later, reims-vgpu GPL-2.0+/LGPL-3.0+ (dual), SDL3 Zlib, dynarmic 0BSD, metal2vulkan
-GPL-2.0+/LGPL-3.0+ (dual), lavapipe MIT + Apache-2.0 WITH LLVM-exception, vrooom Apache-2.0, x86sim-dsc-builder
+GPL-2.0+/LGPL-3.0+ (dual), vrooom Apache-2.0, x86sim-dsc-builder
 APSL-2.0 + GPL-3.0-or-later, astc-encoder Apache-2.0, lzfse BSD-3, ipsw MIT, 7-Zip LGPL-2.1 + unRAR restriction
 (redistribution fine), rcodesign MPL-2.0, Web Inspector frontend BSD-2 (WebKit's WebInspectorUI; bundled CodeMirror
 MIT, Esprima BSD-2, three.js MIT, CSS documentation MIT: licenses/webinspector-LICENSE). Only the frontend's files

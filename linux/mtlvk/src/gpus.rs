@@ -4,9 +4,8 @@
 //! A GPU is named by its Vulkan deviceUUID, which the spec keeps the same across processes, reboots and driver
 //! versions, with its PCI vendor:device as a fallback (RADV derives its UUID from the PCI address, so a card moved to
 //! another slot gets a new one): MTLVK_DEVICE_ID="<uuid>,<vendor>:<device>" takes the first that matches. "cpu" is a
-//! software device (lavapipe: everything on the CPU, no GPU at all), "auto" (or unset) mtlvk's own pick. vrooom, the
-//! other software device that comes with x86Sim, is taken only when its id names it. The loader's order, which
-//! MTLVK_DEVICE=<n> indexes, can change between boots.
+//! software device that comes with x86Sim (vrooom: everything on the CPU, no GPU at all), "auto" (or unset) mtlvk's own
+//! pick. The loader's order, which MTLVK_DEVICE=<n> indexes, can change between boots.
 
 use metal2vulkan_runtime::PhysicalDevice;
 use std::io::Write;
@@ -26,16 +25,12 @@ pub struct Gpu {
     pub missing: Vec<String>,
 }
 
-/// vrooom's vendor:device
+/// vrooom's vendor:device. It is the one software device: another (a distribution's lavapipe) is not listed or taken
 const VROOOM: &str = "1ae0:56520001";
 
 impl Gpu {
     pub fn pci(&self) -> String {
         format!("{:04x}:{:04x}", self.vendor_id, self.device_id)
-    }
-    /// Never auto's pick nor what "cpu" means: newer and less tested than lavapipe
-    fn only_by_name(&self) -> bool {
-        self.pci() == VROOOM
     }
     /// The setting's form: the UUID, then vendor:device
     pub fn id(&self) -> String {
@@ -91,54 +86,16 @@ pub fn want() -> String {
     }
 }
 
-/// A software driver that comes with x86Sim, by its manifest: "lavapipe/x86sim_lvp_icd.json" (build/lavapipe.sh: Mesa's CPU
-/// Vulkan driver with LLVM linked in, and a copy of the Vulkan loader) or "vrooom/vrooom_icd.json" (build/vrooom.sh),
-/// under `<mtlvk's dir>/..`, which is linux/mtlvk/target in a checkout and in an AppImage's payload
-fn bundled(manifest: &str) -> Option<std::path::PathBuf> {
+/// A file of the vrooom that comes with x86Sim (build/vrooom.sh: Google's CPU Vulkan driver, and a copy of the Vulkan
+/// loader), under `<mtlvk's dir>/../vrooom`, which is linux/mtlvk/target in a checkout and in an AppImage's payload
+fn vrooom(file: &str) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.parent()?.join(manifest)).filter(|p| p.exists())
+    Some(exe.parent()?.parent()?.join("vrooom").join(file)).filter(|p| p.exists()).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// $XDG_DATA_HOME, else ~/.local/share
-fn data_home() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")))
-}
-
-/// Whether a lavapipe is installed where the Vulkan loader looks by itself (the distribution's package)
-fn system_lavapipe() -> bool {
-    let mut dirs: Vec<std::path::PathBuf> = ["/usr/share/vulkan/icd.d", "/usr/local/share/vulkan/icd.d", "/etc/vulkan/icd.d"].iter().map(Into::into).collect();
-    if let Some(d) = data_home() {
-        dirs.push(d.join("vulkan/icd.d"));
-    }
-    dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("lvp_icd"))
-}
-
-/// The manifest of the lavapipe that comes with x86Sim. Its name is not the distribution's (lvp_icd.json,
-/// lvp_icd.x86_64.json), so the loader can be told to leave theirs out by name and keep ours
-const OWN_LAVAPIPE: &str = "x86sim_lvp_icd.json";
-
-/// A software Vulkan driver's manifest to add to the loader's search: MTLVK_LAVAPIPE_ICD, else
-/// $XDG_DATA_HOME/x86sim/lavapipe/lvp_icd.json (a user's own unpacked lavapipe), else the one that comes with x86Sim,
-/// also when the distribution has one (`prefer_own_lavapipe`)
-fn lavapipe_icd() -> Option<String> {
-    if let Some(p) = std::env::var_os("MTLVK_LAVAPIPE_ICD").filter(|p| !p.is_empty()) {
-        return Some(p.to_string_lossy().into_owned());
-    }
-    if let Some(p) = data_home().map(|d| d.join("x86sim/lavapipe/lvp_icd.json")).filter(|p| p.exists()) {
-        return Some(p.to_string_lossy().into_owned());
-    }
-    bundled(&format!("lavapipe/{OWN_LAVAPIPE}")).map(|p| p.to_string_lossy().into_owned())
-}
-
-/// When ours is the lavapipe to use and the distribution has one too: the loader leaves the distribution's out
-/// (VK_LOADER_DRIVERS_DISABLE, by manifest name; loaders before 1.3.234 ignore it and list the CPU twice) and loads
-/// ours, for every choice, as it loaded theirs for every choice before. Ours is built with an LLVM that is checked
-/// against x86sim#905 (LLVM 20, which Ubuntu 24.04's Mesa uses, drew no SwiftUI path fills in one winding direction).
-fn prefer_own_lavapipe() {
-    let Some(icd) = lavapipe_icd().filter(|p| p.ends_with(OWN_LAVAPIPE)) else { return };
-    if !system_lavapipe() {
-        return;
-    }
+/// Leaves a distribution's lavapipe out of the loader's search (by manifest name; loaders before 1.3.234 ignore it and
+/// `describe` drops the device): it would only take memory in every helper
+fn leave_out_lavapipe() {
     let mut v = std::env::var("VK_LOADER_DRIVERS_DISABLE").unwrap_or_default();
     if !v.split(',').any(|p| p == "lvp_icd*") {
         if !v.is_empty() {
@@ -148,10 +105,9 @@ fn prefer_own_lavapipe() {
         // main's first steps, before any other thread starts
         std::env::set_var("VK_LOADER_DRIVERS_DISABLE", v);
     }
-    add_driver(Some(icd));
 }
 
-/// A host with no Vulkan loader at all (a server, a container): load the copy beside the bundled lavapipe, so the
+/// A host with no Vulkan loader at all (a server, a container): load the copy beside vrooom, so the
 /// runtime's own dlopen of "libvulkan.so.1" finds it loaded (glibc matches a loaded library by its soname)
 fn ensure_loader() {
     // SAFETY: dlopen of a library by name; the handle is kept for the life of the process (never closed)
@@ -159,76 +115,65 @@ fn ensure_loader() {
         if !libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL).is_null() {
             return;
         }
-        let Some(lib) = bundled("lavapipe/libvulkan.so.1") else { return };
-        let Ok(c) = std::ffi::CString::new(lib.to_string_lossy().as_bytes()) else { return };
+        let Some(lib) = vrooom("libvulkan.so.1") else { return };
+        let Ok(c) = std::ffi::CString::new(lib.as_bytes()) else { return };
         if libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL).is_null() {
-            eprintln!("mtlvk: no Vulkan loader on this computer, and {} did not load", lib.display());
+            eprintln!("mtlvk: no Vulkan loader on this computer, and {lib} did not load");
         }
     }
 }
 
-/// Before the Vulkan instance: let the loader also find a lavapipe that is not installed system-wide, and vrooom, when
-/// the list or that device is wanted (a GPU choice loads neither, but ours instead of a distribution's, as above)
+/// Before the Vulkan instance: let the loader also find vrooom, when the list or the CPU is wanted, or a GPU was looked
+/// for in vain (`auto_on_cpu`)
 pub fn prepare_loader(listing: bool) {
-    prefer_own_lavapipe();
-    let want = want();
-    let vrooom = want.to_ascii_lowercase().contains(VROOOM);
-    if !(listing || want == "cpu" || vrooom) {
+    leave_out_lavapipe();
+    let (want, icd) = (want(), vrooom("vrooom_icd.json"));
+    if !(listing || want == "cpu" || want.to_ascii_lowercase().contains(VROOOM) || icd.as_deref().is_some_and(added)) {
         return;
     }
     ensure_loader();
-    if listing || want == "cpu" {
-        add_driver(lavapipe_icd());
-    }
-    if listing || vrooom {
-        add_driver(bundled("vrooom/vrooom_icd.json").map(|p| p.to_string_lossy().into_owned()));
-    }
-    if vrooom && std::env::var_os("VROOOM_THREADS").is_none() {
+    add_driver(icd);
+    if std::env::var_os("VROOOM_THREADS").is_none() {
         // its own default is a worker per hardware thread but one: more than 8 cost CPU time and drew no more frames
         let n = std::thread::available_parallelism().map_or(1, |n| n.get());
         std::env::set_var("VROOOM_THREADS", (n - 1).clamp(1, 8).to_string());
     }
 }
 
-/// Add a driver's manifest to the loader's search
-fn add_driver(icd: Option<String>) {
-    let Some(icd) = icd else { return };
-    let mut v = std::env::var("VK_ADD_DRIVER_FILES").unwrap_or_default();
-    if !v.split(':').any(|p| p == icd) {
-        if !v.is_empty() {
-            v.push(':');
-        }
-        v.push_str(&icd);
-        // main's first steps, before any other thread starts
-        std::env::set_var("VK_ADD_DRIVER_FILES", v);
-    }
+/// Whether a driver's manifest is in the loader's added ones
+fn added(icd: &str) -> bool {
+    std::env::var("VK_ADD_DRIVER_FILES").is_ok_and(|v| v.split(':').any(|p| p == icd))
 }
 
-/// auto found no usable device and the loader was not given a lavapipe (`prepare_loader` adds one only for the list and
-/// for cpu): mtlvk runs again in the same process (exec: same pid, log and scope) with the lavapipe that comes with
-/// x86Sim in the loader's search, so auto takes the CPU device, as `mtlvk --list-gpus` (which loads it) shows auto
-/// does. Apple's simulator always gives apps a Metal device; without this a host with no Vulkan GPU driver (WSL 2
-/// without x86Sim's Dozen, a server) and no distribution lavapipe booted its phones with Metal off. Returns only when
-/// there is no such lavapipe, it was already in the search, or the exec failed.
-pub fn auto_on_cpu() {
-    let Some(icd) = lavapipe_icd() else { return };
+/// Add a driver's manifest to the loader's search
+fn add_driver(icd: Option<String>) {
+    let Some(icd) = icd.filter(|i| !added(i)) else { return };
     let mut v = std::env::var("VK_ADD_DRIVER_FILES").unwrap_or_default();
-    if v.split(':').any(|p| p == icd) {
-        return;
-    }
     if !v.is_empty() {
         v.push(':');
     }
     v.push_str(&icd);
-    let Ok(exe) = std::env::current_exe() else { return };
-    eprintln!("mtlvk: no usable Vulkan GPU for auto: the CPU device ({icd})");
-    use std::os::unix::process::CommandExt;
-    // the exe's own path, not /proc/self/exe: the process keeps its name (the launcher knows its helper by comm)
-    let e = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("VK_ADD_DRIVER_FILES", v).exec();
-    eprintln!("mtlvk: could not run again with lavapipe: {e}");
+    // main's first steps, before any other thread starts
+    std::env::set_var("VK_ADD_DRIVER_FILES", v);
 }
 
-/// Every Vulkan device, in the loader's order
+/// auto found no usable device and the loader was not given vrooom (`prepare_loader` adds it only for the list and for
+/// cpu): mtlvk runs again in the same process (exec: same pid, log and scope) with vrooom in the loader's search, so auto
+/// takes the CPU device, as `mtlvk --list-gpus` (which loads it) shows auto does. Apple's simulator always gives apps a
+/// Metal device; without this a host with no Vulkan GPU driver (WSL 2 without x86Sim's Dozen, a server) booted its phones
+/// with Metal off. Returns only when there is no vrooom, it was already in the search, or the exec failed.
+pub fn auto_on_cpu() {
+    let Some(icd) = vrooom("vrooom_icd.json").filter(|i| !added(i)) else { return };
+    eprintln!("mtlvk: no usable Vulkan GPU for auto: the CPU device ({icd})");
+    add_driver(Some(icd));
+    let Ok(exe) = std::env::current_exe() else { return };
+    use std::os::unix::process::CommandExt;
+    // the exe's own path, not /proc/self/exe: the process keeps its name (the launcher knows its helper by comm)
+    let e = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
+    eprintln!("mtlvk: could not run again with vrooom: {e}");
+}
+
+/// Every Vulkan device but another software one than vrooom, in the loader's order (`index`: its place there)
 pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gpu> {
     physical
         .iter()
@@ -266,11 +211,12 @@ pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gp
                 missing,
             }
         })
+        .filter(|g| g.kind != "cpu" || g.pci() == VROOOM)
         .collect()
 }
 
 /// mtlvk's own pick among the usable, in order: discrete GPUs, then integrated ones, then the rest, a CPU device last
-/// (in the loader's order within each), never vrooom. The floor reads only what a device reports; the next is tried
+/// (in the loader's order within each). The floor reads only what a device reports; the next is tried
 /// when creating the first fails (`main::open_device`).
 fn auto(g: &[Gpu]) -> Vec<usize> {
     let rank = |k: &str| match k {
@@ -279,7 +225,7 @@ fn auto(g: &[Gpu]) -> Vec<usize> {
         "cpu" => 3,
         _ => 2,
     };
-    let mut v: Vec<&Gpu> = g.iter().filter(|g| g.usable && !g.only_by_name()).collect();
+    let mut v: Vec<&Gpu> = g.iter().filter(|g| g.usable).collect();
     v.sort_by_key(|g| (rank(g.kind), g.index));
     v.into_iter().map(|g| g.index).collect()
 }
@@ -288,7 +234,7 @@ fn auto(g: &[Gpu]) -> Vec<usize> {
 fn named(g: &[Gpu], want: &str) -> Option<usize> {
     let ok = || g.iter().filter(|g| g.usable);
     if want == "cpu" {
-        return ok().find(|g| g.kind == "cpu" && !g.only_by_name()).map(|g| g.index);
+        return ok().find(|g| g.kind == "cpu").map(|g| g.index);
     }
     if let Some(n) = want.strip_prefix("index:") {
         // MTLVK_DEVICE=<n>: the n-th usable one, in the loader's order (as before)
@@ -446,16 +392,17 @@ mod tests {
         assert!(v == [2, 0, 1] && note.is_some());
         assert_eq!(l[2].id(), "db9f2c19-5281-1700-f6e4-7ed08fa734f0,10de:2b85");
     }
+    /// "cpu" is vrooom, and so is its id, which settings stored while "cpu" was lavapipe
     #[test]
-    fn vrooom_only_by_name() {
-        let vrooom = g(0, "cpu", "56524f4f-4f4d-2d44-4556-2d3030303031", 0x1ae0, 0x5652_0001);
+    fn cpu_is_vrooom() {
+        let vrooom = g(1, "cpu", "56524f4f-4f4d-2d44-4556-2d3030303031", 0x1ae0, 0x5652_0001);
         assert_eq!(vrooom.pci(), VROOOM);
         let id = vrooom.id();
-        let mut l = vec![vrooom, g(1, "cpu", "6d657361-3236-2e32-2e35-000000000000", 0x10005, 0)];
-        assert_eq!(pick(&l, "auto").unwrap(), (vec![1], None));
+        let mut l = vec![vrooom, g(3, "discrete", "db9f2c19-5281-1700-f6e4-7ed08fa734f0", 0x10de, 0x2b85)];
+        assert_eq!(pick(&l, "auto").unwrap(), (vec![3, 1], None));
         assert_eq!(pick(&l, "cpu").unwrap(), (vec![1], None));
-        assert_eq!(pick(&l, &id).unwrap(), (vec![0], None));
+        assert_eq!(pick(&l, &id).unwrap(), (vec![1], None));
         l.pop();
-        assert!(pick(&l, "auto").is_none() && pick(&l, "cpu").is_none());
+        assert_eq!(pick(&l, "auto").unwrap(), (vec![1], None));
     }
 }

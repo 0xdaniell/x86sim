@@ -263,7 +263,7 @@ x86Sim stands on the work of these projects, and thanks their authors:
 | [reims-vgpu](https://github.com/steelbrain/reims-vgpu) | The graphics device of retail devices |
 | [omarchy-apple-dev](https://github.com/joshuaswarren/omarchy-apple-dev) | The app toolchain that `x86sim dev` derives from |
 | [AssetKit](https://github.com/joshuaswarren/AssetKit) ([fork](https://github.com/x86sim/AssetKit)) | Compiles asset catalogs |
-| [Mesa](https://mesa3d.org)'s lavapipe, [vrooom](https://github.com/google/vrooom) ([fork](https://github.com/x86sim/vrooom)) | Vulkan on the CPU |
+| [vrooom](https://github.com/google/vrooom) ([fork](https://github.com/x86sim/vrooom)) | Vulkan on the CPU |
 | [WebKit](https://webkit.org) | The Web Inspector |
 | [rcodesign](https://github.com/indygreg/apple-platform-rs) | Signs apps without a Mac |
 | [ipsw](https://github.com/blacktop/ipsw), [7-Zip](https://www.7-zip.org) | Unpack Apple's downloads |

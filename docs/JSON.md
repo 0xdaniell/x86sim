@@ -527,7 +527,7 @@ A stretch with sound, in seconds from the recording's start
 | field | type | present | meaning |
 |---|---|---|---|
 | `changed` | boolean | always | this call changed the setting |
-| `cpu_missing` | string | optional | why `cpu` is not among them (no CPU Vulkan device, lavapipe) and how to get it; absent when it is there |
+| `cpu_missing` | string | optional | why `cpu` is not among them (no CPU Vulkan device, vrooom) and how to get it; absent when it is there |
 | `gpu` | string or null | always | its GPU setting: auto, cpu or a GPU's id |
 | `gpu_label` | string or null | always | that setting in words |
 | `gpus` | [Gpu] | always | the host's Vulkan devices |
@@ -1052,7 +1052,7 @@ One device for tools: what the hub shows on a card.
 | `gpu_buffers` | string | optional | how its guest buffers reach the GPU: "Shared", "Shared (udmabuf)", "Copied (why)" (None: not known) |
 | `gpu_id` | string | optional | its id ("<uuid>,<vendor>:<device>"), the GPU setting's form |
 | `gpu_memory_mb` | number or null | always | the GPU helper it renders through (not in memory_mb: one helper may serve several phones) |
-| `gpu_name` | string | optional | the GPU that helper renders on ("NVIDIA GeForce RTX 5090 · discrete", "CPU (llvmpipe)") |
+| `gpu_name` | string | optional | the GPU that helper renders on ("NVIDIA GeForce RTX 5090 · discrete", "CPU (vrooom)") |
 | `gpu_shared_by` | integer or null | always | how many running phones share that helper |
 | `gpu_short` | string | optional | that GPU in a word or two ("RTX 5090", "Radeon", "CPU") |
 | `home` | boolean | always |  |

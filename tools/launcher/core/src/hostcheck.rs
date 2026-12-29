@@ -62,9 +62,9 @@ pub fn run(aot: bool) -> Report {
                 "GPU for phones",
                 if g.kind == "cpu" { Level::Warn } else { Level::Ok },
                 format!("{} ({} usable)", g.label(), l.iter().filter(|g| g.usable).count()),
-                if g.kind == "cpu" { "No usable GPU: phones draw on the CPU (lavapipe), slower." } else { "" },
+                if g.kind == "cpu" { "No usable GPU: phones draw on the CPU (vrooom), slower." } else { "" },
             ),
-            None => item("GPU for phones", Level::Warn, "no usable Vulkan device", "Install your GPU's Vulkan driver; else phones need lavapipe (CPU)."),
+            None => item("GPU for phones", Level::Warn, "no usable Vulkan device", "Install your GPU's Vulkan driver; without one phones need vrooom (CPU), which release AppImages carry."),
         },
         Err(e) => item("GPU for phones", Level::Warn, format!("{e:#}"), "x86sim gpu lists the GPUs the helper sees."),
     });
