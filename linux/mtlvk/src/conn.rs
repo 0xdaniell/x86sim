@@ -799,9 +799,8 @@ pub struct State {
     helper: CommandQueue,
     out: Sink,
     pub log: bool,
-    /// x86Sim: library bytes (by library id) and (library id, name) by function id, kept so that a refused
-    /// render pipeline can be written to var/metal/failed/ and replayed with the metal2vulkan CLI.
-    lib_bytes: HashMap<u64, Vec<u8>>,
+    /// x86Sim: (library id, name) by function id, kept so that a refused render pipeline can be written to
+    /// var/metal/failed/ and replayed with the metal2vulkan CLI.
     func_src: HashMap<u64, (u64, String)>,
     /// The render pipelines that only paint opaque triangles they place by a matrix (`crate::hidden`).
     shapes: HashMap<u64, OpaqueShape>,
@@ -917,7 +916,6 @@ impl State {
             };
             n[k] += 1;
         }
-        let lib: usize = self.lib_bytes.values().map(|v| v.len()).sum();
         let mirror: usize = self.mirrors.values().map(|m| m.len).sum();
         let mut by: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
         for (k, b) in self.kinds.values() {
@@ -929,7 +927,7 @@ impl State {
         let kinds: Vec<String> = by.iter().map(|(k, (n, b))| format!("{k} {n}/{}MB", b >> 20)).collect();
         eprintln!("mtlvk stats: kinds [{}] shared_vram {} MB", kinds.join(", "), shared_vram >> 20);
         eprintln!(
-            "mtlvk stats: buf {} ({} MB) tex {} queue {} event {} lib {} func {} pso {} sampler {} rps {} dss {} | lib_bytes {} ({} MB) func_src {} mirrors {} ({} MB) proxies {} shared_vram {}",
+            "mtlvk stats: buf {} ({} MB) tex {} queue {} event {} lib {} func {} pso {} sampler {} rps {} dss {} | func_src {} mirrors {} ({} MB) proxies {} shared_vram {}",
             n[0],
             buf_bytes >> 20,
             n[1],
@@ -941,8 +939,6 @@ impl State {
             n[7],
             n[8],
             n[9],
-            self.lib_bytes.len(),
-            lib >> 20,
             self.func_src.len(),
             self.mirrors.len(),
             mirror >> 20,
@@ -1090,7 +1086,6 @@ impl State {
             helper,
             out,
             log: std::env::var_os("MTLVK_LOG").is_some(),
-            lib_bytes: HashMap::new(),
             func_src: HashMap::new(),
             shapes: HashMap::new(),
             gpu_written: Default::default(),
@@ -1285,7 +1280,6 @@ impl State {
                 self.over.remove(&id);
                 self.proxy_views.remove(&id);
                 // x86Sim Speed 7: these were never dropped (a released library kept its bytes for good)
-                self.lib_bytes.remove(&id);
                 self.func_src.remove(&id);
                 self.shapes.remove(&id);
                 self.gpu_written.borrow_mut().remove(&id);
@@ -1415,7 +1409,6 @@ impl State {
                             eprintln!("mtlvk: library {id:#x}: {len} bytes, functions {names:?}");
                         }
                         self.objs.insert(id, Obj::Lib(l));
-                        self.lib_bytes.insert(id, data.to_vec());
                     }
                     Err(e) => {
                         eprintln!("mtlvk: LIB_NEW {id:#x} ({len} bytes): {e}");
@@ -1999,8 +1992,8 @@ impl State {
         let mut t = String::from(text);
         for (stage, f) in funcs {
             if let Some((lib, name)) = self.func_src.get(f) {
-                if let Some(b) = self.lib_bytes.get(lib) {
-                    let _ = std::fs::write(format!("{dir}/{id:x}-{stage}.metallib"), b);
+                if let Some(Obj::Lib(l)) = self.objs.get(lib) {
+                    let _ = std::fs::write(format!("{dir}/{id:x}-{stage}.metallib"), l.bytes());
                 }
                 t += &format!("{stage}: {name}\n");
             }
