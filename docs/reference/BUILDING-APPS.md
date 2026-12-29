@@ -27,6 +27,14 @@ x86sim dev device | ship | ship-mac | convert | auth   # real iPhones, App Store
 UIKit checks scene lifecycle adoption on iOS 27. Use `dev test` (MCP `dev_test`) to check that the
 same PID is running after the wait. Check an app-specific control before relying on the screen.
 
+If the original process crashed in UIKit's scene adoption check and the app was linked against an iOS
+Simulator SDK of 27 or later, the failed smoke test prints migration advice (also in MCP's log tail).
+Follow [Apple TN3187](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle)
+to register the scene configuration and move window setup to the scene delegate. For Expo, update to a
+template supporting scenes. Regenerate managed native files in a clean checkout, review the changes and
+rebuild. For a hand-maintained ios/ project, migrate the delegate in source. Lowering the deployment
+target does not select an older SDK. The diagnostic leaves the app and its SDK metadata untouched.
+
 `x86sim dev help` lists every command. `--bg` runs a setup step in the background (one at a time; the Develop page
 and MCP `dev_status` show its progress, `x86sim dev job --follow` its log).
 
