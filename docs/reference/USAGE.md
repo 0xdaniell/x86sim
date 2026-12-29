@@ -146,7 +146,8 @@ x86sim screenshot shot.png
 x86sim io recordVideo --secs 10 out.mp4       # each frame the phone showed once, at its own time; says how many were lost
                                               # NVENC if it works, else x264; X86SIM_RECORD_ENCODER=<encoder>
                                               # x264 uses up to 8 frame threads and 2 filter threads per recording
-x86sim record start out.mp4                   # in the background; record stop finishes the file
+x86sim io recordVideo --crf 18 --secs 5 detail.mp4  # optional software H.264 quality (0–51, lower is higher quality)
+x86sim record start out.mp4                   # also accepts --crf N, in the background; record stop finishes the file
 x86sim audio record --secs 5 out.wav          # what the phone plays, as a WAV: peak, RMS, where there was sound
 x86sim audio record start out.wav             # in the background; audio record stop finishes the WAV
 x86sim bluetooth add heart.json               # a virtual Bluetooth LE peripheral apps can scan, connect to and read

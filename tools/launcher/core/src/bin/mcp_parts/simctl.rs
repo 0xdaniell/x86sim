@@ -36,7 +36,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
         json!({"name": "sim_fidelity", "description": "Speed vs looks per device: fast = a 3x iPhone drawn at 2x (same layout, 4/9 of the pixels) plus Reduce Transparency and Reduce Motion; high = native scale and every effect. Effects change at once on a running device, the scale at its next boot (sim_restart). Without preset: reads it.",
                "inputSchema": {"type": "object", "properties": {"phone": phone, "preset": {"type": "string", "enum": ["fast", "high"]}}}}),
         json!({"name": "sim_record_video", "description": "Record the running device's screen to an MP4 (simctl io recordVideo): each frame it showed once, at the time it was shown (a variable rate), so an animation can be looked at frame by frame. action=start begins recording into path and returns at once (it ends by itself after max_secs, default 300); action=stop finishes the file and answers its path, length (duration_ms), size, frames and how many the device showed that are not in it (lost_frames); action=status says whether it is recording and for how long. Without action: records for secs seconds (default 5, max 300) and answers when done.",
-               "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["start", "stop", "status"]}, "path": {"type": "string"}, "secs": {"type": "number"}, "max_secs": {"type": "number"}, "codec": {"type": "string", "enum": ["h264", "hevc"]}}}}),
+               "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["start", "stop", "status"]}, "path": {"type": "string"}, "secs": {"type": "number"}, "max_secs": {"type": "number"}, "codec": {"type": "string", "enum": ["h264", "hevc"]},
+                   "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Optional for start or timed recording. Selects software H.264 (libx264). Lower gives higher quality and larger files, e.g. 18 for fine text. Omit for automatic encoder selection."}}}}),
         json!({"name": "sim_record_audio", "description": "Record what the running device plays (every output stream of its apps and the system, mixed) into a 16-bit 48 kHz stereo WAV (x86sim audio record; Apple's simulator has no audio recording). action=start begins recording into path and returns at once (it ends by itself after max_secs, default 300, at most 3600): make the sound (tap, app_launch, ...), then action=stop ends it and answers the file; action=status says whether it is recording and for how long. Without action: records for secs seconds (default 10, at most 3600) and answers when done. The file's answer: path and size, duration_ms, streams (the output streams open while it recorded; 0: nothing played), peak_dbfs and rms_dbfs (-120: silence) and sound, the stretches with sound ({start, end} in seconds; empty: silent).",
                "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["start", "stop", "status"]}, "path": {"type": "string", "description": "the .wav to write (start, or without action)"}, "secs": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "without action: how long (default 10)"}, "max_secs": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "start: when it stops by itself (default 300)"}}}}),
         json!({"name": "sim_pair", "description": "Pair an Apple Watch device with an iPhone device (simctl pair): answers the pair's UUID; it becomes the iPhone's active pair. Without watch: a new watch is made for the iPhone (its iOS version's watchOS, the newest model) and paired. Booted devices restart to pair (apply=false: they pair at their next boot). With both booted, WatchConnectivity / IDS work between them (WCSession paired, the watch app installed). A watch is in one pair at most. together (default true): starting or stopping either device of the phone's active pair starts / stops the other.",
@@ -84,6 +85,15 @@ pub fn valid_bundle_id(b: &str) -> bool {
 
 fn s(a: &Value, k: &str) -> Option<String> {
     a[k].as_str().map(String::from).or_else(|| a[k].as_i64().map(|n| n.to_string()))
+}
+
+fn video_crf(a: &Value) -> anyhow::Result<Option<u8>> {
+    let Some(v) = a.get("crf") else { return Ok(None) };
+    anyhow::ensure!(matches!(a["action"].as_str(), None | Some("start")), "crf is for start or timed recording");
+    match v.as_f64() {
+        Some(q) if q.fract() == 0.0 && (0.0..=51.0).contains(&q) => Ok(Some(q as u8)),
+        _ => anyhow::bail!("crf: an integer from 0 to 51"),
+    }
 }
 
 /// A call of one of its tools (mod.rs FAMILIES asks it for no other)
@@ -243,19 +253,22 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                 "sim_timezone" => opt("zone").map(|z| positional("zone", z)).transpose().and_then(|z| devctl(&d, "timezone", &z.into_iter().collect::<Vec<_>>())).map(|t| json!({"phone": inst.name, "timezone": t})),
                 "sim_fidelity" => opt("preset").map(|z| positional("preset", z)).transpose().and_then(|z| devctl(&d, "fidelity", &z.into_iter().collect::<Vec<_>>())).map(|t| json!({"phone": inst.name, "fidelity": t})),
                 // start / stop / status: a recording in the background (x86sim_core::record)
-                "sim_record_video" if a["action"].is_string() => match a["action"].as_str().unwrap_or("") {
-                    "start" => x86sim_core::record::start(&inst, std::path::Path::new(&opt("path").unwrap_or_default()), a["max_secs"].as_f64().unwrap_or(300.0), &opt("codec").unwrap_or_else(|| "h264".into())).and_then(|r| x86sim_core::json::value(&r)),
-                    "stop" => x86sim_core::record::stop(&inst).and_then(|r| x86sim_core::json::value(&r)),
-                    "status" => x86sim_core::record::status(&inst, x86sim_core::record::Kind::Video).and_then(|r| x86sim_core::json::value(&r)),
-                    o => Err(anyhow::anyhow!("action {o:?}: start, stop or status")),
-                },
-                "sim_record_video" => {
-                    let path = opt("path").unwrap_or_default();
-                    let secs = a["secs"].as_f64().unwrap_or(5.0).clamp(0.5, 300.0);
-                    if let Err(e) = positional("path", path.clone()) {
-                        return Some(Err(e));
+                "sim_record_video" => (|| {
+                    let crf = video_crf(a)?;
+                    let codec = opt("codec").unwrap_or_else(|| "h264".into());
+                    if let Some(action) = a["action"].as_str() {
+                        use x86sim_core::record;
+                        let r = match action {
+                            "start" => record::start(&inst, std::path::Path::new(&opt("path").unwrap_or_default()), a["max_secs"].as_f64().unwrap_or(300.0), &codec, crf)?,
+                            "stop" => record::stop(&inst)?,
+                            "status" => record::status(&inst, record::Kind::Video)?,
+                            o => anyhow::bail!("action {o:?}: start, stop or status"),
+                        };
+                        return x86sim_core::json::value(&r);
                     }
-                    let o = x86sim_core::simctl::Record { codec: opt("codec").unwrap_or_else(|| "h264".into()), secs: Some(secs) };
+                    let path = positional("path", opt("path").unwrap_or_default())?;
+                    let secs = a["secs"].as_f64().unwrap_or(5.0).clamp(0.5, 300.0);
+                    let o = x86sim_core::simctl::Record { codec, crf, secs: Some(secs) };
                     x86sim_core::simctl::record(&x86sim_core::ax::screen_ring(&inst), &inst.dir, std::path::Path::new(&path), &o, &x86sim_core::cancel::requested, &mut |_| {}).and_then(|w| {
                         x86sim_core::json::value(&x86sim_core::record::Recording {
                             phone: inst.name.clone(),
@@ -268,7 +281,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                             ..Default::default()
                         })
                     })
-                }
+                })(),
                 // start / stop / status: a recording in the background (x86sim_core::record, as the video's)
                 "sim_record_audio" if a["action"].is_string() => match a["action"].as_str().unwrap_or("") {
                     "start" => num("max_secs", 300.0).and_then(|m| x86sim_core::record::start_audio(&inst, std::path::Path::new(&opt("path").unwrap_or_default()), m)).and_then(|r| x86sim_core::json::value(&r)),
@@ -346,6 +359,17 @@ fn relaunch_tail(log: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_quality_on_start_or_timed_only() {
+        assert_eq!(video_crf(&json!({})).unwrap(), None);
+        assert_eq!(video_crf(&json!({"crf": 18})).unwrap(), Some(18));
+        assert_eq!(video_crf(&json!({"action": "start", "crf": 19.0})).unwrap(), Some(19));
+        for v in [json!(-1), json!(52), json!(2.5), json!("18"), Value::Null] {
+            assert!(video_crf(&json!({"crf": v})).is_err());
+        }
+        assert!(video_crf(&json!({"action": "stop", "crf": 18})).is_err());
+    }
 
     /// unity3 dogfood: app_logs relaunch=true lines=120 answered 7000 lines
     #[test]

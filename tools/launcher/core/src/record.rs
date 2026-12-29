@@ -118,9 +118,14 @@ fn file_info(inst: &Instance, p: &Path) -> Recording {
 }
 
 /// Starts recording the screen into `path` (an .mp4), at most `max_secs`; returns at once
-pub fn start(inst: &Instance, path: &Path, max_secs: f64, codec: &str) -> Result<Recording> {
-    anyhow::ensure!(matches!(codec, "h264" | "hevc"), "codec: h264 or hevc");
-    spawn(inst, Kind::Video, path, max_secs, &["ctl", "simctl", "io", "recordVideo", "--codec", codec])
+pub fn start(inst: &Instance, path: &Path, max_secs: f64, codec: &str, crf: Option<u8>) -> Result<Recording> {
+    crate::simctl::video_encoder(codec, crf, crate::config::get("X86SIM_RECORD_ENCODER").as_deref())?;
+    let mut args = vec!["ctl", "simctl", "io", "recordVideo", "--codec", codec];
+    let value = crf.map(|v| v.to_string());
+    if let Some(q) = &value {
+        args.extend(["--crf", q]);
+    }
+    spawn(inst, Kind::Video, path, max_secs, &args)
 }
 
 /// Starts recording the sound into `path` (a .wav), at most `max_secs`; returns at once

@@ -186,7 +186,7 @@ x86sim --phone qa screenshot out.png --populated   # after a boot or an app's fi
 x86sim --phone qa screenshot out.png --marks  # in points, every element outlined with its @ref beside it
 x86sim --phone qa screenshot out.png --marks actionable   # only what tap acts on (controls, links, fields, [ocr])
 x86sim --phone qa screenshot el.png --target @e7          # one element, cropped with a margin
-x86sim --phone qa io recordVideo --secs 10 out.mp4
+x86sim --phone qa io recordVideo --secs 10 out.mp4  # optionally --crf 18 for fine text (software H.264)
 x86sim --phone qa record start out.mp4         # in the background (at most 300 s, --max S); record stop finishes it
 x86sim --phone qa audio record --secs 5 out.wav   # what it plays: peak / RMS dBFS and "sound at: 0.4-1.2s" (or silent)
 x86sim --phone qa audio record start out.wav   # in the background; tap what plays the sound, then audio record stop
