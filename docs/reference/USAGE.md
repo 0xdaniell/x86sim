@@ -264,7 +264,9 @@ set FILE` (an image, shown whole, or a video, looped and filling the frame; `--f
 camera webcam [/dev/videoN] [--size WxH]` (the host's V4L2 camera) turns the feature on (from the device's next start)
 and sets the source. Third-party apps then see a back and a front camera with the source in view, as a phone held
 upright sees it: preview layers, video data outputs, photos (JPEG) and QR codes (`AVCaptureMetadataOutput`) work as on
-a phone, and the camera permission is the usual prompt (`x86sim privacy grant camera` skips it). `off` takes the
+a phone, and the camera permission is the usual prompt (`x86sim privacy grant camera` skips it).
+`UIImagePickerController` with the camera as its source shows the system's camera screen on them (photos, no movies).
+`off` takes the
 source away (no camera for apps that look after it; a running session gets black frames), `status` shows the source,
 what streams to the phone and the QR codes in view (at most 4 streams at once). A new source applies to running capture sessions within a second;
 apps list cameras once, so an app started while there was no source needs a relaunch. The frames come from ffmpeg on

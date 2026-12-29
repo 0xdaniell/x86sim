@@ -4,6 +4,7 @@ What AVFoundation's capture classes see in a device's third-party apps with the 
 front camera (`AVCaptureDevice`, `DiscoverySession`, formats and presets as on a device), and capture sessions that
 run: the preview layer, video data outputs, photos (JPEG) and QR codes through `AVCaptureMetadataOutput`. Their
 frames are an image, a video or the host's webcam (`x86sim camera`). Apple's simulator has no camera.
+`UIImagePickerController` offers the same two cameras ([below](#the-systems-camera-screen)).
 Guest side `host/simcam/simcam.m` (`libsimcam.dylib`) and its loader in `host/simshim/compat/simshim.c` (its
 `shim_applibs` table); host side
 `tools/launcher/core/src/camera.rs` (the source and the status, used by `x86sim camera`, `bin/ctl_parts/camera.rs`)
@@ -30,7 +31,7 @@ simulator behaviour. iOS only (iPhone and iPad).
 With the feature on, the boot also starts the frame server, `x86sim ctl simcam SOCKET DEVICE` (`simcam.sock` in the
 phone's sockets dir, `rundir::sockets`; its log `<state>/simcam.log`); it is idle until a capture session runs.
 libsimcam checks the session class it patches (`FigCaptureSession`'s base class version 2 or later, its own version 1)
-and leaves CMCapture alone, with a line on stderr, when the runtime's differs.
+and leaves CMCapture alone, with a line on stderr, when the runtime's differs (iOS 26.5's does: no virtual camera there).
 
 ## The source
 
@@ -75,6 +76,28 @@ the scene shows upright in a portrait preview, as a phone held upright sees it. 
 time every 300 ms: a new source restarts ffmpeg on running streams; with none they get black frames. An ffmpeg that
 ends by itself (a file it cannot read, a busy webcam) gives black frames and is started again after 2 s. The QR reader
 (rqrr) reads the newest frame's luma five times a second, at half size above 1280 pixels wide.
+
+## The system's camera screen
+
+`UIImagePickerController` with the source type `camera` shows Apple's own camera screen, which the simulator runtime
+ships whole: CameraUI's `CAMImagePickerCameraViewController`, on AVFoundation. The simulator's build only leaves some
+methods empty or out. libsimcam fills those in, in the app's process, when a picker first gets the camera as its source;
+an app that never does so keeps CameraUI as Apple ships it:
+
+| Where | Apple's simulator | with the virtual camera |
+|---|---|---|
+| `UIImagePickerController`'s class methods | no camera, no media types | a rear and a front camera, `public.image`, photo mode, no flash |
+| `CAMCaptureCapabilities` | the device model's cameras (three lenses, flash, Live Photo) | one plain camera on each side, no zoom |
+| `CAMCaptureEngine` `_executeCommand:withContext:` | logs the command | runs it, then its subcommands |
+| `CAMCaptureEngine` `_sessionQueue_startWithRetryCount:...` | logs | starts the capture session |
+| `CAMCaptureEngine` `captureOutput:didFinishProcessingPhoto:error:` | missing | hands the photo to the engine's services |
+| `CAMPreviewView` | a grey box, "Live Preview" | the preview layer's view |
+| `CAMCameraViewController` `_clientPropertiesForStillImage...` | an empty dictionary | the photo, its data and its metadata |
+
+So the shutter, the camera chooser, the review screen (Retake, Use Photo), `allowsEditing`, `showsCameraControls = NO`
+with an overlay and `takePicture()` work, and the app's delegate gets `originalImage`, `mediaMetadata` and, when editing,
+`editedImage` and `cropRect`. Movies are not offered (`availableMediaTypes(for: .camera)` is `public.image`): the virtual
+camera has no movie file output. With no source set the picker has no camera, as in Apple's simulator.
 
 ## Status
 
