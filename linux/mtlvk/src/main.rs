@@ -37,7 +37,7 @@ extern "C" fn on_usr1(_: libc::c_int) {
 }
 
 /// The device mtlvk serves every phone on, among the Vulkan devices above metal2vulkan-runtime's floor:
-/// MTLVK_DEVICE_ID's (a GPU's "<deviceUUID>,<vendor>:<device>", or "cpu" for lavapipe; gpus.rs), else MTLVK_DEVICE=<n>'s
+/// MTLVK_DEVICE_ID's (a GPU's "<deviceUUID>,<vendor>:<device>", or "cpu" for vrooom; gpus.rs), else MTLVK_DEVICE=<n>'s
 /// (the n-th, in the loader's order), else a discrete GPU, an integrated one, the first, a CPU device last. A device
 /// named that cannot be created is an error; auto tries the next usable device, then the CPU device (#362: Dozen
 /// enumerated an RX 6750 XT above the floor whose vkCreateDevice failed, and the phone drew in software in the guest).
@@ -88,7 +88,8 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
     o.pipeline_cache_cap = std::env::var("MTLVK_PIPELINE_CACHE_MB").ok().and_then(|v| v.parse::<u64>().ok()).map(|mb| mb << 20);
     let mut err = String::new();
     for &i in &picks {
-        let g = &all[i];
+        let Some(at) = all.iter().position(|g| g.index == i) else { continue };
+        let g = &all[at];
         eprintln!("mtlvk: GPU {} ({}, {}, {}) id {} [asked: {want}]", g.name, g.kind, g.driver, g.pci(), g.uuid);
         match Device::new(&physical[i], o.clone()) {
             Ok(device) => {
@@ -96,7 +97,7 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
                     eprintln!("mtlvk: colour attachment reads ([[color(n)]]): {}", fetch_form(&c));
                 }
                 conn::grant_indices(&device)?;
-                return Ok((device, all.swap_remove(i)));
+                return Ok((device, all.swap_remove(at)));
             }
             Err(e) => {
                 err = format!("device: {e}");

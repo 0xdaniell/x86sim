@@ -11,7 +11,7 @@ design, see [ARCHITECTURE.md](ARCHITECTURE.md), which also has the map of all do
 - **A Vulkan GPU**: NVIDIA (proprietary driver) or AMD (RADV), with `VK_EXT_external_memory_host`. On AMD also
   read-write access to `/dev/udmabuf` (the `udmabuf` module; RADV refuses host-pointer imports of Darling's memory,
   and without udmabuf every buffer is mirrored; [METAL.md](METAL.md#how-buffers-reach-the-gpu)). Development used an
-  NVIDIA RTX 5090 and an AMD integrated GPU. Without a usable GPU, a device's GPU setting `cpu` renders on lavapipe and
+  NVIDIA RTX 5090 and an AMD integrated GPU. Without a usable GPU, a device's GPU setting `cpu` renders on vrooom and
   `X86SIM_METAL=0` falls back to CoreAnimation's software rendering (not for visionOS, which needs Metal).
 - **Darling's build dependencies**: clang/LLVM, cmake, ninja, bison, flex, FUSE, libcap, Python 3, and the rest of
   Darling's [build list](https://docs.darlinghq.org/build-instructions.html); dynarmic also needs boost headers.

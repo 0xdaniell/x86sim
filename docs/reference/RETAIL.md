@@ -123,7 +123,7 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
 - `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
   that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
   (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
-  software rendering: ikernel's own renderer is faster than lavapipe. What it costs (an iPhone 14, one boot each,
+  software rendering: ikernel's own renderer was faster than lavapipe, the CPU driver then. What it costs (an iPhone 14, one boot each,
   2026-12-25): the Home Screen 71-74 s after the start instead of 45-64 s on Dozen; SBRendererService (the posters'
   renderer) finds no Metal device and crashes five times at the boot; the status bar on a black band and no glass.
   Idle afterwards is about the same: 7-12 % of a core from the fourth minute on, 10-15 % on Dozen. Four early boots

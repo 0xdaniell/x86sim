@@ -293,7 +293,7 @@
           ]
         },
         "gpu_name": {
-          "description": "the GPU that helper renders on (\"NVIDIA GeForce RTX 5090 · discrete\", \"CPU (llvmpipe)\")",
+          "description": "the GPU that helper renders on (\"NVIDIA GeForce RTX 5090 · discrete\", \"CPU (vrooom)\")",
           "type": [
             "string",
             "null"

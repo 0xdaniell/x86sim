@@ -594,7 +594,7 @@ pub struct Summary {
     pub gpu_memory_mb: Option<f64>,
     /// how many running phones share that helper
     pub gpu_shared_by: Option<usize>,
-    /// the GPU that helper renders on ("NVIDIA GeForce RTX 5090 · discrete", "CPU (llvmpipe)")
+    /// the GPU that helper renders on ("NVIDIA GeForce RTX 5090 · discrete", "CPU (vrooom)")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_name: Option<String>,
     /// its id ("<uuid>,<vendor>:<device>"), the GPU setting's form

@@ -69,7 +69,7 @@
       "type": "boolean"
     },
     "cpu_missing": {
-      "description": "why `cpu` is not among them (no CPU Vulkan device, lavapipe) and how to get it; absent when it is there",
+      "description": "why `cpu` is not among them (no CPU Vulkan device, vrooom) and how to get it; absent when it is there",
       "type": [
         "string",
         "null"

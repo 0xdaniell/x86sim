@@ -6,9 +6,8 @@ use x86sim_core::{gpu, instance};
 pub const USAGE: &str = "  gpu [list] [--json]                  the host's GPUs (name, type, driver, id) and the device's GPU
   gpu floor                            each Vulkan device below the GPU helper's floor, with every item it lacks
   gpu set auto|cpu|NAME|ID|INDEX       the device's GPU, at its next start: auto (the GPU helper's pick), cpu (no
-                                       GPU: lavapipe, everything on the CPU), or a GPU by part of its name (nvidia,
-                                       amd, 5090), id or list index; vrooom: the CPU through another driver, newer
-                                       and less tested; devices on the same GPU share one helper";
+                                       GPU: vrooom, everything on the CPU), or a GPU by part of its name (nvidia,
+                                       amd, 5090), id or list index; devices on the same GPU share one helper";
 
 /// `args`: what follows `gpu`; `phone`: the device (a list works without one)
 pub fn run(phone: Option<instance::Instance>, mut args: Vec<String>) -> Result<()> {
