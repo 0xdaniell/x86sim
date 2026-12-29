@@ -132,6 +132,9 @@ enum Cmd {
         phone: Option<String>,
         #[arg(long, conflicts_with = "phone")]
         platform: Option<String>,
+        /// Build a disposable copy of the React Native or Expo workspace
+        #[arg(long)]
+        isolated: bool,
         #[arg(long)]
         release: bool,
     },
@@ -220,6 +223,9 @@ struct Run {
     release: bool,
     #[arg(long)]
     no_build: bool,
+    /// Build a disposable copy of the React Native or Expo workspace
+    #[arg(long, conflicts_with = "no_build")]
+    isolated: bool,
     /// the app's arguments (after --)
     #[arg(last = true)]
     args: Vec<String>,
@@ -322,7 +328,7 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
             }
             0
         }
-        Cmd::Build { args, phone, platform, release } => {
+        Cmd::Build { args, phone, platform, isolated, release } => {
             let (settings, dirs): (Vec<String>, Vec<String>) = args.into_iter().partition(|a| dev::xcodebuild::args::is_setting(a));
             if dirs.len() > 1 {
                 anyhow::bail!("x86sim dev build: one project folder, not {} ({})", dirs.len(), dirs.join(" "));
@@ -332,7 +338,7 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
                 (None, Some(ph)) => dev::pick_phone(Some(&ph))?.platform,
                 (None, None) => "ios".into(),
             };
-            let app = dev::build(&dir(dirs.into_iter().next().map(PathBuf::from)), &dev::BuildOpts { platform, release, settings }, &mut |l| eprintln!("{l}"))?;
+            let app = dev::build(&dir(dirs.into_iter().next().map(PathBuf::from)), &dev::BuildOpts { platform, isolated, release, settings }, &mut |l| eprintln!("{l}"))?;
             println!("{}", app.display());
             0
         }
@@ -414,7 +420,7 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
 }
 
 fn opts(r: Run) -> dev::RunOpts {
-    dev::RunOpts { release: r.release, start: r.start, no_build: r.no_build, args: r.args }
+    dev::RunOpts { release: r.release, isolated: r.isolated, start: r.start, no_build: r.no_build, args: r.args }
 }
 
 fn setup(o: Setup, raw: &[String]) -> anyhow::Result<i32> {
