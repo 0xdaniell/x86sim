@@ -17,6 +17,16 @@ pub fn tmp(name: &str) -> PathBuf {
     d
 }
 
+/// Writes a program (a script) that a test starts. Another process writes it: a descriptor of ours open for writing is
+/// copied into any child another test starts at that moment, and until that child's exec the program can't be started
+/// ("Text file busy")
+pub fn program(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut c = std::process::Command::new("/bin/sh").args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success(), "writing {}", path.display());
+}
+
 /// Every file under `root` (its path relative to `root`) and its bytes
 pub fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();

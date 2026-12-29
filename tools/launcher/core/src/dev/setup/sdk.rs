@@ -738,13 +738,12 @@ pub fn survive_status(from: &str, say: Say) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dev::testutil::tmp;
+    use crate::dev::testutil::{program, tmp};
 
     /// a swift on PATH outside its toolchain (swiftly's proxy) is resolved through the compiler's own answer, asked
     /// as `swift` (argv[0]) from / (no .swift-version of the current folder); a proxy that fails says why
     #[test]
     fn toolchain_root_through_a_proxy() {
-        use std::os::unix::fs::PermissionsExt;
         // (TMPDIR must allow running the proxy script: set it elsewhere for a noexec /tmp)
         let t = std::env::temp_dir().join(format!("tcroot-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
@@ -763,11 +762,10 @@ mod tests {
              echo '{{\"paths\": {{\"runtimeResourcePath\": \"{}\"}}}}'\n",
             res.display()
         );
-        std::fs::write(&swiftly, script).unwrap();
-        std::fs::set_permissions(&swiftly, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&swiftly, &script);
         std::os::unix::fs::symlink(&swiftly, proxy.join("swift")).unwrap();
         assert_eq!(root_of(&proxy.join("swift")).unwrap(), std::fs::canonicalize(&tc).unwrap(), "swiftly's proxy");
-        std::fs::write(&swiftly, "#!/bin/sh\necho 'no toolchain is in use' >&2\nexit 1\n").unwrap();
+        program(&swiftly, "#!/bin/sh\necho 'no toolchain is in use' >&2\nexit 1\n");
         let e = format!("{:#}", root_of(&proxy.join("swift")).unwrap_err());
         assert!(e.contains("no toolchain is in use"), "{e}");
         std::fs::remove_dir_all(&t).unwrap();

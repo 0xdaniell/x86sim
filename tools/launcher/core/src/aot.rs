@@ -2831,7 +2831,6 @@ mod tests {
 
     #[test]
     fn stray_test_prefix_server_is_stopped() {
-        use std::os::unix::fs::PermissionsExt;
         use std::os::unix::process::ExitStatusExt;
         let t = std::env::temp_dir().join(format!("x86sim-aot-stray-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
@@ -2841,8 +2840,7 @@ mod tests {
         // the stand-in never forks: it waits in the shell's own `read` on a pipe nobody writes. A `sleep` loop forked
         // a copy of itself every 200 ms, with the server's name and arguments until its exec, and free_test_prefix
         // rightly counted that copy as a server .init.pid does not name (a flaky failure)
-        std::fs::write(&server, "#!/bin/sh\nread x\n").unwrap();
-        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::dev::testutil::program(&server, "#!/bin/sh\nread x\n");
         let start = || {
             let c = Command::new(&server).args([prefix.as_os_str(), "1000".as_ref(), "1000".as_ref(), "4".as_ref(), "0".as_ref()]).stdin(Stdio::piped()).spawn().unwrap();
             let t0 = std::time::Instant::now();

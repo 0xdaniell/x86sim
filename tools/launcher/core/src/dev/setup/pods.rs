@@ -180,8 +180,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let script = d.join("Pods/Target Support Files/Dep/Dep-xcframeworks.sh");
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-        std::fs::write(&script, "#!/bin/sh\nset -e\nset -u\nset -o pipefail\n\nfunction say {\n  echo \"$1\" | cat\n}\nsay ok\n/usr/bin/codesign --help >/dev/null 2>&1 || true\n").unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::dev::testutil::program(&script, "#!/bin/sh\nset -e\nset -u\nset -o pipefail\n\nfunction say {\n  echo \"$1\" | cat\n}\nsay ok\n/usr/bin/codesign --help >/dev/null 2>&1 || true\n");
         let run = || Command::new(&script).output().unwrap();
         let sh_is_bash = std::fs::canonicalize("/bin/sh").is_ok_and(|p| p.file_name().is_some_and(|n| n == "bash"));
         if !sh_is_bash {
