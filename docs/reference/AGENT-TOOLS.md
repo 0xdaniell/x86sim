@@ -509,6 +509,9 @@ their recent calls.
 | Web content | `web_targets`, `web_eval`, `web_console`, `web_dom`, `web_network` (Safari's pages and inspectable WKWebViews, see [Web Inspector](DEBUGGING.md#web-inspector)) |
 | Develop | `dev_status`, `dev_setup`, `dev_setup_cancel`, `dev_new`, `dev_projects`, `dev_build`, `dev_run`, `dev_test`, `dev_reload`, `dev_device`, `dev_ship`, `dev_convert` |
 
+For React Native and Expo, pass the same `project` directory to `dev_reload` as to `dev_run`. This selects the
+right Metro server when agents run different checkouts on separate phones.
+
 `dev_ship` makes App Store, TestFlight and notarized builds. Like the commands it runs, which ask at a terminal
 and otherwise need `X86SIM_SHIP_ACCEPT_RISK=1`, it refuses one (store build, `upload`, `publish`, any
 `ship_mac`; not `--device`, `--simulator` or `validate`) unless the call has `accept_risk: true`. Its description,

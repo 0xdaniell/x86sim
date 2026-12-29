@@ -73,7 +73,7 @@ Not yet: Bazel's `rules_apple`, and Unreal Engine, which builds iOS only on a Ma
 ```sh
 x86sim dev run            # build, install, launch
 x86sim dev build          # only build; prints where the .app is
-x86sim dev reload         # React Native: load the JavaScript again
+x86sim dev reload .       # React Native: load the JavaScript again
 x86sim dev test --xctest  # a Swift package's tests, on the device
 ```
 
@@ -81,6 +81,7 @@ x86sim dev test --xctest  # a Swift package's tests, on the device
 is what it is on a Mac: `r` reloads, and DevTools and your editor's breakpoints work.
 
 **Expo and React Native.** `x86sim dev run` starts Metro, and your edits show up as you save.
+Use a separate phone for each checkout. Each gets its own Metro port. Run `x86sim dev reload .` in the checkout to reload.
 
 ## Xcode projects and scripts
 

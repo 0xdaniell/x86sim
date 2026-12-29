@@ -121,7 +121,7 @@ class Run:
             ok, text = self.wait("Counter edited", 60)
             ok2, _ = self.wait("Count: 1", 5)
             self.check("bare: a JavaScript edit reaches the app, state kept (Fast Refresh)", ok and ok2, text[-200:])
-            text, _, err, _ = self.m.call("dev_reload")
+            text, _, err, _ = self.m.call("dev_reload", project=d)
             ok, text = self.wait("Count: 0", 60)
             self.check("bare: dev_reload reloads the JavaScript", not err and ok, text[-200:])
         finally:
@@ -148,7 +148,6 @@ def main():
             try:
                 getattr(r, kind)(d)
             finally:
-                # one Metro on 8081 at a time: stop this app's before the next
                 if os.path.exists(x86sim):
                     subprocess.run([x86sim, "dev", "metro", d, "--stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     time.sleep(2)

@@ -612,9 +612,15 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
         build(&p.dir, &BuildOpts { platform: inst.platform.clone(), release: o.release, ..Default::default() }, say)?
     };
     let bundle_id = crate::apps::bundle_id(&app).unwrap_or(p.bundle_id.clone());
-    // a Debug React Native / Expo build loads its JavaScript from Metro
-    if p.kind.is_js() && !o.release {
-        build::pods::start_metro(&p.dir, p.kind.as_str(), say)?;
+    // An explicit packager address belongs to the caller. Otherwise use this checkout's Metro.
+    let mut args = o.args.clone();
+    let mut metro = None;
+    if p.kind.is_js() && !o.release && !args.iter().any(|a| a.strip_prefix('-') == Some(build::pods::JS_LOCATION)) {
+        let port = build::pods::start_metro(&p.dir, p.kind.as_str(), say)?;
+        if port != build::pods::DEFAULT_PORT {
+            args.extend([format!("-{}", build::pods::JS_LOCATION), build::pods::location(port)]);
+        }
+        metro = Some(port);
     }
     let (state, _) = phone_state(inst);
     if state == "off" {
@@ -642,9 +648,14 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
         }
     }
     say(&installed);
+    if let Some(port) = metro {
+        if let Err(e) = build::pods::save_port(inst, &bundle_id, port) {
+            say(&format!("could not save Metro's address in the app ({e:#}): open the app with x86sim dev run, not from the home screen"));
+        }
+    }
     say(&format!("== launch {bundle_id}"));
     let mut a: Vec<&std::ffi::OsStr> = vec!["launch".as_ref(), inst.dir.as_os_str(), "--terminate-running-process".as_ref(), bundle_id.as_ref()];
-    a.extend(o.args.iter().map(|s| std::ffi::OsStr::new(s.as_str())));
+    a.extend(args.iter().map(|s| std::ffi::OsStr::new(s.as_str())));
     let mut launched = String::new();
     for i in 0..6 {
         match x86sim_cli(&a) {
@@ -799,8 +810,8 @@ pub fn mcp_tools() -> Vec<serde_json::Value> {
                "inputSchema": {"type": "object", "properties": {"project": project, "args": args}, "required": ["project"]}}),
         json!({"name": "dev_ship", "description": "x86sim dev ship in the project (a Flutter app: its device build from dev_device or x86sim dev flutter build): an App Store .ipa, signed (the local TEST identity unless ASC_KEY_ID is set) and validated offline; args [\"--upload\"] uploads to TestFlight (needs ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH in the environment), [\"--device\", TEAMID] a device build, [\"--simulator\"], [\"--xcarchive\"] an .xcarchive too; or a step on its own: [\"validate\", IPA], [\"upload\", IPA], [\"publish\", IPA, NOTES_JSON], [\"xcarchive\", APP], [\"provision-dev\", \"--bundle-id\", ID], [\"sign-dev\", APP, OUT_IPA], [\"fill-team-prefix\", \"--team\", TEAMID, APP] (x86sim dev ship --help lists them). ship_mac=true builds the package's macOS .app instead (x86sim dev ship-mac: signed with the Developer ID identity in DEVELOPER_ID_DIR, else ad hoc, zipped; args [\"--notarize\"] notarizes and staples it (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH); [\"provision\"] makes its Developer ID profiles). Returns the output's tail (and the notice below as `notice`). BEFORE calling this for a store or notarized build (any args but --device, --simulator or validate; ship_mac=true; upload; publish), stop and warn the user: Apple's Xcode and Apple SDKs Agreement allows its SDKs only on Apple-branded computers, so a build signed, uploaded or notarized from this Linux machine is outside those terms and could put their Apple Developer Program membership at risk; a macOS CI or build service (Xcode Cloud, GitHub Actions macOS runners, Codemagic, Bitrise) is the completely safe way. Call it only after the user accepts that risk in this conversation, then with accept_risk=true: without it such a call is refused and nothing runs.",
                "inputSchema": {"type": "object", "properties": {"project": project, "args": args, "ship_mac": {"type": "boolean"}, "accept_risk": {"type": "boolean", "description": "true only after the user, asked in this conversation, accepted the Apple SDK terms risk of a store, upload, publish or notarized build from this machine; without it such a call is refused"}}, "required": ["project"]}}),
-        json!({"name": "dev_reload", "description": "Reload the JavaScript of the React Native / Expo apps connected to Metro (what pressing r in Metro does; edits already arrive by Fast Refresh). dev_run starts Metro for a Debug build.",
-               "inputSchema": {"type": "object", "properties": {}}}),
+        json!({"name": "dev_reload", "description": "Reload JavaScript on the Metro server for this React Native or Expo project. Pass the same project as dev_run when using multiple checkouts. Without project only a single Metro on 8081 can be reloaded.",
+               "inputSchema": {"type": "object", "properties": {"project": project}}}),
         json!({"name": "dev_convert", "description": "Convert an Xcode project to an xtool package (Package.swift, xtool.yml, Info.plist, Sources/ links) in <project dir>/omarchy-xtool. args: x86sim dev convert's options (--out DIR, --target NAME, --configuration NAME, --bundle-id ID).",
                "inputSchema": {"type": "object", "properties": {"xcodeproj": {"type": "string"}, "args": args}, "required": ["xcodeproj"]}}),
     ]
@@ -938,7 +949,8 @@ pub fn mcp_call(name: &str, a: &serde_json::Value) -> Result<serde_json::Value> 
             r
         }
         "dev_reload" => {
-            build::pods::reload()?;
+            let dir = a.get("project").map(|p| p.as_str().filter(|s| !s.is_empty()).map(Path::new).context("project must be a directory")).transpose()?;
+            build::pods::reload(dir)?;
             json!({"reloaded": true})
         }
         "dev_convert" => {
