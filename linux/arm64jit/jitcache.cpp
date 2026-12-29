@@ -98,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x62 Perf 28: an operation that makes a NaN raises an exception (nan_traps), and no code looks for them; scalars are loaded to,
+//        and stay in, vector registers
 //   0x61 Perf 27: a sixth fewer instructions: x29 is the tenth pinned guest register, a loop without calls has a register map of its
 //        own, flags are stored only where they are read, several floating-point steps share one NaN test, pairs of
 //        callee-saved registers move by 16 bytes, SHA-1 by the host's instructions; LDP is one access only at a multiple of 16
@@ -163,7 +165,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000061ull;
+constexpr u64 kCodegenVersion = 0x00000062ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
@@ -334,7 +336,8 @@ void jitcache_prepare(const std::string &cache_path, const std::string &exe) {
     g_build = kCodegenVersion | (u64)on("X86SIM_A64_FUSE_SVC", false) << 16 | (u64)on("X86SIM_A64_INLINE_OBJC", true) << 17 |
               (u64)timebase_apple() << 18 |
               (u64)strict_monitor() << 19 | (u64)memcheck() << 20 |  // CNTFRQ and the Swift deadline patch are in the code
-              (u64)device_conf_key_bits() << 21;  // code-shaping settings from <device>/translator.conf (host.cpp)
+              (u64)device_conf_key_bits() << 21 |  // code-shaping settings from <device>/translator.conf (host.cpp)
+              (u64)!on("X86SIM_A64_NAN_TRAPS", true) << 15;  // (off: no image, its code would leave x86's NaNs)
     if (u32 ph = placement_load(g_dir)) {
         g_build |= (u64)ph << 32;
         if (getenv("X86SIM_A64_STATS")) logf("placement: %zu files, table %08x", g_place.size(), ph);

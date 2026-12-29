@@ -19,6 +19,7 @@
 #include "fastdispatch_trim.h"
 namespace Dynarmic::Backend { bool IsJitCodeAddress(unsigned long host_pc); }
 #include "macho.h"
+#include "dynarmic/interface/A64/nan_trap.h"
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -655,7 +656,7 @@ static void peek() {
             q = *e == ',' ? e + 1 : e;
         }
 }
-static struct sigaction g_old_segv, g_old_bus;
+static struct sigaction g_old_segv, g_old_bus, g_old_fpe, g_old_trap;
 // The cache's CONST_DATA mappings (read-only after dyld's fixups): guest atomics on them fault in fastmem and are
 // completed by dynarmic's fallback; those faults are not reported.
 static u64 g_const_lo[8], g_const_hi[8];
@@ -944,6 +945,15 @@ void die_with_signal(int sig, bool core) {
     syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), sig);
     fatal_exit(sig);
     __builtin_unreachable();
+}
+// A floating-point operation of translated code, or of a host function it called, that x86 would answer with another NaN than ARM
+// (UserConfig::nan_traps). All else goes to whom these signals belonged before.
+static void on_nan_trap(int sig, siginfo_t *si, void *uc) {
+    if (Dynarmic::A64::HandleNaNTrap(sig, si, uc)) return;
+    const struct sigaction &old = sig == SIGFPE ? g_old_fpe : g_old_trap;
+    if (old.sa_flags & SA_SIGINFO) old.sa_sigaction(sig, si, uc);
+    else if (old.sa_handler == SIG_DFL) die_with_signal(sig);
+    else if (old.sa_handler != SIG_IGN) old.sa_handler(sig);
 }
 // Darling's handler of every signal (sigexc_handler, darling_sigexc_self), as found on SIGABRT: it runs guest handlers
 static void (*g_darling_sig)(int, siginfo_t *, void *) = nullptr;
@@ -1782,6 +1792,10 @@ static void install_fault_report() {
     // blocked the kernel killed the process silently and the report stopped after its first line.
     sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
     sigaction(SIGSEGV, &sa, &g_old_segv); sigaction(SIGBUS, &sa, &g_old_bus);
+    if (nan_traps()) {
+        sa.sa_sigaction = on_nan_trap;  // SA_NODEFER: the guest's own handler may run in it
+        sigaction(SIGFPE, &sa, &g_old_fpe); sigaction(SIGTRAP, &sa, &g_old_trap);
+    }
 }
 
 // Darling's sigaction() makes its sigexc_handler the Linux handler of the signal again, with the application's
@@ -1797,12 +1811,22 @@ void retake_host_signal(int dsig) {
     switch (dsig) {
     case 11: sig = SIGSEGV; mine = on_fault; flags |= SA_NODEFER; break;  // as install_fault_report
     case 10: sig = SIGBUS; mine = on_fault; flags |= SA_NODEFER; break;
+    case 8: case 5:
+        if (!nan_traps()) return;
+        sig = dsig == 8 ? SIGFPE : SIGTRAP; mine = on_nan_trap; flags |= SA_NODEFER; break;
     case 6: sig = SIGABRT; mine = on_abrt; break;
     case 30: sig = SIGUSR1; mine = on_usr1; break;
     default: return;
     }
     struct sigaction cur{};
     if (sigaction(sig, nullptr, &cur) != 0 || cur.sa_sigaction == mine) return;  // ours still
+    if (mine == on_nan_trap) {  // whatever the guest made of it, it comes after ours
+        (sig == SIGFPE ? g_old_fpe : g_old_trap) = cur;
+        cur.sa_sigaction = mine;
+        cur.sa_flags = flags | (cur.sa_flags & SA_RESTART);
+        sigaction(sig, &cur, nullptr);
+        return;
+    }
     const bool darling = (cur.sa_flags & SA_SIGINFO) && (void *)cur.sa_handler != SIG_DFL && (void *)cur.sa_handler != SIG_IGN;
     // The guest's SIG_DFL / SIG_IGN of SIGSEGV / SIGBUS (a runtime that declines a fault restores the previous action:
     // .NET NativeAOT) became the Linux action: the refault killed the process without a report, and so would the

@@ -967,6 +967,11 @@ static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmi
     return code;
 }
 
+// (AVX: what translated code's arithmetic is made of then, and what the handler knows)
+bool nan_traps() {
+    static const bool v = __builtin_cpu_supports("avx") && !(getenv("X86SIM_A64_NAN_TRAPS") && atoi(getenv("X86SIM_A64_NAN_TRAPS")) == 0);
+    return v;
+}
 bool memcheck() {
     static const bool v = getenv("X86SIM_A64_MEMCHECK") && atoi(getenv("X86SIM_A64_MEMCHECK")) == 1;
     return v;
@@ -1021,6 +1026,7 @@ GuestThread::GuestThread() {
     // fastmem handler, which calls the callback (drops the tag). X86SIM_A64_MEMCHECK=1: the old mov/shr 47/jnz +
     // stub per access (code-shaping: key bit 20).
     c.fastmem_unchecked = !memcheck();
+    c.nan_traps = nan_traps();
     c.enable_cycle_counting = false;
     c.wall_clock_cntpct = true;
     c.cntfrq_el0 = timebase_apple() ? 24000000 : 1000000000;  // ns like Darling's mach time (1/1), or 24 MHz (125/3)
