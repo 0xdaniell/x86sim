@@ -35,6 +35,9 @@ const RB_SUSPENDED: i64 = 3;
 /// CPU s a process may use per CPU_WIN and still count as idle
 const CPU_IDLE: f64 = 0.2;
 const CPU_WIN: f64 = 10.0;
+/// a wait between two sweeps this much longer than POLL: this service itself stood still (a retail device's is frozen
+/// with it; the host slept)
+const STOOD: f64 = 15.0;
 const RELAUNCH: f64 = 60.0;
 /// a launching app has no scene yet: the scene signal counts once the process is this old
 const SCENE_SETTLE: f64 = 20.0;
@@ -748,7 +751,7 @@ pub fn run_retail(dir: &Path, alive: &std::sync::atomic::AtomicBool) -> anyhow::
     let mut j = Jetsam::new(cfg, start);
     while alive.load(std::sync::atomic::Ordering::SeqCst) {
         j.sweep(&mut w, false, false);
-        std::thread::sleep(Duration::from_secs_f64(POLL));
+        j.rest(|| false);
     }
     Ok(())
 }
@@ -770,6 +773,8 @@ type Key = (i64, u64);
 pub struct Jetsam {
     cfg: Config,
     start: f64,
+    /// when the phone last went on after it stood still: idle and background time count from here at the earliest
+    awake: f64,
     warned: f64,
     front_asked: f64,
     plists: HashMap<String, Option<plist::Dictionary>>,
@@ -919,6 +924,27 @@ impl Jetsam {
         h[0].0 <= now - CPU_WIN + POLL && cpu - h[0].1 < CPU_IDLE
     }
 
+    /// Until the next sweep: POLL s, and as long as the phone is paused. A paused phone's processes do nothing, which
+    /// is not being idle: they were killed in the freeze, or all at once at the thaw.
+    fn rest(&mut self, paused: impl Fn() -> bool) {
+        let t = now();
+        std::thread::sleep(Duration::from_secs_f64(POLL));
+        let mut stood = now() - t > POLL + STOOD;
+        while paused() {
+            stood = true;
+            std::thread::sleep(Duration::from_secs_f64(POLL));
+        }
+        if stood {
+            self.goes_on(now());
+        }
+    }
+
+    /// The phone goes on after it stood still: what it did before says nothing of now
+    fn goes_on(&mut self, now: f64) {
+        self.awake = now;
+        self.seen.values_mut().for_each(|s| s.cpu.clear());
+    }
+
     /// CPU samples only (--status samples CPU_WIN first)
     pub fn sample(&mut self, w: &mut dyn World) {
         for (dpid, p) in w.procs() {
@@ -1057,6 +1083,7 @@ impl Jetsam {
             };
             let base = self.cfg.k(knob).max(if roomy && !st.uisvc { self.cfg.k("IDLE_HOT") } else { 0.0 });
             let g = self.grace(&r.exe, base);
+            let since = since.max(self.awake);
             // touched or typed while this app was in front: kept INPUT s
             let used = inp != 0.0 && now - inp < self.cfg.k("INPUT") && st.fg_seen >= inp - 2.0 * POLL;
             if now - since > g && !used {
@@ -1098,7 +1125,7 @@ impl Jetsam {
             }
         }
         // HOT's long grace is for app opens: not at an untouched home screen
-        let warm = now - inp.max(self.start) < self.cfg.k("IDLE_HOT");
+        let warm = now - inp.max(self.start).max(self.awake) < self.cfg.k("IDLE_HOT");
         let host_apps = app_rows.iter().any(|&i| !has_any(&rows[i].exe, UISVC));
         let tests_active = testing || crate::xctest::active(&self.cfg.data);
         for r in &rows {
@@ -1106,9 +1133,9 @@ impl Jetsam {
                 if (self.cfg.webkit_with_app && r.exe.contains("com.apple.WebKit.") && host_apps) || has_any(&r.exe, NEVER_EXT) {
                     continue;
                 }
-                if let Some(sm) = r.sm.as_ref().filter(|sm| now - sm.0 > self.grace(&r.exe, self.cfg.k("EXT"))) {
+                if let Some(t) = r.sm.as_ref().map(|sm| now - sm.0.max(self.awake)).filter(|t| *t > self.grace(&r.exe, self.cfg.k("EXT"))) {
                     if !self.debugged(r.dpid, r.start) {
-                        killed.push((r.lpid, r.dpid, r.exe.clone(), format!("extension suspended {:.0} s", now - sm.0)));
+                        killed.push((r.lpid, r.dpid, r.exe.clone(), format!("extension suspended {t:.0} s")));
                     }
                 }
                 continue;
@@ -1128,7 +1155,7 @@ impl Jetsam {
                 continue;
             }
             // clean since its last dirty flip and since it was seen idle
-            let since = jm.0.max(*st.clean.get_or_insert(now));
+            let since = jm.0.max(*st.clean.get_or_insert(now)).max(self.awake);
             let base = match (dirty & 4 != 0, fg_app || tests_active || roomy || (self.cfg.hot.contains(name) && warm)) {
                 (true, _) => self.cfg.k("DIRTY_IDLE").max(if fg_app { self.cfg.k("IDLE_HOT") } else { 0.0 }),
                 (false, true) => self.cfg.k("IDLE_HOT"),
@@ -1169,6 +1196,7 @@ pub fn run(once: bool, verbose: bool, status: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = Config::from_env()?;
+    let state = PathBuf::from(env("X86SIM_STATE").unwrap_or_default());
     let start = now();
     let mut w = Live::new(cfg.clone(), start);
     let mut j = Jetsam::new(cfg, start);
@@ -1185,7 +1213,7 @@ pub fn run(once: bool, verbose: bool, status: bool) -> anyhow::Result<()> {
         if once {
             return Ok(());
         }
-        std::thread::sleep(Duration::from_secs_f64(POLL));
+        j.rest(|| crate::pause::paused(&state));
     }
 }
 
@@ -1331,6 +1359,33 @@ mod tests {
         // 1 runs; 3 may have started since the processes were listed
         assert_eq!(left, [1, 3]);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The time a phone was paused is not idle time: its idle services were all killed at the thaw
+    #[test]
+    fn a_pause_is_not_idle_time() {
+        let cfg = Config {
+            data: std::env::temp_dir().join(format!("x86sim-pause-{}", std::process::id())),
+            daemons: true, demand: ["testd".to_string()].into(), knobs: KNOBS.into_iter().collect(), ..Default::default()
+        };
+        let mut j = Jetsam::new(cfg.clone(), 0.0);
+        let sweep = |j: &mut Jetsam, now: f64| {
+            let s = Sweep {
+                now, procs: vec![(1, 101, "/usr/libexec/testd".into(), 1.0, 0.0)],
+                susp: Some(vec![]), jetsam: Some(vec![(1, 2.0, vec![0, 3])]), front: None, fresh: None,
+                start_of: HashMap::new(), roomy: false, status: false, verbose: false,
+            };
+            j.sweep(&mut Simulated { cfg: cfg.clone(), s, killed: vec![] }, false, false)
+        };
+        for t in 0..10 {
+            assert!(sweep(&mut j, 1000.0 + 2.0 * t as f64).is_empty());
+        }
+        // paused for an hour
+        j.goes_on(4600.0);
+        for t in 0..15 {
+            assert!(sweep(&mut j, 4600.0 + 2.0 * t as f64).is_empty(), "{t}");
+        }
+        assert_eq!((15..25).find_map(|t| sweep(&mut j, 4600.0 + 2.0 * t as f64).first().copied()), Some(101));
     }
 
     #[test]
