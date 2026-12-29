@@ -1050,7 +1050,7 @@ GuestThread::GuestThread() {
     {
         const char *pin = getenv("X86SIM_A64_PIN");
         // the ones that save most over the blocks a phone runs while it boots, opens five apps and scrolls, by exact counts
-        if (!pin) pin = "31,0,8,19,1,30,20,9,10";
+        if (!pin) pin = "31,0,8,19,1,30,20,29,9,10";
         for (const char *q = pin; *q;) {
             c.pinned_regs.Add(atoi(q));
             while (*q && *q != ',') q++;
