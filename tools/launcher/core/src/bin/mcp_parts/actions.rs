@@ -11,7 +11,7 @@ pub fn extend_wait_for(t: &mut Value) {
             t["inputSchema"]["properties"][k] = json!({"type": ty});
         }
         if let Some(d) = t["description"].as_str() {
-            t["description"] = json!(format!("{d} Conditions as expect's (value, label, contains, enabled, selected, focused, count): waits until an element meets them all (gone=true: until none does); a timeout is an error saying what was there instead."));
+            t["description"] = json!(format!("{d} Conditions as expect's (value, label, contains, enabled, selected, focused, count; target \"Saved\" alone is also met by \"Not Saved\", with label \"Saved\" only by that label): waits until an element meets them all (gone=true: until none does); a timeout is an error saying what was there instead."));
         }
     }
 }

@@ -2958,7 +2958,13 @@ pub fn is_off_error(e: &anyhow::Error) -> bool {
     e.contains(OFF_MARK) || e.contains(PAUSED_MARK)
 }
 
-/// Waits until a target is on screen (or, `gone`, no longer is), matched as tap matches it (exact, prefix, substring).
+/// `e` holds the target's text in a longer one: "Not Saved" for "Saved"
+fn part_only(snap: &Snapshot, t: &Target, e: &El) -> bool {
+    t.text().is_some() && !find_all_q(snap, t, 1).iter().any(|x| x.r == e.r)
+}
+
+/// Waits until a target is on screen (or, `gone`, no longer is), matched as tap matches it (exact, prefix, substring; the
+/// answer says when only a part matched).
 /// Wakes on new frames, not on a timer.
 pub fn wait_for(inst: &Instance, target: &str, gone: bool, timeout: Duration) -> Result<Outcome> {
     let t0 = Instant::now();
@@ -2984,6 +2990,7 @@ pub fn wait_for(inst: &Instance, target: &str, gone: bool, timeout: Duration) ->
             if hit.is_some() != gone {
                 let ms = t0.elapsed().as_millis();
                 let did = match hit {
+                    Some(e) if part_only(snap, &t, &e) => format!("{target:?} appeared after {ms} ms, but only as a part of the text (the conditions label and value take the whole one): {}", e.line(snap.screen)),
                     Some(e) => format!("{target:?} appeared after {ms} ms: {}", e.line(snap.screen)),
                     None => format!("{target:?} gone after {ms} ms"),
                 };
