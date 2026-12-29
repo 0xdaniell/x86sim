@@ -300,8 +300,8 @@ formats and what capture changes for an app: [protocols/NET.md](../protocols/NET
 
 ### Devices, apps and GPUs
 
-`phones_list` lists every device with its state, whether it reached the home screen, whether it hangs, and the GPU
-it renders on (`gpu_name`). At the home screen it also gives `input` ("ready", or why touches can't arrive) and
+`phones_list` lists every device (`phone`: only that one) with its state, whether it reached the home screen, whether it hangs, and the GPU
+it renders on (`gpu_name`). It samples CPU for a second; with `cpu=false` it answers at once, for polling. At the home screen it also gives `input` ("ready", or why touches can't arrive) and
 `backboardd` (running or not); a device whose input socket is down or whose backboardd is gone or stopped is
 `unresponsive`, with the reason in `hung_reason`. `sim_recover` brings such a device (or one whose SpringBoard hangs)
 back without a reboot: the stuck backboardd or SpringBoard is restarted through the device's own launchd (`launchctl

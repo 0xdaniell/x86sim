@@ -562,11 +562,15 @@ pub struct Phones {
 impl Phones {
     /// Every device, its CPU sampled over a second, its SpringBoard probed
     pub fn now() -> Phones {
-        let insts = list();
+        Phones::of(list(), 1000)
+    }
+
+    /// These devices, their CPU sampled over `sample_ms` (0: at once, the CPU since this process last asked)
+    pub fn of(insts: Vec<Instance>, sample_ms: u64) -> Phones {
         if insts.is_empty() {
             return Phones { limits: crate::limits::status_now().ok(), ..Default::default() };
         }
-        let (st, table) = sampled(&insts, 1000);
+        let (st, table) = sampled(&insts, sample_ms);
         // the limits' use from the same walk of /proc
         let limits = crate::limits::status_with(Some(&table.1)).ok();
         Phones { phones: summarize(&insts, st, true), limits, ..Default::default() }
@@ -684,14 +688,16 @@ pub(crate) fn report(insts: Vec<Instance>, snapshot: &Snapshot) -> Vec<Summary> 
 
 /// The devices' statuses, CPU sampled over `sample_ms`, and the /proc snapshot they came from
 fn sampled(insts: &[Instance], sample_ms: u64) -> (Vec<Status>, Snapshot) {
-    let mut table = report_snapshot();
+    let first = report_snapshot();
+    let st = with_monitor(|m| m.poll_inner(insts, Poll::Report(&first)));
+    if sample_ms == 0 {
+        return (st, first);
+    }
+    // the Monitor is not held meanwhile: calls made together each waited out the seconds of those before them
+    std::thread::sleep(std::time::Duration::from_millis(sample_ms));
+    let table = report_snapshot();
     let st = with_monitor(|m| {
-        let st = m.poll_inner(insts, Poll::Report(&table));
-        if sample_ms == 0 {
-            return st;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(sample_ms));
-        table = report_snapshot();
+        m.count_from(&first);
         m.poll_inner(insts, Poll::Report(&table))
     });
     (st, table)
@@ -1225,6 +1231,11 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// The next poll counts CPU from `s`, whoever polled since
+    fn count_from(&mut self, s: &Snapshot) {
+        self.last.extend(s.1.iter().map(|(pid, r)| (*pid, (r.ticks, s.0, 0.0))));
+    }
+
     /// (CPU %, PSS MB) of `pid`: CPU since the last poll that saw it, PSS cached for PSS_EVERY (here, and for every
     /// process of this user in `shared`)
     fn sample(&mut self, pid: u32, r: &ProcRow, now: std::time::Instant, hz: f64, bt: f64, shared: Option<&mut SharedPss>, every: f64) -> (f64, f64) {
