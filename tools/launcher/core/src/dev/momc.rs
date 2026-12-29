@@ -253,6 +253,28 @@ fn entity_of(el: &El) -> R<Entity> {
     for e in el.findall("userInfo/entry") {
         put(&mut user_info, own(e.get("key")), own(e.get("value")));
     }
+    let mut indexes: Vec<(Option<String>, Vec<IndexPart>)> = el
+        .findall("fetchIndex")
+        .into_iter()
+        .map(|i| (own(i.get("name")), i.findall("fetchIndexElement").iter().map(|e| (own(e.get("property")), e.get("order") != Some("descending"))).collect()))
+        .collect();
+    // momc appends legacy property indexes after explicit ones, even if they target the same attribute.
+    for attr in el.findall("attribute") {
+        if attr.get("indexed") != Some("YES") {
+            continue;
+        }
+        let Some(property) = attr.get("name") else { continue };
+        let mut chars = property.chars();
+        let Some(first) = chars.next() else { continue };
+        let base = format!("by{}{}Index", first.to_uppercase(), chars.as_str());
+        let mut index = base.clone();
+        let mut suffix = 0;
+        while indexes.iter().any(|(name, _)| name.as_deref() == Some(index.as_str())) {
+            suffix += 1;
+            index = format!("{base}{suffix}");
+        }
+        indexes.push((Some(index), vec![(Some(property.to_string()), true)]));
+    }
     Ok(Entity {
         class_name: own(el.get("representedClassName").filter(|c| !c.is_empty())).or(name.clone()),
         represented: el.get("representedClassName").is_some_and(|c| !c.is_empty()),
@@ -264,11 +286,7 @@ fn entity_of(el: &El) -> R<Entity> {
         user_info,
         attrs: el.findall("attribute").into_iter().map(attr_of).collect::<R<_>>()?,
         rels: el.findall("relationship").into_iter().map(rel_of).collect::<R<_>>()?,
-        indexes: el
-            .findall("fetchIndex")
-            .into_iter()
-            .map(|i| (own(i.get("name")), i.findall("fetchIndexElement").iter().map(|e| (own(e.get("property")), e.get("order") != Some("descending"))).collect()))
-            .collect(),
+        indexes,
         unique: el.findall("uniquenessConstraints/uniquenessConstraint").into_iter().map(|u| u.findall("constraint").iter().map(|c| own(c.get("value"))).collect()).collect(),
     })
 }
@@ -1357,6 +1375,23 @@ mod tests {
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn legacy_attribute_indexes_follow_explicit_indexes() {
+        let xml = br#"<entity name="Item">
+            <attribute name="category" attributeType="String" indexed="YES"/>
+            <attribute name="someURL" attributeType="String" indexed="YES"/>
+            <attribute name="other" attributeType="String" indexed="NO"/>
+            <fetchIndex name="bySomeURLIndex"><fetchIndexElement property="someURL" order="ascending"/></fetchIndex>
+        </entity>"#;
+        let root = super::super::xmltree::parse(xml).unwrap();
+        let entity = entity_of(&root).unwrap_or_else(|_| panic!("invalid entity"));
+        assert_eq!(entity.indexes, vec![
+            (Some("bySomeURLIndex".into()), vec![(Some("someURL".into()), true)]),
+            (Some("byCategoryIndex".into()), vec![(Some("category".into()), true)]),
+            (Some("bySomeURLIndex1".into()), vec![(Some("someURL".into()), true)]),
+        ]);
     }
 
     /// Integer defaults as Apple's momc 27 stores them (checked on a Mac: Moonlight's defaultValueString="YES" on an
