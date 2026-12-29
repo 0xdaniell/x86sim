@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: designgears <bobby@designgears.com>
+Date: Tue, 29 Dec 2026 05:55:00 -0800
+Subject: [PATCH] rt platform: a refused execution says of which commands it
+ was
+
+x86Sim's metal2vulkan is newer than iDroid's: take_refused_executions
+answers each refused execution with its command types. The code of
+reims-vgpu's own 566834a6c, without its tests and comments elsewhere:
+draws refused behind the commit are dropped alone and counted, and only
+dispatches end the command buffer in error.
+
+Upstream-Status: Backport [reims-vgpu 566834a6c; until iDroid pins that commit or a later one]
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../reims-vgpu-vulkan/src/rt_platform/command.rs   | 41 ++++++++++++++++------
+ crates/reims-vgpu-vulkan/src/rt_platform/icb.rs    |  2 +-
+ 2 files changed, 32 insertions(+), 11 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/command.rs b/crates/reims-vgpu-vulkan/src/rt_platform/command.rs
+index 0054b7c..ffa644e 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/command.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/command.rs
+@@ -275,6 +275,11 @@ const IN_FLIGHT_NAMED: usize = 8;
+ /// ended out of memory" and "Ended at its commit").
+ const SIGNALS_UNRUN: &str = "rt-signals-of-unrun";
+ 
++/// The degradation code of an execution of an indirect command buffer's draws that rt refused as it
++/// recorded it behind the command buffer's commit (`super::icb`): none of them drew, and the command
++/// buffer completed without them. The refusal is counted under its kind too, as at a call.
++pub(super) const DRAWS_DROPPED: &str = "rt-draw-execution-dropped";
++
+ /// `MTLCommandBufferErrorOutOfMemory`.
+ const ERROR_OUT_OF_MEMORY: i64 = 8;
+ 
+@@ -1420,17 +1425,32 @@ fn refused_error(code: i64) -> NsErrorText {
+     }
+ }
+ 
+-/// Reports `errors`, why rt refused executions of dispatches it recorded at the commit
+-/// (`super::icb`), and fails the command buffer with `Internal` (1), by `failed`, where it would
+-/// have failed for one refused at its call ([`Stop::answer`]). Run before core's handlers, so the
+-/// guest learns of the error with the completion.
+-fn refused_at_commit(errors: Vec<rt::Error>, failed: &Failed) {
+-    for error in errors {
++/// Reports `refused`, the executions of indirect command buffers rt refused as it recorded them
++/// behind their calls (`super::icb`), each the command types of its buffer and why, and answers each
++/// as the same refusal at its call is answered. One of dispatches fails the command buffer with
++/// `Internal` (1), by `failed`, where its refusal is answered as dropped ([`Stop::answer`]). One of
++/// draws is dropped alone, as any draw rt refuses, and counted ([`DRAWS_DROPPED`]). Run before core's
++/// handlers, so the guest learns of the error with the completion.
++fn refused_executions(
++    refused: impl IntoIterator<Item = (rt::IndirectCommandType, rt::Error)>,
++    failed: &Failed,
++) {
++    for (types, error) in refused {
+         let stop = Stop::Rt(error);
+-        if stop.answer().dropped() {
+-            failed.fail(ERROR_INTERNAL);
++        if super::icb::of_dispatches(types) {
++            if stop.answer().dropped() {
++                failed.fail(ERROR_INTERNAL);
++            }
++            super::blit::report("executeCommandsInBuffer: at the commit", stop);
++        } else {
++            crate::counted_warn!(
++                DRAWS_DROPPED,
++                "an execution of an indirect command buffer's draws was refused once the GPU had \
++                 given them their pipeline states: none of them drew, and the rest of the command \
++                 buffer ran"
++            );
++            super::blit::report("executeCommandsInBuffer: behind the commit", stop);
+         }
+-        super::blit::report("executeCommandsInBuffer: at the commit", stop);
+     }
+ }
+ 
+@@ -1621,7 +1641,8 @@ impl RtObj<RtCommandBuffer> {
+                     #[cfg(test)]
+                     let error = error.or(unrun.then_some(rt::CommandBufferError::OutOfMemory));
+                     failure.completed(error);
+-                    refused_at_commit(made.take_refused_executions(), &failed);
++                    let refused = made.take_refused_executions().into_iter();
++                    refused_executions(refused.map(|r| (r.command_types, r.error)), &failed);
+                     let signals = std::mem::take(&mut left.left.lock().signals);
+                     if error == Some(rt::CommandBufferError::OutOfMemory) {
+                         signal_unrun(
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/icb.rs b/crates/reims-vgpu-vulkan/src/rt_platform/icb.rs
+index f7525f7..bf0d97d 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/icb.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/icb.rs
+@@ -179,7 +179,7 @@ pub struct RtIcb {
+ 
+ /// Whether a buffer of `types` holds dispatches (`MTLIndirectCommandTypeConcurrentDispatch`,
+ /// `MTLIndirectCommandTypeConcurrentDispatchThreads`).
+-fn of_dispatches(types: rt::IndirectCommandType) -> bool {
++pub(super) fn of_dispatches(types: rt::IndirectCommandType) -> bool {
+     let of = rt::IndirectCommandType::CONCURRENT_DISPATCH
+         | rt::IndirectCommandType::CONCURRENT_DISPATCH_THREADS;
+     types.bits() & of.bits() != 0
