@@ -51,7 +51,8 @@ fn add(hash: &mut Sha256, bytes: &[u8]) {
 }
 
 // Expo can omit the native tree when ios/ is ignored. Include native edits independently,
-// including the pod lock and Xcode settings, even in a generated project.
+// including the pod lock and Xcode settings, even in a generated project. ninja's log lies there and
+// changes with every build; a project file counts without its object ids, which prebuild makes up.
 fn native(hash: &mut Sha256, path: &Path, top: bool) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut files = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -59,7 +60,7 @@ fn native(hash: &mut Sha256, path: &Path, top: bool) -> Result<()> {
     for entry in files {
         crate::cancel::check()?;
         let name = entry.file_name();
-        if top && (name == "Pods" || name == "build") {
+        if top && (name == "Pods" || name == "build" || name == ".ninja_log" || name == ".ninja_deps") {
             continue;
         }
         let ty = entry.file_type()?;
@@ -73,7 +74,10 @@ fn native(hash: &mut Sha256, path: &Path, top: bool) -> Result<()> {
         } else {
             hash.update([0]);
             let mut digest = Sha256::new();
-            std::io::copy(&mut fs::File::open(entry.path())?, &mut digest)?;
+            match (name == "project.pbxproj").then(|| dev::pbxproj::read(&entry.path())) {
+                Some(Ok(project)) => digest.update(project.without_ids()),
+                _ => std::io::copy(&mut fs::File::open(entry.path())?, &mut digest).map(drop)?,
+            }
             hash.update(digest.finalize());
         }
     }
@@ -286,10 +290,11 @@ fn cached(cache: &Path, products: &Path, key: &str, limit: u64, rebuild: bool, s
     }
     let mut publish = || -> Result<()> {
         let bytes = size(&app)?;
-        if bytes <= limit && app.join("Info.plist").is_file() && unchanged() {
-            copy(&app, cache, &entry, bytes)?;
-            say("== cached Expo Debug simulator app");
-        }
+        ensure!(app.join("Info.plist").is_file(), "no Info.plist");
+        ensure!(bytes <= limit, "{} MB, more than X86SIM_EXPO_CACHE_MB", bytes >> 20);
+        ensure!(unchanged(), "its inputs changed during the build");
+        copy(&app, cache, &entry, bytes)?;
+        say("== cached Expo Debug simulator app");
         Ok(())
     };
     if let Err(e) = publish() {
@@ -439,6 +444,7 @@ mod tests {
         let old = digest()?;
         fs::create_dir(tmp.0.join("build"))?;
         fs::write(tmp.0.join("build/output"), "generated")?;
+        fs::write(tmp.0.join(".ninja_log"), "# ninja log v7")?;
         assert_eq!(old, digest()?);
         fs::write(tmp.0.join("Delegate.swift"), "new source")?;
         assert_ne!(old, digest()?);
