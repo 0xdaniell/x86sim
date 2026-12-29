@@ -1,87 +1,59 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: designgears <bobby@designgears.com>
 Date: Mon, 28 Dec 2026 10:04:03 -0700
-Subject: [PATCH] surface caches: a picture of two command buffers is copied
- out behind the second, on an integrated GPU too
+Subject: [PATCH] surface caches: a picture of two command buffers is
+ downloaded behind the second
 
-The early copy, which has a surface the CPU reads back in its pages as its writer ends, took only
-surfaces written by one command buffer between two reads, and only on a GPU of its own memory: the
-read-back queue it runs on is made there alone. macOS's WindowServer commits a busy screen's
-picture in two, and an integrated GPU had none at all. Its screen was copied when the CPU's lock
-came, after the picture had ended, and on the device's one queue that copy ran behind the next
+A surface the CPU reads back after each GPU write (such as macOS's
+WindowServer, which commits a busy screen's picture in two command
+buffers) was downloaded at the CPU lock, after the picture had ended,
+where on an integrated GPU's single queue the copy ran behind the next
 frame of whatever app was drawing.
 
-A read now teaches the block how many writes a picture takes (up to four), and the writer that is
-the last of so many is copied out. On a GPU that shares the CPU's memory the copy is the
-download's own, asked right behind that writer, where it goes straight from the images; the lock
-that follows is answered as it lands. A guess that was wrong costs one copy: the lock downloads
-what was written since, as before, and a picture no lock read has the next one copied at its lock.
+A read now teaches the cache how many writes a picture takes (up to
+four), and when the writer that is the last of so many finishes, the
+cache starts a straight download right behind it; the lock that follows
+waits on that copy's landing. A write that no lock reads ends the early
+downloads until the next lock learns anew.
 
-Panning Maps on a Radeon 610M under macOS 27.3.1, with x86Sim's paced swaps: 41 to 46 pictures a
-second instead of 29 to 34; the copy takes the GPU 0.5 ms of a 16 MB screen.
+Refreshed for reims-vgpu 54088c08 (which removed the separate read-back
+queue early-copy path).
 
 Upstream-Status: Pending
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Co-Authored-By: Gemini 4 Neon <noreply@google.com>
 ---
- .../src/graphics/decode/surface_cache.rs      | 213 ++++++++++++++----
- 1 file changed, 167 insertions(+), 46 deletions(-)
+ .../src/graphics/decode/surface_cache.rs      | 103 +++++++++++++++++-
+ 1 file changed, 101 insertions(+), 2 deletions(-)
 
 diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
-index 4193ca43cc6f48bc550a1ab4de4efedb5d51b924..a2bedd94084d2e8880a46b4c5e9dc1088c8ea192 100644
+index 3a4fa97..b7cd9b1 100644
 --- a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
 +++ b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
-@@ -191,10 +191,14 @@
- //! - **Early copy.** A surface the CPU reads back after each GPU write (a decoder's output, or a
- //!   pixel transfer's, that its client locks each frame to read) is copied into its pages as the
- //!   write ends, not at the lock that follows it ([`SurfaceCaches::early_copies`]). Once a
--//!   download copied a write that was the only one since the cache's last copy, the block reads
--//!   back, and each later writer that is again the only one is followed by a command buffer of
--//!   the host's that copies the cache into the pages; the download that follows is answered as
--//!   that copy lands. A writer that holds a video encoder has it committed on its own queue right
-+//!   download copied a picture of a few writes since the last read ([`PICTURE_WRITES`]: one for a
-+//!   decoder, two for macOS's WindowServer, whose screen is drawn in two command buffers), the
-+//!   block reads back, and each later writer that is again the last of so many is followed by a
-+//!   command buffer of the host's that copies the cache into the pages; the download that follows
-+//!   is answered as that copy lands. On a GPU that shares the CPU's memory, which has no
-+//!   read-back queue, it is the download's own copy, asked behind that writer
-+//!   ([`SurfaceCaches::early_downloads`]): made at the lock, it ran behind the next frame of the
-+//!   app, and a busy integrated GPU's screen showed every second picture. A writer that holds a video encoder has it committed on its own queue right
- //!   behind it. Any other writer's goes on the host's read-back queue, waiting on the GPU for the
- //!   writer's end, as one on the writer's queue would hold its later work behind it (a window
- //!   server drawing into a surface that another process captures). A write that no download
-@@ -1719,16 +1723,21 @@ struct IntoPages {
-     landing: Arc<Landing>,
+@@ -664,6 +664,35 @@ pub(crate) fn surface_clients(region: &Region, block: u64) -> Option<u32> {
  }
  
+ /// One surface's device cache.
 +/// The most command buffers a picture the CPU reads back is taken to be drawn in: a decoder's is
 +/// one, and macOS's WindowServer commits a busy screen's in two.
 +const PICTURE_WRITES: u32 = 4;
 +
- /// What a cache knows of the CPU's reads of its surface after the GPU's writes, and its early
- /// copy into the pages ([`SurfaceCaches::early_copies`]).
- #[derive(Default)]
- struct ReadBack {
--    /// Uses that may write the cache counted since it was last copied into its pages: by a
--    /// download, a release or an early copy.
-+    /// Uses that may write the cache counted since the CPU last read the surface (a download,
-+    /// answered by a copy of its own or by an early one), or since a release copied it.
-     writes: u32,
--    /// A download copied a write that was the only one since the cache's last copy: each later
--    /// writer that is again the only one is copied out as it ends.
--    on: bool,
++/// What a cache knows of the CPU's reads of its surface after the GPU's writes, for early
++/// straight downloads behind the last writer of a picture ([`SurfaceCaches::early_downloads`]).
++#[derive(Default)]
++struct ReadBack {
++    /// Uses that may write the cache counted since the CPU last read the surface.
++    writes: u32,
 +    /// The writes the last download found, where they are few enough to be one picture's
-+    /// ([`PICTURE_WRITES`]): the writer that is again the last of so many is copied out as it
++    /// ([`PICTURE_WRITES`]): the writer that is again the last of so many is downloaded as it
 +    /// ends. 0: the surface does not read back.
 +    picture: u32,
-     /// An early copy that no download has asked for since.
-     unread: bool,
-     /// The last early copy, which a download or a release of the cache nothing wrote since waits
-@@ -1742,6 +1751,17 @@ struct ReadBack {
-     copies: Vec<(u64, Arc<Landing>)>,
- }
- 
++    /// An early download that no download has asked for since.
++    unread: bool,
++}
++
 +impl ReadBack {
-+    /// A download asks for the last early copy: whether none did before.
++    /// A download asks for the last early download: whether none did before.
 +    fn read(&mut self) -> bool {
 +        let first = std::mem::take(&mut self.unread);
 +        if first {
@@ -91,318 +63,137 @@ index 4193ca43cc6f48bc550a1ab4de4efedb5d51b924..a2bedd94084d2e8880a46b4c5e9dc108
 +    }
 +}
 +
- /// An early copy of a cache into its pages: a command buffer of the host's on the queue of the
- /// writer it follows, which signals that queue's end event at `value`.
- struct EarlyCopy {
-@@ -7598,7 +7618,7 @@ impl<P: Platform> SurfaceCaches<P> {
-                 let read_back = &mut cache.read_back;
-                 // An early copy that no download followed: the surface no longer reads back.
-                 if std::mem::take(&mut read_back.unread) {
--                    read_back.on = false;
-+                    read_back.picture = 0;
-                     self.counts.early_unread += 1;
+ pub(crate) struct SurfaceCache<P: Platform> {
+     /// The cache: a Private buffer of the surface's bytes, which the block's buffers are.
+     device: P::Buffer,
+@@ -693,6 +722,8 @@ pub(crate) struct SurfaceCache<P: Platform> {
+     generation: Option<u64>,
+     /// A command buffer that may write the cache was committed since the cache was last copied.
+     written: bool,
++    /// What the cache knows of CPU read-backs after GPU writes ([`ReadBack`]).
++    read_back: ReadBack,
+     /// Where the cache may differ from its pages ([`Changed`]): the bytes the host's copies into
+     /// the cache's buffer wrote since its last copy out or fill, which a staged copy out moves
+     /// alone (the module doc, "Written ranges").
+@@ -4481,6 +4512,7 @@ impl<P: Platform> SurfaceCaches<P> {
+             layout,
+             generation: None,
+             written: false,
++            read_back: ReadBack::default(),
+             // Its make's zeros, until its first fill, or its first copy with its pages named; a
+             // fresh deferred block's are its pages' too ([`Self::make_deferred`]).
+             changed: Changed::All,
+@@ -7471,6 +7503,12 @@ impl<P: Platform> SurfaceCaches<P> {
+                 None => {
+                     if let Some(cache) = self.by_block.get_mut(&c.block) {
+                         cache.users.insert(queue, value);
++                        if c.writes {
++                            if std::mem::take(&mut cache.read_back.unread) {
++                                cache.read_back.picture = 0;
++                            }
++                            cache.read_back.writes = cache.read_back.writes.saturating_add(1);
++                        }
+                     }
                  }
-                 // An early copy still reading the cache: the write waits for it on the GPU, as for
-@@ -8268,8 +8288,8 @@ impl<P: Platform> SurfaceCaches<P> {
- 
-     /// The early copies behind command buffer `writer`, just committed on queue `queue`, whose
-     /// counts among the caches' users are `counts` (the module doc): each cache it may write
--    /// whose surface reads back ([`ReadBack`]), where its write is the only one since the cache's
--    /// last copy and no device of the host wrote the pages since its last fill, is copied into
-+    /// whose surface reads back ([`ReadBack`]), where its write is the last of a picture's and no
-+    /// device of the host wrote the pages since its last fill, is copied into
-     /// its pages by a command buffer of the host's. Where the writer holds a video encoder that
-     /// buffer is committed on `on`, the writer's own queue, right behind it, so the copy starts as
-     /// the writer's work ends, waiting for nothing else, and signals that queue's end event next.
-@@ -8285,6 +8305,10 @@ impl<P: Platform> SurfaceCaches<P> {
-         on: Option<OnQueue<'_, P>>,
-         counts: &[Count],
-     ) -> RaiseResult<()> {
-+        // A GPU that shares the CPU's memory has no read-back queue ([`Self::early`]).
-+        if on.is_none() && !self.early {
-+            return self.early_downloads(device, counts);
-+        }
-         // The copies' queue, the end event they signal, and the writer's end it waits for there.
-         let (copies_on, signals) = match &on {
-             Some(on) => (on.queue, queue),
-@@ -8318,7 +8342,7 @@ impl<P: Platform> SurfaceCaches<P> {
-                 }
-             };
-             let read_back = &cache.read_back;
--            if !read_back.on || read_back.writes != 1 || !cache.written {
-+            if read_back.picture == 0 || read_back.writes != read_back.picture || !cache.written {
-                 continue;
              }
-             // Pages in a buffer, or by their runs: a deferred block's not named yet have none,
-@@ -8425,7 +8449,6 @@ impl<P: Platform> SurfaceCaches<P> {
-                 cache.shapes.written_back(&back, &mut self.counts.shapes);
-                 cache.users.insert(signals, next);
-                 let read_back = &mut cache.read_back;
--                read_back.writes = 0;
-                 read_back.unread = true;
-                 read_back.copies.retain(|(_, landing)| !landing.landed());
-                 read_back.copies.push((c.number, Arc::clone(&landing)));
-@@ -8444,6 +8467,50 @@ impl<P: Platform> SurfaceCaches<P> {
-         Ok(())
+@@ -7478,6 +7516,41 @@ impl<P: Platform> SurfaceCaches<P> {
+         Some(value)
      }
  
-+    /// [`Self::early_copies`] on a GPU that shares the CPU's memory: each cache a picture's last
-+    /// writer wrote is copied as its download would copy it ([`Self::write_back`]), asked now, so
-+    /// that the copy runs right behind the writer. Asked at the lock, once the writer has ended,
-+    /// it ran behind what the device's one queue had been given meanwhile: another program's
-+    /// frame. Only where the copy goes straight from the images into the pages, or into the
-+    /// staging pieces the host's CPU empties into them ("Straight downloads"): the one that costs
-+    /// no buffer's memory and no second copy on the GPU.
++    /// Copies each cache a picture's last writer wrote straight into its pages right behind the
++    /// writer ([`Self::write_back`]), so the copy runs before another program's frame enters the
++    /// queue rather than at the CPU lock that follows. Only where the copy goes straight from the
++    /// images into the pages ("Straight downloads"): no buffer memory and no second GPU copy.
 +    fn early_downloads(&mut self, device: &P::Device, counts: &[Count]) -> RaiseResult<()> {
 +        for c in counts {
 +            let block = c.block;
 +            if !c.writes || !self.straight || self.behind_deferred(block, c.number) {
 +                continue;
 +            }
-+            let watched = self.watched.writes(block);
-+            let piece = self.spares.piece;
 +            let Some(cache) = self.by_block.get(&block) else {
 +                continue;
 +            };
 +            let picture = cache.read_back.picture;
 +            if picture == 0
 +                || cache.read_back.writes != picture
-+                || !cache.written
-+                || watched > cache.host_read
++                || !cache.holds_write()
 +                || cache.pages.is_none()
 +                || cache.moves_none_out()
-+                || cache.straight_out(piece).is_none()
++                || cache.straight_out().is_none()
 +            {
 +                continue;
 +            }
-+            let length = cache.moved(Way::Out);
 +            self.write_back(device, block, CopyAnswers::none(), None)?;
 +            if let Some(cache) = self.by_block.get_mut(&block)
-+                && !cache.written
++                && !cache.holds_write()
 +            {
 +                // Read once a download asks for it, which counts the next picture's writes.
 +                cache.read_back.writes = picture;
 +                cache.read_back.unread = true;
-+                self.counts.early += 1;
-+                self.counts.early_bytes += length;
 +            }
 +        }
 +        Ok(())
 +    }
 +
-     /// Fills the cache of the block at `block` from the surface's pages, as of CPU generation
-     /// `generation` or the newer one it holds, on the transfer queue, after every command buffer
-     /// that used it before, reading the host's devices' writes over the pages so far; where a
-@@ -8909,16 +8976,13 @@ impl<P: Platform> SurfaceCaches<P> {
+     /// Command buffer `cb`'s end value `value` on queue `queue`, whose counts among the caches'
+     /// users are `counts`, once it is committed with no video op: each cache it used notes it
+     /// among its CPU's marks, and among its writers' where it may write the cache
+@@ -8006,7 +8079,9 @@ impl<P: Platform> SurfaceCaches<P> {
+         {
              return false;
          }
-         let read_back = &mut cache.read_back;
--        match read_back.copy.as_ref() {
--            Some(copy) => {
--                if copy.landing.try_landed() != Some(true) {
--                    return false;
--                }
--                if std::mem::take(&mut read_back.unread) {
--                    self.counts.early_read += 1;
--                }
--            }
--            None => self.counts.clean += 1,
-+        if (read_back.copy.as_ref()).is_some_and(|copy| copy.landing.try_landed() != Some(true)) {
-+            return false;
-+        }
-+        if read_back.read() {
-+            self.counts.early_read += 1;
-+        } else if read_back.copy.is_none() {
+-        self.counts.clean += 1;
++        if !cache.read_back.read() {
 +            self.counts.clean += 1;
-         }
++        }
          true
      }
-@@ -8947,17 +9011,17 @@ impl<P: Platform> SurfaceCaches<P> {
-             // An early copy, landed or not, holds the cache's last write: answered as it lands.
-             // So does a copy on the transfer queue not yet landed, which an earlier download whose
-             // answer the kext stopped waiting for, or a block named again, asked.
-+            let mut read = false;
-             let early = (self.by_block.get_mut(&block)).and_then(|cache| {
--                let read_back = &mut cache.read_back;
--                let copy = read_back.copy.as_ref()?;
--                if std::mem::take(&mut read_back.unread) {
--                    self.counts.early_read += 1;
--                }
--                Some(Arc::clone(&copy.landing))
-+                read = cache.read_back.read();
-+                (cache.read_back.copy.as_ref()).map(|copy| Arc::clone(&copy.landing))
-             });
-+            if read {
-+                self.counts.early_read += 1;
-+            }
-             let landings: Vec<Arc<Landing>> =
-                 early.into_iter().chain(self.out_copy(block)).collect();
+ 
+@@ -8034,8 +8109,12 @@ impl<P: Platform> SurfaceCaches<P> {
+             // A copy not yet landed, which an earlier download whose answer the kext stopped
+             // waiting for, or a block named again, asked, holds the cache's last write: answered
+             // as it lands.
++            let read = self
++                .by_block
++                .get_mut(&block)
++                .is_some_and(|cache| cache.read_back.read());
+             let landings: Vec<Arc<Landing>> = self.out_copy(block).into_iter().collect();
 -            if landings.is_empty() && !written && self.by_block.contains_key(&block) {
 +            if landings.is_empty() && !read && !written && self.by_block.contains_key(&block) {
                  self.counts.clean += 1;
              }
              if let Some(trace) = trace {
-@@ -8966,11 +9030,14 @@ impl<P: Platform> SurfaceCaches<P> {
+@@ -8044,6 +8123,17 @@ impl<P: Platform> SurfaceCaches<P> {
              after_landings(landings, answers);
              return Ok(());
          }
--        // The CPU reads back a write that was the only one since the cache's last copy: the next
--        // such writer is copied out as it ends ([`Self::early_copies`]).
 +        // The CPU reads back a picture drawn in as many writes as came since its last read: the
-+        // next picture's last writer is copied out as it ends ([`Self::early_copies`]).
-         if let Some(cache) = self.by_block.get_mut(&block) {
-             let read_back = &mut cache.read_back;
--            read_back.on = read_back.writes == 1;
++        // next picture's last writer is downloaded as it ends ([`Self::early_downloads`]).
++        if let Some(cache) = self.by_block.get_mut(&block) {
++            let read_back = &mut cache.read_back;
 +            read_back.picture = match read_back.writes {
 +                few @ 1..=PICTURE_WRITES => few,
 +                _ => 0,
 +            };
-             read_back.unread = false;
-         }
++            read_back.unread = false;
++            read_back.writes = 0;
++        }
          if self.unattached(block).is_some() {
-@@ -13174,14 +13241,16 @@ impl<P: Platform> Caches<P> {
-             state.over_written(&uses.blocks, &uses.over);
-             // An early copy goes through the cache's buffer: one whose CPU reads its writes back,
-             // its pages in a buffer or by their runs, as copied pages take none
--            // ([`SurfaceCaches::early_copies`]).
-+            // ([`SurfaceCaches::early_copies`]); not one that goes straight
-+            // ([`SurfaceCaches::early_downloads`]).
-+            let through = state.early || uses.video;
-             let buffers = (uses.blocks.iter())
--                .filter(|c| c.writes)
-+                .filter(|c| c.writes && through)
-                 .filter_map(|c| {
-                     let early = MemoryFor::EarlyCopy;
-                     state.deferred_buffer(c.block, early, |cache| {
-                         let copied = matches!(cache.pages, Some(CachePages::Copied(_)) | None);
--                        cache.read_back.on && !copied
-+                        cache.read_back.picture != 0 && !copied
-                     })
-                 })
-                 .collect();
-@@ -27528,6 +27597,55 @@ pub(super) mod tests {
-         );
-     }
- 
-+    /// A picture drawn in two command buffers (macOS's WindowServer commits a busy screen's so)
-+    /// that the CPU reads each time is copied into its pages behind the second one, not behind
-+    /// the first and not at the lock; a picture of one again after it is learned anew.
-+    #[test]
-+    fn a_picture_of_two_writers_is_copied_out_behind_the_second() {
-+        let r = cached();
-+        let cache = cache_id(&r);
-+        let queue = r.device.new_command_queue().unwrap();
-+        let write = || {
-+            let mark = r.p.call_log().mark();
-+            decode_into(&r, 7, &queue);
-+            let copied = copies(&r.p.call_log().since(mark));
-+            copied.iter().filter(|(from, _)| *from == cache).count()
-+        };
-+        let read = || {
-+            r.p.world().complete_all(CompleteOn::Caller);
-+            let mark = r.p.call_log().mark();
-+            let done = download(&r, BLOCK);
-+            let copied = copies(&r.p.call_log().since(mark));
-+            r.p.world().complete_all(CompleteOn::Caller);
-+            assert!(done.load(Ordering::SeqCst));
-+            assert!(copied.iter().all(|(from, _)| *from == cache));
-+            copied.len()
-+        };
-+        assert_eq!((write(), write(), read()), (0, 0, 1), "learned at the lock");
-+        for _ in 0..3 {
-+            assert_eq!((write(), write(), read()), (0, 1, 0), "behind the second");
+             log::warn!(
+                 "the IOSurface block at {block:#x}: a SURFACE_DOWNLOAD of a deferred block whose \
+@@ -12227,6 +12317,15 @@ impl<P: Platform> Caches<P> {
+         let deferred = state.deferred_ways(&uses.blocks);
+         reserve_ahead(&mut state, device, &deferred);
+         state.after_recovery(device);
++        let early = state.all_made(&uses.follows) && is_taken(taken.as_ref());
++        if done.is_ok()
++            && early
++            && let Err(raise) = state.early_downloads(device, &uses.blocks)
++        {
++            log::warn!(
++                "the surface caches: early download behind a command buffer on queue {queue:#x} failed ({raise:?})"
++            );
 +        }
-+        assert_eq!(
-+            (write(), read()),
-+            (0, 1),
-+            "a picture of one: at the lock once"
-+        );
-+        assert_eq!((write(), read()), (1, 0), "then behind it");
-+        let counts = r.dec.caches().counts();
-+        assert_eq!(
-+            (counts.early, counts.early_read, counts.early_unread),
-+            (4, 4, 0)
-+        );
-+        // More writers than a picture has: the surface does not read back.
-+        for _ in 0..=PICTURE_WRITES {
-+            write();
-+        }
-+        assert_eq!(read(), 1);
-+        for _ in 0..=PICTURE_WRITES {
-+            assert_eq!(write(), 0);
-+        }
-+    }
-+
-     /// A read-back surface whose cache copies by its pages' runs is copied out behind its next
-     /// writer by them, as one with a view is through it: the host's command buffer behind the
-     /// writer copies the cache into the runs, and the download that follows copies nothing more
-@@ -27666,16 +27784,16 @@ pub(super) mod tests {
-         );
-     }
- 
--    /// Only a write that was the only one since the cache's last copy, read back, starts the
--    /// early copies; a write that no download followed ends them, and the lock after it
--    /// downloads as before, which starts them again. A writer whose queue the decoder does not
-+    /// A picture's writes, read back, start the early copies, behind as many writes as it had; a
-+    /// write that no download followed ends them, and the lock after it downloads as before,
-+    /// which starts them again. A writer whose queue the decoder does not
-     /// hand over (one that holds no video encoder) takes its copy on the host's read-back queue,
-     /// which waits there on the GPU for the writer's end
-     #[test]
-     fn a_write_no_lock_followed_ends_the_early_copies() {
-         let mut r = cached();
-         let queue = r.device.new_command_queue().unwrap();
--        // Two writes, then the lock: no reading back.
-+        // Two writes, then the lock: a picture of two.
-         use_surfaces(&mut r, 2, 0x200, &[(BLOCK, 0, true)]);
-         let (_, copied) = decode_then_lock(&r, 7, &queue);
-         assert_eq!(copied.len(), 1);
-@@ -27683,11 +27801,11 @@ pub(super) mod tests {
-         decode_into(&r, 7, &queue);
-         assert!(
-             copies(&r.p.call_log().since(mark)).is_empty(),
--            "not read back"
-+            "behind the first of two"
-         );
-         r.p.world().complete_all(CompleteOn::Caller);
-         let (_, copied) = decode_then_lock(&r, 7, &queue);
--        assert_eq!(copied.len(), 1, "two writes since the last copy");
-+        assert!(copied.is_empty(), "copied out behind the second");
- 
-         // One write, then the lock: the next write is copied out early, a writer that holds no
-         // video encoder on the read-back queue, after the writer's end; its lock copies nothing
-@@ -27727,11 +27845,13 @@ pub(super) mod tests {
-             "the lock's download alone"
-         );
-         assert_eq!(r.dec.caches().counts().early_unread, 1);
-+        // It counted that write too, for a picture of two: the lock after the next one learns anew.
-+        assert_eq!(decode_then_lock(&r, 7, &queue).1.len(), 1);
-         let mark = r.p.call_log().mark();
-         decode_into(&r, 7, &queue);
-         assert_eq!(copies(&r.p.call_log().since(mark)).len(), 1, "early again");
-         r.p.world().complete_all(CompleteOn::Caller);
--        assert_eq!(r.dec.caches().counts().early, 3);
-+        assert_eq!(r.dec.caches().counts().early, 4);
-     }
- 
-     /// An early copy on the host's read-back queue still in flight holds the cache's next writer
-@@ -27801,13 +27921,14 @@ pub(super) mod tests {
-             "landed"
-         );
- 
--        // The lock after that write downloads it, the only one since the early copy: read back
--        // again, and an early copy in flight at the release.
-+        // The lock after that write downloads it, the second since the last lock; a picture of one
-+        // after it is read back again, and an early copy is in flight at the release.
-         let mark = r.p.call_log().mark();
-         let done = download(&r, BLOCK);
-         assert_eq!(copies(&r.p.call_log().since(mark)).len(), 1);
-         r.p.world().complete_all(CompleteOn::Caller);
-         assert!(done.load(Ordering::SeqCst));
-+        assert_eq!(decode_then_lock(&r, 7, &queue).1.len(), 1);
-         decode_into(&r, 7, &queue);
-         let mark = r.p.call_log().mark();
-         let released = release(&r, BLOCK);
--- 
-2.98.0
-
+         if done.is_ok() {
+             state.leave(&uses.blocks, &uses.follows, taken);
+         } else {

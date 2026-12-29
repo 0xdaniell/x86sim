@@ -120,7 +120,7 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 		export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
 		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features \
 			-- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
-		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features \
+		nice cargo build --release -p reims-vgpu-c -p reims-vgpu --no-default-features \
 			--bin reims-vgpu-compile) || rc=$?
 	git -C "$GS/reims-vgpu" checkout -q -- .
 	[ "$rc" = 0 ] || exit "$rc"
