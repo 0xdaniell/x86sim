@@ -5,6 +5,7 @@ use crate::aot::Lock;
 use crate::dev::{self, work_dir, TempDir};
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,6 +80,28 @@ fn native(hash: &mut Sha256, path: &Path, top: bool) -> Result<()> {
     Ok(())
 }
 
+/// What differs between two terminals, agents or starts of the AppImage, and is no input of a build
+const SESSION: &[&str] = &[
+    "PWD", "OLDPWD", "SHLVL", "_", "OWD", "ARGV0", "APPDIR", "COLUMNS", "LINES", "TERM", "TERM_SESSION_ID", "TMUX", "TMUX_PANE", "STY", "WINDOWID",
+    "SSH_AUTH_SOCK", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "XDG_SESSION_ID", "XDG_ACTIVATION_TOKEN", "INVOCATION_ID", "JOURNAL_STREAM",
+    "X86SIM_EXPO_REBUILD", "X86SIM_EXPO_CACHE_MB", "X86SIM_EXPO_BUILD_SLOTS", "X86SIM_GROUP", "X86SIM_PRIORITY", "X86SIM_PHONE", "X86SIM_PHONE_GIVEN", "X86SIM_POOL",
+];
+
+/// The environment as the key takes it, sorted: without SESSION, and the AppImage's mount folder (another one at every
+/// start) by its name. The program itself is in the key apart from this.
+fn build_env(env: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    let mount = env.iter().find(|(k, _)| k == "APPDIR").and_then(|(_, v)| v.to_str()).filter(|v| v.len() > 1).map(String::from);
+    let mut env: Vec<_> = env.into_iter().filter(|(k, _)| !k.to_str().is_some_and(|k| SESSION.contains(&k))).map(|(k, v)| {
+        let v = match (&mount, v.to_str()) {
+            (Some(m), Some(s)) => s.replace(m.as_str(), "$APPDIR").into(),
+            _ => v,
+        };
+        (k, v)
+    }).collect();
+    env.sort();
+    env
+}
+
 fn key(dir: &Path, js: &js::Js) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let root = dir.canonicalize()?;
@@ -114,12 +137,7 @@ fn key(dir: &Path, js: &js::Js) -> Result<String> {
         hash.update(m.ctime_nsec().to_le_bytes());
     }
     // Plugins can read the environment. Only its digest participates, never log or store values.
-    let mut env = std::env::vars_os().collect::<Vec<_>>();
-    env.sort();
-    for (k, v) in env {
-        if matches!(k.to_str(), Some("PWD" | "OLDPWD" | "SHLVL" | "_" | "X86SIM_EXPO_REBUILD" | "X86SIM_EXPO_CACHE_MB" | "X86SIM_EXPO_BUILD_SLOTS")) {
-            continue;
-        }
+    for (k, v) in build_env(std::env::vars_os().collect()) {
         add(&mut hash, k.as_encoded_bytes());
         add(&mut hash, v.as_encoded_bytes());
     }
@@ -196,6 +214,46 @@ fn copy(app: &Path, parent: &Path, dest: &Path, bytes: u64) -> Result<PathBuf> {
     Ok(dest.join(app.file_name().context("missing app name")?))
 }
 
+/// The caller's own copy of a stored app: one per stored build, used again by the next hit. Copies no build used for an
+/// hour go (an install may still read a recent one).
+fn local_copy(entry: &Path, app: &Path, products: &Path, key: &str) -> Result<PathBuf> {
+    let stored = fs::metadata(entry.join("bytes")).and_then(|m| m.modified()).ok();
+    let stored = stored.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let dst = products.join(format!("{key}-{stored:x}"));
+    let mut result = dst.join(app.file_name().context("missing app name")?);
+    if !result.join("Info.plist").is_file() {
+        let _ = fs::remove_dir_all(&dst);
+        result = copy(app, products, &dst, 0)?;
+    }
+    let now = std::time::SystemTime::now();
+    fs::File::open(&dst)?.set_modified(now)?;
+    for e in fs::read_dir(products)?.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).is_ok_and(|d| d.as_secs() > 3600));
+        if old && e.path() != dst && e.path().is_dir() {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+    Ok(result)
+}
+
+fn products(d: &Path) -> PathBuf {
+    d.join("ios/build/x86sim")
+}
+
+/// Notes which app the last simulator build of D gave, when that is a reused one: what `--no-build` installs
+pub fn note(d: &Path, app: &Path) {
+    let last = products(d).join("last");
+    let _ = match app.strip_prefix(products(d)) {
+        Ok(rel) => fs::write(last, rel.as_os_str().as_encoded_bytes()),
+        Err(_) => fs::remove_file(last),
+    };
+}
+
+/// The reused app the last simulator build of D gave
+pub fn last(d: &Path) -> Option<PathBuf> {
+    Some(products(d).join(fs::read_to_string(products(d).join("last")).ok()?)).filter(|a| a.join("Info.plist").is_file())
+}
+
 fn cached(cache: &Path, products: &Path, key: &str, limit: u64, rebuild: bool, say: Say,
           compile: impl FnOnce(Say) -> Result<PathBuf>, unchanged: impl Fn() -> bool) -> Result<PathBuf> {
     let lock = entry_lock(cache, key);
@@ -213,8 +271,7 @@ fn cached(cache: &Path, products: &Path, key: &str, limit: u64, rebuild: bool, s
     if entry.is_dir() && !rebuild {
         let app = fs::read_dir(&entry)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|s| s == "app") && p.join("Info.plist").is_file());
         if let Some(app) = app {
-            let dst = products.join(crate::rwi::uuid());
-            let result = copy(&app, products, &dst, 0)?;
+            let result = local_copy(&entry, &app, products, key)?;
             fs::File::open(&entry)?.set_modified(std::time::SystemTime::now())?;
             say("== reused Expo Debug simulator app");
             drop(guard);
@@ -251,7 +308,7 @@ pub fn build(d: &Path, js: &js::Js, say: Say, compile: impl FnOnce(Say) -> Resul
         return compile(say);
     };
     let rebuild = crate::config::get("X86SIM_EXPO_REBUILD").as_deref() == Some("1");
-    cached(&work_dir().join("expo-cache"), &d.join("ios/build/x86sim"), &k, budget(), rebuild, say, compile,
+    cached(&work_dir().join("expo-cache"), &products(d), &k, budget(), rebuild, say, compile,
         || key(d, js).is_ok_and(|after| after == k))
 }
 
@@ -315,6 +372,44 @@ mod tests {
         run(10, true)?;
         assert_eq!(fs::read_to_string(cache.join(k).join("Demo.app/Info.plist"))?, "v2");
         Ok(())
+    }
+
+    #[test]
+    fn a_hit_reuses_its_copy_and_is_the_last_build() -> Result<()> {
+        let tmp = fixture();
+        let (cache, own, k) = (tmp.0.join("cache"), products(&tmp.0), "e".repeat(64));
+        let app = tmp.0.join("Demo.app");
+        let run = |rebuild| cached(&cache, &own, &k, 64, rebuild, &mut |_| {}, |_| Ok(app.clone()), || true);
+        assert_eq!(run(false)?, app);
+        note(&tmp.0, &app);
+        assert_eq!(last(&tmp.0), None);
+        let old = own.join("old");
+        fs::create_dir_all(&old)?;
+        fs::File::open(&old)?.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))?;
+        let hit = run(false)?;
+        assert!(hit.starts_with(&own) && !old.exists());
+        assert_eq!(run(false)?, hit);
+        note(&tmp.0, &hit);
+        assert_eq!(last(&tmp.0), Some(hit.clone()));
+        // built again under the same key: not the old copy
+        fs::write(app.join("Info.plist"), "v2")?;
+        assert_eq!(run(true)?, app);
+        note(&tmp.0, &app);
+        assert_eq!(last(&tmp.0), None);
+        assert_eq!(fs::read_to_string(run(false)?.join("Info.plist"))?, "v2");
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_or_mount_is_no_input_but_other_settings_are() {
+        let env = |mount: &str, tty: &str, flag: &str| {
+            build_env([("APPDIR", mount), ("X86SIM_DARLING_STAGE", &format!("{mount}/usr/share")), ("SSH_TTY", tty), ("FLAG", flag)]
+                .map(|(k, v)| (k.into(), v.into())).to_vec())
+        };
+        let one = env("/tmp/.mount_a", "/dev/pts/1", "1");
+        assert_eq!(one, env("/tmp/.mount_b", "/dev/pts/2", "1"));
+        assert_ne!(one, env("/tmp/.mount_a", "/dev/pts/1", "2"));
+        assert_eq!(one.len(), 2);
     }
 
     #[test]

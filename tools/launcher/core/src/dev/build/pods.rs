@@ -63,10 +63,15 @@ pub fn build(d: &Path, kind: Kind, device: bool, release: bool, say: Say) -> Res
         let _slot = if parallel { Some(super::expo_cache::producer_slot()?) } else { None };
         compile(d, &js, device, release, say)
     };
-    if kind == Kind::Expo && !device && !release && super::expo_cache::budget() > 0 {
-        return super::expo_cache::build(d, &js, say, compile);
+    let app = if kind == Kind::Expo && !device && !release && super::expo_cache::budget() > 0 {
+        super::expo_cache::build(d, &js, say, compile)?
+    } else {
+        compile(say)?
+    };
+    if !device {
+        super::expo_cache::note(d, &app);
     }
-    compile(say)
+    Ok(app)
 }
 
 fn compile(d: &Path, js: &Js, device: bool, release: bool, say: Say) -> Result<PathBuf> {

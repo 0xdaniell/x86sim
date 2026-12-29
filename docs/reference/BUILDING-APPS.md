@@ -136,8 +136,10 @@ Notes per toolchain:
   on checkout-specific paths can defeat reuse. Leave caching off for those projects.
   The cache publishes completed products by rename and evicts older unused products under
   `$X86SIM_SCRATCH/dev/expo-cache`. A hit copies into the checkout's `ios/build/x86sim` using
-  copy-on-write where available. Those local build outputs are independent of eviction and the
-  cache budget. Clean them with the rest of ios/build when no longer needed.
+  copy-on-write where available. The next hits use the same copy, and copies no build used for an
+  hour are removed. They are independent of eviction and the cache budget. `dev run --no-build`
+  installs the copy when the last build was a hit. Terminal, SSH and AppImage mount variables are
+  not part of the key, every other environment variable is.
 - **Concurrent builds.** Set the same `X86SIM_EXPO_BUILD_SLOTS` for all workers sharing scratch
   (default 1, maximum 32). The existing `XCBUILD_JOBS` limits jobs per compiler invocation
   (default 4). Builds of one workspace exclude each other. Dependency preparation stays serialized
