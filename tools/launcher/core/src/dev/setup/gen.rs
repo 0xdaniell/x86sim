@@ -45,30 +45,45 @@ pub fn job_steps(id: &str) -> &'static [&'static str] {
     }
 }
 
+/// What is wrong with an Install::Old
+const OLD: &str = "an older build, which can fail on a list in a property list";
+
+/// The file in an install dir that says how its program was linked (sdk::STATIC_STDLIB)
+const LINKED: &str = "linked";
+
 /// What an install dir (NAME/current, NAME/NAME-<version>) holds
 #[derive(Debug, PartialEq)]
 enum Install {
     Ready,
-    /// XcodeGen from before its default build settings were copied: its binary without them (setup adds them, no rebuild)
-    NoPresets,
+    /// a program linked another way than setup links it now, or XcodeGen without its default build settings: setup builds
+    /// it again
+    Old,
     Missing,
 }
 
 fn install_state(t: &Tool, d: &Path) -> Install {
-    if d.join(t.marker).exists() {
+    let whole = d.join(t.marker).exists();
+    // Tuist's is a library, linked dynamically
+    if whole && (t.id == "tuist" || std::fs::read_to_string(d.join(LINKED)).is_ok_and(|l| l == super::sdk::STATIC_STDLIB.join(" "))) {
         Install::Ready
-    } else if t.id == "xcodegen" && d.join("xcodegen").exists() {
-        Install::NoPresets
+    } else if whole || d.join(t.id).exists() {
+        Install::Old
     } else {
         Install::Missing
     }
 }
 
-/// The installed tool's dir (NAME/current), when installed
+/// The installed tool's dir (NAME/current), when installed: an old build too, which still does most projects
 pub fn current(id: &str) -> Option<PathBuf> {
     let t = TOOLS.iter().find(|t| t.id == id)?;
     let d = data_dir(id).join("current");
-    (install_state(t, &d) == Install::Ready).then_some(d)
+    d.join(t.marker).exists().then_some(d)
+}
+
+/// The line that says the installed tool is an old build and how to update it; None when it is up to date or missing
+pub fn old_note(id: &str) -> Option<String> {
+    let t = TOOLS.iter().find(|t| t.id == id)?;
+    (install_state(t, &data_dir(id).join("current")) == Install::Old).then(|| format!("{} is {OLD}; update it: x86sim dev setup {id}", t.title))
 }
 
 /// Whether the installed tool's program starts (`<id> version`); else the first line it printed. A program whose shared
@@ -106,13 +121,7 @@ pub fn pieces() -> Vec<Piece> {
                     Ok(()) => Piece::new(t.id, t.title, "ok", version(t.id, &d), ""),
                     Err(e) => Piece::new(t.id, t.title, "stale", format!("installed, but it does not run: {e}"), format!("x86sim dev setup {}", t.id)),
                 },
-                Install::NoPresets => Piece::new(
-                    t.id,
-                    t.title,
-                    "stale",
-                    format!("{} installed without its default build settings (an older install): a project.yml target gets no PRODUCT_NAME", version(t.id, &d)),
-                    format!("x86sim dev setup {}", t.id),
-                ),
+                Install::Old => Piece::new(t.id, t.title, "stale", OLD, format!("x86sim dev setup {}", t.id)),
                 Install::Missing => Piece::new(t.id, t.title, "warn", format!("not installed ({})", t.needed_for), format!("x86sim dev setup {}", t.id)),
             }
         })
@@ -157,16 +166,11 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 /// never read). With none of them `xcodegen generate` printed `No "base" settings found`, a target without its own
 /// PRODUCT_NAME built as `.app`, and xcodebuild stopped at "Multiple commands produce
 /// '…/Debug-iphonesimulator/.app'" (exit 65). The folder from the sources goes next to the binary (the build runs
-/// current/xcodegen itself, no symlink), copied whole before it is put in place: its base.yml is the install's marker.
+/// current/xcodegen itself, no symlink).
 fn add_setting_presets(src: &Path, to: &Path) -> Result<()> {
     let presets = src.join("SettingPresets");
     anyhow::ensure!(presets.join("base.yml").is_file(), "XcodeGen's sources have no SettingPresets/base.yml in {}", src.display());
-    let tmp = to.join(".SettingPresets.tmp");
-    let _ = std::fs::remove_dir_all(&tmp);
-    copy(&presets, &tmp)?;
-    let _ = std::fs::remove_dir_all(to.join("SettingPresets"));
-    std::fs::rename(&tmp, to.join("SettingPresets"))?;
-    Ok(())
+    copy(&presets, &to.join("SettingPresets"))
 }
 
 /// `x86sim dev setup carthage|xcodegen|tuist`
@@ -178,13 +182,8 @@ pub fn install(id: &str, say: &mut dyn FnMut(&str)) -> Result<i32> {
     let name = format!("{id}-{}", p.version);
     let dest = root.join(&name);
     let tool = TOOLS.iter().find(|t| t.id == id).unwrap();
-    if install_state(tool, &dest) == Install::NoPresets {
-        // an install from before its default build settings were copied: add them, without building it again
-        let src = tempdir(&root, ".build")?;
-        let s = src.0.join("XcodeGen");
-        clone(id, &s, say)?;
-        say("== xcodegen: add its default build settings");
-        add_setting_presets(&s, &dest)?;
+    if install_state(tool, &dest) == Install::Old {
+        say(&format!("{id}: the installed one is an older build: building it again"));
     }
     if install_state(tool, &dest) != Install::Ready || runs(tool, &dest).is_err() {
         which("swift").context("needs the Linux Swift toolchain: x86sim dev setup swift")?;
@@ -249,6 +248,9 @@ pub fn install(id: &str, say: &mut dyn FnMut(&str)) -> Result<i32> {
                 std::fs::write(out.join("version"), format!("{}\n", p.version))?;
             }
         }
+        if id != "tuist" {
+            std::fs::write(out.join(LINKED), super::sdk::STATIC_STDLIB.join(" "))?;
+        }
         let _ = std::fs::remove_dir_all(&dest);
         std::fs::rename(&out, &dest)?;
     }
@@ -272,46 +274,36 @@ let package = Package(
 mod tests {
     use super::*;
 
-    /// The default build settings come from XcodeGen's sources and go next to its binary, whole or not at all (their
-    /// base.yml is the install's marker); sources without them are refused rather than installed without them
+    /// An install setup would link another way now (XcodeGen from before Foundation's Array bridging was linked in fails on
+    /// a list in an Info.plist), or one without XcodeGen's default build settings, is built again; one like now's is kept
     #[test]
-    fn xcodegen_gets_its_default_build_settings() {
-        let d = crate::aot::scratch().join(format!("xcodegen-presets-{}", std::process::id()));
+    fn an_older_build_is_built_again() {
+        let d = crate::aot::scratch().join(format!("gen-old-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
+        let tool = |id| TOOLS.iter().find(|t| t.id == id).unwrap();
         let (src, out) = (d.join("XcodeGen"), d.join("xcodegen-2.49.0"));
-        for (f, text) in [("base.yml", "ALWAYS_SEARCH_USER_PATHS: NO\n"), ("Products/application.yml", "PRODUCT_NAME: $(TARGET_NAME)\n")] {
-            let p = src.join("SettingPresets").join(f);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
-        let xcodegen = TOOLS.iter().find(|t| t.id == "xcodegen").unwrap();
-        // an install from before they were copied: its binary, a partial copy and a stray .tmp from a stopped one
-        std::fs::create_dir_all(out.join("SettingPresets/Products")).unwrap();
-        std::fs::create_dir_all(out.join(".SettingPresets.tmp")).unwrap();
+        std::fs::create_dir_all(src.join("SettingPresets/Products")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(install_state(tool("xcodegen"), &out), Install::Missing);
         std::fs::write(out.join("xcodegen"), "").unwrap();
-        assert_eq!(install_state(xcodegen, &out), Install::NoPresets);
+        std::fs::write(out.join(LINKED), super::super::sdk::STATIC_STDLIB.join(" ")).unwrap();
+        // sources without the settings are refused rather than installed without them
+        assert!(add_setting_presets(&src, &out).is_err());
+        assert_eq!(install_state(tool("xcodegen"), &out), Install::Old);
+        std::fs::write(src.join("SettingPresets/base.yml"), "ALWAYS_SEARCH_USER_PATHS: NO\n").unwrap();
+        std::fs::write(src.join("SettingPresets/Products/application.yml"), "PRODUCT_NAME: $(TARGET_NAME)\n").unwrap();
         add_setting_presets(&src, &out).unwrap();
-        assert_eq!(install_state(xcodegen, &out), Install::Ready);
         assert_eq!(std::fs::read_to_string(out.join("SettingPresets/Products/application.yml")).unwrap(), "PRODUCT_NAME: $(TARGET_NAME)\n");
-        assert!(!out.join(".SettingPresets.tmp").exists());
-        // a copy that stops part way leaves the install without its marker, so setup adds them again
-        let other = d.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("xcodegen"), "").unwrap();
-        let unreadable = src.join("SettingPresets/Products/application.yml");
-        std::fs::set_permissions(&unreadable, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-        if std::fs::File::open(&unreadable).is_err() {
-            assert!(add_setting_presets(&src, &other).is_err());
-            assert_eq!(install_state(xcodegen, &other), Install::NoPresets);
-        }
-        std::fs::set_permissions(&unreadable, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-        std::fs::remove_dir_all(src.join("SettingPresets")).unwrap();
-        assert!(add_setting_presets(&src, &other).is_err());
-        // the other tools have no such state
-        let carthage = TOOLS.iter().find(|t| t.id == "carthage").unwrap();
-        std::fs::write(other.join("carthage"), "").unwrap();
-        assert_eq!(install_state(carthage, &other), Install::Ready);
-        assert_eq!(install_state(carthage, &d.join("none")), Install::Missing);
+        assert_eq!(install_state(tool("xcodegen"), &out), Install::Ready);
+        std::fs::write(out.join(LINKED), "--static-swift-stdlib").unwrap();
+        assert_eq!(install_state(tool("xcodegen"), &out), Install::Old);
+        std::fs::remove_file(out.join(LINKED)).unwrap();
+        assert_eq!(install_state(tool("xcodegen"), &out), Install::Old);
+        // Tuist's library is not linked this way
+        std::fs::create_dir_all(out.join("lib")).unwrap();
+        assert_eq!(install_state(tool("tuist"), &out), Install::Missing);
+        std::fs::write(out.join("lib/libProjectDescription.so"), "").unwrap();
+        assert_eq!(install_state(tool("tuist"), &out), Install::Ready);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -331,7 +323,6 @@ mod tests {
         tool("[ \"$1\" = version ] && echo 0.40.0");
         assert_eq!(runs(carthage, &d), Ok(()));
         tool("echo 'carthage: error while loading shared libraries: libswiftCore.so: cannot open shared object file' >&2; exit 127");
-        assert_eq!(install_state(carthage, &d), Install::Ready);
         assert_eq!(runs(carthage, &d), Err("carthage: error while loading shared libraries: libswiftCore.so: cannot open shared object file".into()));
         // Tuist's install is a library: nothing to start
         let tuist = TOOLS.iter().find(|t| t.id == "tuist").unwrap();
