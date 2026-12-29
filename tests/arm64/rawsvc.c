@@ -5,6 +5,7 @@
 // answers. XNU's convention: x16 > 0 a BSD call (0 the indirect form: number in x0, arguments from x1), x16 < 0 a Mach
 // trap; a BSD call returns carry clear and the result in x0 (x1), or carry set, the errno in x0 and x1 = 0, errno
 // untouched.
+// GitHub issue #1044: a hand-made thread_get_state message through mach_msg2 (-47, set as "mov w16, #-47").
 // Prints one line per check; "BAD" lines are differences. Exit status: the number of BAD lines.
 #include <errno.h>
 #include <fcntl.h>
@@ -50,6 +51,16 @@ __attribute__((noinline)) static struct res sys_direct(int64_t n, uint64_t a0, u
                      :
                      : "x6", "x7", "x17", "memory", "cc");
     return (struct res){x0, x1, (int)((nzcv >> 29) & 1)};
+}
+// a Mach trap with eight arguments and its number set in w16 (the upper half of x16 is 0)
+__attribute__((noinline)) static uint64_t trap8_w16(const uint64_t a[8]) {
+    register uint64_t x0 __asm__("x0") = a[0], x1 __asm__("x1") = a[1], x2 __asm__("x2") = a[2], x3 __asm__("x3") = a[3],
+                      x4 __asm__("x4") = a[4], x5 __asm__("x5") = a[5], x6 __asm__("x6") = a[6], x7 __asm__("x7") = a[7];
+    __asm__ volatile("mov w16, #-47\n\tsvc #0x80"
+                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
+                     :
+                     : "x16", "x17", "memory", "cc");
+    return x0;
 }
 // x9, x15 and d8 / d0 across a raw call: XNU leaves them alone
 __attribute__((noinline)) static int keeps_registers(void) {
@@ -154,6 +165,41 @@ int main(void) {
               (unsigned long long)t0, (unsigned long long)t1);
         r = sys_direct(-120, 0, 0, 0, 0, 0, 0);
         CHECK(r.x0 == KERN_INVALID_ARGUMENT, "Mach trap -120 (none): %llu (KERN_INVALID_ARGUMENT %d)", (unsigned long long)r.x0, KERN_INVALID_ARGUMENT);
+    }
+
+    // #1044: thread_get_state (3603) of this thread, the message built by hand, as a fraud detection SDK sends it
+    for (int lib = 0; lib < 2; lib++) {
+        union {
+            struct { mach_msg_header_t h; NDR_record_t ndr; int flavor; mach_msg_type_number_t count; } q;
+            struct { mach_msg_header_t h; NDR_record_t ndr; kern_return_t kr; mach_msg_type_number_t count; natural_t state[ARM_THREAD_STATE64_COUNT]; mach_msg_trailer_t trailer; } r;
+        } m;
+        memset(&m, 0, sizeof m);
+        const mach_port_t self = mach_thread_self(), reply = mig_get_reply_port();
+        m.q.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        m.q.h.msgh_size = sizeof m.q;
+        m.q.h.msgh_remote_port = self;
+        m.q.h.msgh_local_port = reply;
+        m.q.h.msgh_id = 3603;
+        m.q.ndr = NDR_record;
+        m.q.flavor = ARM_THREAD_STATE64;
+        m.q.count = ARM_THREAD_STATE64_COUNT;
+        const char *how = lib ? "mach_msg" : "raw mach_msg2";
+        uint64_t rc;
+        if (lib) rc = mach_msg(&m.q.h, MACH_SEND_MSG | MACH_RCV_MSG, sizeof m.q, sizeof m.r, reply, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        else {
+            const uint64_t a[8] = {(uint64_t)&m, MACH_SEND_MSG | MACH_RCV_MSG | 0x200000000ull /* MACH64_SEND_KOBJECT_CALL */,
+                                   m.q.h.msgh_bits | (uint64_t)sizeof m.q << 32, self | (uint64_t)reply << 32, 3603ull << 32,
+                                   (uint64_t)reply << 32, sizeof m.r, 0};
+            rc = trap8_w16(a);
+        }
+        CHECK(rc == 0 && m.r.h.msgh_id == 3703 && m.r.h.msgh_local_port == reply && m.r.h.msgh_size == sizeof m.r - sizeof m.r.trailer,
+              "%s thread_get_state: %#llx id %d size %u", how, (unsigned long long)rc, m.r.h.msgh_id, m.r.h.msgh_size);
+        const arm_thread_state64_t *s = (const arm_thread_state64_t *)m.r.state;
+        const uint64_t sp = (uint64_t)__builtin_frame_address(0), at = arm_thread_state64_get_sp(*s);
+        CHECK(m.r.kr == 0 && m.r.count == ARM_THREAD_STATE64_COUNT && at <= sp && sp - at < 0x10000,
+              "%s thread_get_state: kr %d count %u, sp %lld below this frame", how, m.r.kr, m.r.count, (long long)(sp - at));
+        CHECK(m.r.trailer.msgh_trailer_size == sizeof m.r.trailer, "%s thread_get_state: trailer %u", how, m.r.trailer.msgh_trailer_size);
+        mach_port_deallocate(mach_task_self(), self);
     }
 
     // shared_region_check_np (294), as Unity's helper calls it (#264): 0 and the base of a mapped dyld cache, as XNU

@@ -794,7 +794,7 @@ void susp_thread_fini(GuestThread &t) {
 namespace {
 constexpr int kArmThreadState = 1, kArmThreadState64 = 6, kArmNeonState64 = 17;
 constexpr uint32_t kTs64Count = 68, kUnifiedCount = 70, kNeonCount = 132;
-// Runs fn(target) for the guest thread of this process named by the port in x0 (the caller itself, or another one
+// Runs fn(target) for the guest thread of this process named by `port` (the caller itself, or another one
 // once it is parked: thread_suspend may return before it parks, up to 200 ms), with g_reg_mu held: the target can't
 // exit and be freed meanwhile (GitHub issue #231: the target was looked up once and then waited for and read without a
 // hold on it, so a thread exiting during a GC's scan could be read after its GuestThread was freed). false: no such
@@ -802,9 +802,8 @@ constexpr uint32_t kTs64Count = 68, kUnifiedCount = 70, kNeonCount = 132;
 // running_ok: a target no thread_suspend of this process holds is read as it runs, at once, as XNU answers
 // thread_get_state of a running thread (issue #231 again: Boehm GC's incremental mark reads every thread's registers
 // without suspending them; waiting for a park that never comes took ~0.4 s per thread with the GC's lock held).
-template <class F> bool with_state_target(GuestThread &t, int flavor, F fn, bool running_ok = false) {
+template <class F> bool with_state_target(GuestThread &t, uint32_t port, int flavor, F fn, bool running_ok = false) {
     if (flavor != kArmThreadState && flavor != kArmThreadState64 && flavor != kArmNeonState64) return false;
-    const uint32_t port = (uint32_t)t.x(0);
     if (port_of(t) == port) { fn(t); return true; }
     for (int k = 0;; k++) {
         {
@@ -820,23 +819,22 @@ void log_target(const char *what, uint32_t port, GuestThread *g, std::atomic<int
     if (n++ < max)
         logf("%s(%#x): %s", what, (unsigned)port, !g ? "to Darling" : g->susp_parked.load() ? "guest thread, parked" : g->susp_req.load() <= 0 ? "guest thread, running" : "guest thread, NOT parked");
 }
-void get_state(GuestThread &t, GuestThread &g, int flavor) {
-    auto *cnt = (uint32_t *)t.x(3);
-    auto *out = (uint32_t *)t.x(2);
+// g's state of `flavor` into out[*cnt], *cnt set to what was written; a kern_return_t
+uint32_t get_state(GuestThread &g, int flavor, uint32_t *out, uint32_t *cnt) {
     auto &j = *g.jit;
     if (flavor == kArmNeonState64) {
-        if (*cnt < kNeonCount) { t.set_x(0, 4); return; }  // KERN_INVALID_ARGUMENT
+        if (*cnt < kNeonCount) return 4;  // KERN_INVALID_ARGUMENT
         auto v = j.GetVectors();
         memcpy(out, v.data(), 512);
         out[128] = j.GetFpsr(); out[129] = j.GetFpcr(); out[130] = out[131] = 0;
-        *cnt = kNeonCount; t.set_x(0, 0); return;
+        *cnt = kNeonCount; return 0;
     }
     if (flavor == kArmThreadState) {
-        if (*cnt < kUnifiedCount) { t.set_x(0, 4); return; }
+        if (*cnt < kUnifiedCount) return 4;
         out[0] = kArmThreadState64; out[1] = kTs64Count; out += 2;
         *cnt = kUnifiedCount;
     } else {
-        if (*cnt < kTs64Count) { t.set_x(0, 4); return; }
+        if (*cnt < kTs64Count) return 4;
         *cnt = kTs64Count;
     }
     g_n_state++;
@@ -845,14 +843,69 @@ void get_state(GuestThread &t, GuestThread &g, int flavor) {
     for (int k = 0; k < 31; k++) o[k] = r[k];  // x0-x28, fp, lr
     o[31] = j.GetSP(); o[32] = j.GetPC();
     out[66] = j.GetPstate(); out[67] = 0;
+    return 0;
+}
+
+// A program's own thread_get_state message (MIG routine 3603, thread_act.defs), sent and answered in one mach_msg: some
+// fraud detection SDKs build it by hand (x86sim#1044). Darling's server knows the x86 flavors only, so an ARM flavor of a
+// guest thread is answered here, as h_thread_get_state answers the library call. false: not that; Darling's.
+struct GetStateRequest {
+    uint32_t bits, size, remote, local, voucher;
+    int32_t id;
+    uint8_t ndr[8];
+    int32_t flavor;
+    uint32_t count;
+};
+struct GetStateReply {
+    uint32_t bits, size, remote, local, voucher;
+    int32_t id;
+    uint8_t ndr[8];
+    uint32_t kr, count;
+    uint32_t state[kNeonCount + 2];  // and the 8-byte trailer behind the count's words
+};
+static_assert(sizeof(GetStateRequest) == 40 && offsetof(GetStateReply, state) == 40);
+bool state_message(GuestThread &t, u64 msg, uint32_t option, uint32_t send_size, uint32_t rcv_size, uint32_t rcv_name) {
+    constexpr uint32_t kSendRcv = 3, kCopySend = 19, kMakeSendOnce = 21, kMoveSendOnce = 18, kTrailer = 8;
+    if ((option & kSendRcv) != kSendRcv || send_size != sizeof(GetStateRequest) || !msg) return false;
+    const GetStateRequest q = *(const GetStateRequest *)msg;
+    // only the rights MIG itself sends: they leave nothing behind that the kernel would have taken
+    if (q.id != 3603 || q.bits != (kCopySend | kMakeSendOnce << 8) || q.local != rcv_name) return false;
+    GetStateReply r = {};
+    r.count = std::min(q.count, kNeonCount);
+    if (!with_state_target(t, q.remote, q.flavor, [&](GuestThread &g) { r.kr = get_state(g, q.flavor, r.state, &r.count); }, true)) return false;
+    if (r.kr) r.count = 0;
+    // an error's reply ends behind its return code (mig_reply_error_t)
+    r.size = r.kr ? offsetof(GetStateReply, count) : offsetof(GetStateReply, state) + r.count * 4;
+    r.bits = kMoveSendOnce << 8;
+    r.local = rcv_name;
+    r.id = q.id + 100;
+    memcpy(r.ndr, q.ndr, sizeof r.ndr);
+    if (rcv_size < r.size + kTrailer) { t.set_x(0, 0x10004004); return true; }  // MACH_RCV_TOO_LARGE
+    auto *trailer = (uint32_t *)((char *)&r + r.size);
+    trailer[0] = 0; trailer[1] = kTrailer;  // MACH_MSG_TRAILER_FORMAT_0, its size
+    memcpy((void *)msg, &r, r.size + kTrailer);
     t.set_x(0, 0);
+    return true;
 }
 }  // namespace
+// mach_msg(msg, option, send_size, rcv_size, rcv_name, timeout, notify)
+void h_mach_msg(GuestThread &t, u32 i) {
+    if (!state_message(t, t.x(0), (u32)t.x(1), (u32)t.x(2), (u32)t.x(3), (u32)t.x(4))) h_generic(t, i);
+}
+// mach_msg2_internal(data, option64, bits | send_size, remote | local, voucher | id, desc_count | rcv_name,
+// rcv_size | priority, timeout), the first of each pair in the low half; also the trap itself (h_xnu_syscall)
+void h_mach_msg2(GuestThread &t, u32 i) {
+    constexpr u64 kVector = 1ull << 32;  // MACH64_MSG_VECTOR: data is an array of buffers
+    if ((t.x(1) & kVector) || !state_message(t, t.x(0), (u32)t.x(1), t.x(2) >> 32, (u32)t.x(6), t.x(5) >> 32)) h_generic(t, i);
+}
 void h_thread_get_state(GuestThread &t, u32 i) {
     static std::atomic<int> nlog{0};
     const int flavor = (int)t.x(1);
     const uint32_t port = (uint32_t)t.x(0);
-    if (!with_state_target(t, flavor, [&](GuestThread &g) { log_target("thread_get_state", port, &g, nlog, 4); get_state(t, g, flavor); }, true)) {
+    if (!with_state_target(t, port, flavor, [&](GuestThread &g) {
+            log_target("thread_get_state", port, &g, nlog, 4);
+            t.set_x(0, get_state(g, flavor, (uint32_t *)t.x(2), (uint32_t *)t.x(3)));
+        }, true)) {
         log_target("thread_get_state", port, nullptr, nlog, 4);
         h_generic(t, i);
     }
@@ -865,7 +918,7 @@ void h_thread_get_register_pointer_values(GuestThread &t, u32 i) {
     static std::atomic<int> nlog{0};
     const uint32_t port = (uint32_t)t.x(0);
     auto *sp = (u64 *)t.x(1); auto *len = (size_t *)t.x(2); auto *vals = (u64 *)t.x(3);
-    const bool found = with_state_target(t, kArmThreadState64, [&](GuestThread &g) {
+    const bool found = with_state_target(t, port, kArmThreadState64, [&](GuestThread &g) {
         log_target("thread_get_register_pointer_values", port, &g, nlog, 2);
         if (!len || (*len > 0 && !vals)) { t.set_x(0, 4); return; }  // KERN_INVALID_ARGUMENT
         g_n_state++;
@@ -908,7 +961,7 @@ void h_thread_set_state(GuestThread &t, u32 i) {
     const uint32_t cnt = (uint32_t)t.x(3);
     const auto *in = (const uint32_t *)t.x(2);
     bool self = false;
-    const bool found = flavor != kArmNeonState64 && with_state_target(t, flavor, [&](GuestThread &g) {
+    const bool found = flavor != kArmNeonState64 && with_state_target(t, (uint32_t)t.x(0), flavor, [&](GuestThread &g) {
         if (&g == &t) { self = true; return; }
         if (flavor == kArmThreadState) { if (cnt < kUnifiedCount) { t.set_x(0, 4); return; } in += 2; }
         else if (cnt < kTs64Count) { t.set_x(0, 4); return; }

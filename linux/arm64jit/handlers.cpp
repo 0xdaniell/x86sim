@@ -1219,6 +1219,7 @@ constexpr XnuRoute kMachTraps[] = {
     {-40, {"__kernelrpc_mach_port_get_attributes_trap", nullptr}}, {-41, {"__kernelrpc_mach_port_guard_trap", nullptr}},
     {-42, {"__kernelrpc_mach_port_unguard_trap", nullptr}}, {-43, {"_mach_generate_activity_id", nullptr}},
     {-44, {"_task_name_for_pid", nullptr}}, {-45, {"_task_for_pid", nullptr}}, {-46, {"_pid_for_task", nullptr}},
+    {-47, {"_mach_msg2_internal", nullptr}},  // the library call takes the trap's eight registers as they are
     {-50, {"_thread_get_special_reply_port", nullptr}}, {-59, {"_swtch_pri", nullptr}}, {-60, {"_swtch", nullptr}},
     {-61, {"_syscall_thread_switch", nullptr}}, {-62, {"_clock_sleep_trap", nullptr}},
     {-70, {"_host_create_mach_voucher_trap", nullptr}}, {-72, {"_mach_voucher_extract_attr_recipe_trap", nullptr}},
@@ -1251,7 +1252,7 @@ u32 xnu_route(long n) {  // -1: Darling's syscall()
 
 void h_xnu_syscall(GuestThread &t, u32) {
     const u64 pc = t.jit->GetPC();
-    long n = (long)t.x(16);
+    long n = (int32_t)t.x(16);  // XNU reads an int: "mov w16, #-47" is a Mach trap too (x86sim#1044)
     u64 a[8];
     for (int k = 0; k < 8; k++) a[k] = t.x(k);
     const bool indirect = n == 0;  // arm64 XNU: only x16 = 0 (SYS_syscall), not SYS___syscall
@@ -1426,6 +1427,7 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
         {"__kernelrpc_mach_vm_protect_trap", h_cachelock<h_generic>}, {"_mach_msg_overwrite", h_msg_overwrite},
         {"__exit", h_exit}, {"___exit", h_exit}, {"_abort_with_payload", h_abort_with}, {"_abort_with_reason", h_abort_with}, {"_pthread_exit", h_pthread_exit}, {"___pthread_kill", h_kill_like}, {"_pthread_kill", h_kill_like},
         {"___kill", h_kill_like}, {"_kill", h_kill_like},
+        {"_mach_msg", h_mach_msg}, {"_mach_msg_trap", h_mach_msg}, {"_mach_msg2_internal", h_mach_msg2},
         {"_thread_get_state", h_thread_get_state}, {"_thread_set_state", h_thread_set_state}, {"_thread_get_register_pointer_values", h_thread_get_register_pointer_values},
         {"_thread_suspend", h_thread_suspend}, {"_thread_resume", h_thread_resume},
         {"___abort_with_payload", h_abort_with},
