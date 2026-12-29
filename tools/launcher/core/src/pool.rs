@@ -1408,6 +1408,9 @@ const HANDOVER_WAIT_S: f64 = 120.0;
 /// `x86sim pool take --json`, MCP phone_take: a leased device
 #[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct Taken {
+    /// Only with MCP phone_take scoped=true. Pass as phone or renew in the same session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_handle: Option<String>,
     pub schema: crate::json::Schema<1>,
     /// the phone's name (as x86sim / MCP tools take it)
     pub phone: String,
@@ -1558,6 +1561,7 @@ pub fn take(pool: &str, o: &TakeOpts) -> Result<Taken> {
             }
             let wi = w.as_ref().and_then(|w| lv.get(w));
             Ok(Some(Taken {
+                phone_handle: (!o.allocation.is_empty()).then(|| o.allocation.clone()),
                 phone: lv[&id].name.clone(),
                 id: id.clone(),
                 path: dev,

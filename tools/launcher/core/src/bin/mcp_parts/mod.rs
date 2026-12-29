@@ -1271,11 +1271,7 @@ mod pool_mcp {
                 };
                 pool::take(&p, &o).and_then(|t| {
                     super::mcp_hold::took(&t.path);
-                    let mut result = serde_json::to_value(t)?;
-                    if !o.allocation.is_empty() {
-                        result["phone_handle"] = json!(o.allocation);
-                    }
-                    Ok(result)
+                    Ok(serde_json::to_value(t)?)
                 })
             }
             "phone_release" => match a["phone"].as_str() {

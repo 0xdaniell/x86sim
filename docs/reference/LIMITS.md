@@ -278,6 +278,10 @@ X86SIM_GROUP=release X86SIM_PRIORITY=high x86sim start qa --wait 600
 The hub's Devices page shows a **Waiting** group while anyone waits (the owner: **First**, **Cancel**), and each
 device's holder as a badge (Held, Parked, Kept).
 
+For queued calls use [scoped pool handles](AGENT-TOOLS.md#queued-operations-on-a-pool-member).
+A scoped take ties the handle to one lease and its MCP process. It survives a park until the
+hold is reassigned. Each use checks the current queue hold before dispatch.
+
 ## How the count works
 
 `tools/launcher/core/src/limits.rs` is the one implementation: `x86sim limits` and `x86sim ctl boot` run it as

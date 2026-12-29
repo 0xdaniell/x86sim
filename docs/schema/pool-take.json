@@ -25,6 +25,13 @@
       "description": "the phone's name (as x86sim / MCP tools take it)",
       "type": "string"
     },
+    "phone_handle": {
+      "description": "Only with MCP phone_take scoped=true. Pass as phone or renew in the same session.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "reset": {
       "type": "string"
     },
