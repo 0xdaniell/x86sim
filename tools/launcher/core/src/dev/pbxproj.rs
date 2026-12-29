@@ -40,6 +40,56 @@ impl Pbxproj {
         self.objects()?.get(id)?.as_dictionary()
     }
 
+    /// The project as text without its object ids, which generators (Expo's prebuild) make up anew each time: an object
+    /// is called by its place on the way from the root. Two projects with the same text differ in their ids only.
+    /// Objects the root does not reach keep their ids.
+    pub fn without_ids(&self) -> String {
+        type Places<'a> = std::collections::HashMap<&'a str, usize>;
+        fn visit<'a>(v: &'a Value, objects: &'a Dictionary, places: &mut Places<'a>, order: &mut Vec<&'a str>) {
+            match v {
+                Value::String(s) if objects.contains_key(s) && !places.contains_key(s.as_str()) => {
+                    places.insert(s, order.len());
+                    order.push(s);
+                }
+                Value::Array(a) => a.iter().for_each(|v| visit(v, objects, places, order)),
+                Value::Dictionary(d) => {
+                    let mut entries: Vec<_> = d.iter().collect();
+                    entries.sort_by_key(|(k, _)| k.as_str());
+                    entries.into_iter().for_each(|(_, v)| visit(v, objects, places, order));
+                }
+                _ => {}
+            }
+        }
+        let name = |s: &str, places: &Places| places.get(s).map_or_else(|| s.to_string(), |n| format!("\u{1}{n}"));
+        fn renamed(v: &Value, name: &dyn Fn(&str) -> String) -> Value {
+            match v {
+                Value::String(s) => Value::String(name(s)),
+                Value::Array(a) => Value::Array(a.iter().map(|v| renamed(v, name)).collect()),
+                Value::Dictionary(d) => {
+                    // (a dictionary keyed by ids, TargetAttributes, is in the order of the names)
+                    let mut entries: Vec<_> = d.iter().map(|(k, v)| (name(k), renamed(v, name))).collect();
+                    entries.sort_by(|a, b| a.0.cmp(&b.0));
+                    Value::Dictionary(entries.into_iter().collect())
+                }
+                v => v.clone(),
+            }
+        }
+        let none = Dictionary::new();
+        let objects = self.objects().unwrap_or(&none);
+        let (mut places, mut order) = (Places::new(), vec![]);
+        if let Some(root) = self.doc.get("rootObject") {
+            visit(root, objects, &mut places, &mut order);
+        }
+        let mut next = 0;
+        while let Some(v) = order.get(next).and_then(|id| objects.get(id)) {
+            visit(v, objects, &mut places, &mut order);
+            next += 1;
+        }
+        let mut out = String::new();
+        write_value(&renamed(&Value::Dictionary(self.doc.clone()), &|s| name(s, &places)), 0, &mut out);
+        out
+    }
+
     /// the PBXProject (rootObject)
     pub fn root(&self) -> Option<&Dictionary> {
         self.object(str(&self.doc, "rootObject")?)
@@ -353,6 +403,26 @@ mod tests {
         assert!(parse(r#""\000""#).is_err());
         assert!(parse("\"open").unwrap_err().to_string().contains("unterminated string"));
         assert!(parse("{a = b;\n c d}").unwrap_err().to_string().contains("line 2: expected ="));
+    }
+
+    /// The same project under other ids, so in another order too, is the same text; one with its phases swapped is not
+    #[test]
+    fn without_ids() {
+        let text = |a: &str, b: &str, c: &str, phases: [&str; 2]| {
+            let mut objects = [
+                format!("{a} = {{ isa = PBXNativeTarget; buildPhases = ({}, {}); name = App; }};", phases[0], phases[1]),
+                format!("{b} = {{ isa = PBXSourcesBuildPhase; files = (); }};"),
+                format!("{c} = {{ isa = PBXShellScriptBuildPhase; shellScript = x; }};"),
+                format!("ROOT = {{ isa = PBXProject; attributes = {{ TargetAttributes = {{ {a} = {{ T = 1; }}; }}; }}; targets = ({a}); }};"),
+            ];
+            objects.sort();
+            let doc = parse(&format!("{{ objects = {{ {} }}; rootObject = ROOT; }}", objects.join(" "))).unwrap();
+            Pbxproj { doc: doc.into_dictionary().unwrap() }.without_ids()
+        };
+        let one = text("A1", "B1", "C1", ["B1", "C1"]);
+        assert_eq!(one, text("Z9", "Y9", "X9", ["Y9", "X9"]));
+        assert_ne!(one, text("A1", "B1", "C1", ["C1", "B1"]));
+        assert!(one.contains("shellScript") && !one.contains("A1"));
     }
 
     #[test]
