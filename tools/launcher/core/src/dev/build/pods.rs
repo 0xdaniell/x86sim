@@ -53,7 +53,23 @@ fn prepare(d: &Path, kind: Kind, say: Say) -> Result<Js> {
 
 /// A simulator (or DEVICE: sdk iphoneos) build of a React Native / Expo app: the .app
 pub fn build(d: &Path, kind: Kind, device: bool, release: bool, say: Say) -> Result<PathBuf> {
-    let js = prepare(d, kind, say)?;
+    let parallel = kind == Kind::Expo && super::expo_cache::slots() > 1;
+    let js = {
+        // Package managers, Corepack shims and CocoaPods can mutate shared host state.
+        let _prepare = if parallel { Some(super::expo_cache::prepare_lock()?) } else { None };
+        prepare(d, kind, say)?
+    };
+    let compile = |say: Say| {
+        let _slot = if parallel { Some(super::expo_cache::producer_slot()?) } else { None };
+        compile(d, &js, device, release, say)
+    };
+    if kind == Kind::Expo && !device && !release && super::expo_cache::budget() > 0 {
+        return super::expo_cache::build(d, &js, say, compile);
+    }
+    compile(say)
+}
+
+fn compile(d: &Path, js: &Js, device: bool, release: bool, say: Say) -> Result<PathBuf> {
     let (ios, ws) = workspace(d).context("no .xcworkspace in ios/ after pod install")?;
     let scheme = ws.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let sdk = if device { "iphoneos" } else { "iphonesimulator" };

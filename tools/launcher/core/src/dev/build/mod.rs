@@ -4,6 +4,7 @@
 //! Xcode projects (xcode.rs; Carthage, XcodeGen and Tuist first: gen.rs, tuist.rs), the shells and engines that write
 //! one (shells.rs), React Native / Expo (pods.rs).
 pub mod dotnet;
+pub(crate) mod expo_cache;
 pub mod flutter;
 pub mod gen;
 pub mod js;

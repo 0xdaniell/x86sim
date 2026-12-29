@@ -752,6 +752,11 @@ defaults): the Makefile and the build scripts source it before any Rust is built
 (`runtimes/ios-27.2-24B8117-arm64/RuntimeRoot`) and device (`var/device-a64`). Large scratch files (Darling prefixes,
 JIT/AOT caches) are in `$X86SIM_SCRATCH`.
 
+Expo Debug builds can reuse native products in `dev/build/expo_cache.rs`. The default build lock
+is exclusive. Opting into parallel Expo builds takes it shared, locks the workspace and serializes
+dependency preparation. A miss takes a producer slot after the key lock. Publication renames a
+completed copy and collection skips locked keys. An installer uses the caller's local product.
+
 ## Data flows at a glance
 
 | Flow | From | Channel | To |

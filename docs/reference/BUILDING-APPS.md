@@ -123,6 +123,26 @@ Notes per toolchain:
   lock file is in the app's directory or in the root of a workspace that lists it (`workspaces` in package.json,
   `packages` in pnpm-workspace.yaml), else npm, under the Node an `.nvmrc` / `.node-version` in the app's directory
   or above pins (mise's install of it when the one on PATH is another).
+- **Reusing Expo Debug builds.** For trusted Git worktrees on one machine set
+  `X86SIM_EXPO_CACHE_MB=4096` (budget in MiB, default 0 disables reuse). CLI and MCP simulator
+  builds still prepare dependencies, the iOS workspace and Pods. Then a local
+  `@expo/fingerprint` CLI, the Git common directory and package path, dependency locks, native
+  files, build environment, host toolchain and simulator SDK identify a Debug build. Ambiguous
+  inputs fall back to a normal build. JavaScript edits served by Metro can share one native
+  build. Release, device and other project kinds bypass this cache. No JS bundle is shared.
+  Use `X86SIM_EXPO_REBUILD=1` to bypass the stored result and refresh it on a successful build.
+  Keep generated native projects and installed dependencies up to date. Regenerate them after
+  changing config plugins. Custom scripts that read external files, modify Pods in place or rely
+  on checkout-specific paths can defeat reuse. Leave caching off for those projects.
+  The cache publishes completed products by rename and evicts older unused products under
+  `$X86SIM_SCRATCH/dev/expo-cache`. A hit copies into the checkout's `ios/build/x86sim` using
+  copy-on-write where available. Those local build outputs are independent of eviction and the
+  cache budget. Clean them with the rest of ios/build when no longer needed.
+- **Concurrent builds.** Set the same `X86SIM_EXPO_BUILD_SLOTS` for all workers sharing scratch
+  (default 1, maximum 32). The existing `XCBUILD_JOBS` limits jobs per compiler invocation
+  (default 4). Builds of one workspace exclude each other. Dependency preparation stays serialized
+  and non-Expo builds retain exclusive use of the build lock. Expo logs include a checkout suffix
+  when either option is enabled. Budget CPU and memory for slots times jobs.
 - **Expo Swift macros.** For Expo SDK 57 packages that ship a Mac-only `ExpoModulesMacros-tool` with Swift
   sources, xcbuild builds the compiler plugin for Linux in DerivedData. It uses the Swift toolchain's host
   libraries and leaves the npm package intact.
