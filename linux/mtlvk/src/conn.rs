@@ -684,6 +684,8 @@ impl Enc {
 
 /// x86Sim: where a VRAM render target's texels go back to: the IOSurface's buffer, at the plane's offset and pitch.
 struct Proxy {
+    /// The surface whose VRAM texture this proxy holds, where the buffer has a memfd key.
+    key: Option<VramKey>,
     buf: Buffer,
     /// the surface's buffer id, for the mirrors a command buffer reaches
     buf_id: u64,
@@ -730,6 +732,24 @@ fn bytes_hash(bytes: &[u8]) -> u64 {
 
 /// A VRAM render target's surface: memfd (dev, inode, offset of the plane), bytes per row, width, height, pixel format.
 type VramKey = (u64, u64, u64, u64, u64, u64, u32);
+
+/// All proxies of one surface use a single texture and index. Keep the index here so deleting
+/// the first proxy never has to search other surfaces for a new owner.
+struct SharedVram {
+    texture: Texture,
+    holders: usize,
+    index: Option<(IndexClass, u32)>,
+    /// A render target was created over this texture. A sampled proxy must not refresh it from the host.
+    drawn: bool,
+}
+
+impl Drop for SharedVram {
+    fn drop(&mut self) {
+        if let Some((class, index)) = self.index.take() {
+            release_index(class, index);
+        }
+    }
+}
 
 pub type Sink = Arc<dyn Fn(u32, u64, Vec<u8>) + Send + Sync>;
 
@@ -788,18 +808,12 @@ pub struct State {
     /// 5070 Ti Laptop, WSL 2), every present waits behind the last and the screen stands still.
     kernel_copies: bool,
     proxies: HashMap<u64, Proxy>,
-    /// the set-1 index each texture object holds (given back at OBJ_DEL and when the connection ends)
+    /// Set-1 indices for textures other than those held by shared_vram.
     idx: HashMap<u64, (IndexClass, u32)>,
     /// the shared state each sampler object holds (`SAMPLERS`; given back at OBJ_DEL and when the connection ends)
     sampler_keys: HashMap<u64, SamplerKey>,
     proxy_views: HashMap<u64, u64>,
-    shared_vram: HashMap<VramKey, Texture>,
-    /// x86Sim RAM 2: the `shared_vram` key of each proxied texture: the VRAM texture goes with the last proxy of its
-    /// surface (it was kept for good: 8 full-screen surfaces, ~100 MB of VRAM, after Settings and Maps).
-    proxy_keys: HashMap<u64, VramKey>,
-    /// x86Sim: the surfaces drawn through a VRAM texture (a render-target proxy was made over them): a host-written
-    /// proxy over one shares that texture, which holds what the GPU drew, so its bytes are not checked for a change
-    drawn: std::collections::HashSet<VramKey>,
+    shared_vram: HashMap<VramKey, SharedVram>,
     buf_keys: HashMap<u64, (u64, u64, u64)>,
     written: RefCell<std::collections::BTreeSet<u64>>,
     stats_seen: u32,
@@ -893,7 +907,7 @@ impl State {
             e.0 += 1;
             e.1 += b;
         }
-        let shared_vram: u64 = self.shared_vram.values().map(|t| t.descriptor().width as u64 * t.descriptor().height as u64 * 4).sum();
+        let shared_vram: u64 = self.shared_vram.values().map(|v| v.texture.descriptor().width as u64 * v.texture.descriptor().height as u64 * 4).sum();
         let kinds: Vec<String> = by.iter().map(|(k, (n, b))| format!("{k} {n}/{}MB", b >> 20)).collect();
         eprintln!("mtlvk stats: kinds [{}] shared_vram {} MB", kinds.join(", "), shared_vram >> 20);
         eprintln!(
@@ -1071,8 +1085,6 @@ impl State {
             sampler_keys: HashMap::new(),
             proxy_views: HashMap::new(),
             shared_vram: HashMap::new(),
-            proxy_keys: HashMap::new(),
-            drawn: Default::default(),
             buf_keys: HashMap::new(),
             written: Default::default(),
             stats_seen: 0,
@@ -1247,7 +1259,9 @@ impl State {
                 if let Some(m) = self.mirrors.remove(&id) {
                     self.mirror_spans.remove(&m.buffer.gpu_address());
                 }
-                self.proxies.remove(&id);
+                if let Some(key) = self.proxies.remove(&id).and_then(|p| p.key) {
+                    self.give_proxy(key);
+                }
                 self.over.remove(&id);
                 self.proxy_views.remove(&id);
                 self.buf_keys.remove(&id);
@@ -1257,22 +1271,7 @@ impl State {
                 self.shapes.remove(&id);
                 self.gpu_written.borrow_mut().remove(&id);
                 self.kinds.remove(&id);
-                let mut held = self.idx.remove(&id);
-                if let Some(k) = self.proxy_keys.remove(&id) {
-                    match self.proxy_keys.iter().find(|(_, o)| **o == k).map(|(o, _)| *o) {
-                        // the shared VRAM texture lives on in another proxy: its index goes with it
-                        Some(other) => {
-                            if let Some(h) = held.take() {
-                                self.hold_index(other, h.0, Some(h.1));
-                            }
-                        }
-                        None => {
-                            self.shared_vram.remove(&k);
-                            self.drawn.remove(&k);
-                        }
-                    }
-                }
-                if let Some((class, i)) = held {
+                if let Some((class, i)) = self.idx.remove(&id) {
                     release_index(class, i);
                 }
                 if let Some(key) = self.sampler_keys.remove(&id) {
@@ -1741,6 +1740,18 @@ impl State {
         Ok(rid)
     }
 
+    fn give_proxy(&mut self, key: VramKey) {
+        let Some(v) = self.shared_vram.get_mut(&key) else { return };
+        v.holders -= 1;
+        if v.holders == 0 {
+            self.shared_vram.remove(&key);
+        }
+    }
+
+    fn drawn_surface(&self, proxy: &Proxy) -> bool {
+        proxy.key.and_then(|k| self.shared_vram.get(&k)).is_some_and(|v| v.drawn)
+    }
+
     /// A texture over a buffer's bytes: an IOSurface plane (the surface's memfd pages, imported as the buffer) or
     /// `newTextureWithDescriptor:offset:bytesPerRow:`.
     fn tex_new_buf(&mut self, id: u64, buf: u64, r: &mut Rd) -> Res<u64> {
@@ -1780,7 +1791,7 @@ impl State {
             && desc.width as u64 * desc.height as u64 >= *VRAM_MIN_PIXELS
         {
             let key = self.buf_keys.get(&buf).map(|k| (k.0, k.1, k.2 + offset, bpr, desc.width as u64, desc.height as u64, desc.pixel_format.as_raw()));
-            let shared = key.and_then(|k| self.shared_vram.get(&k).cloned());
+            let shared = key.and_then(|k| self.shared_vram.get(&k).map(|v| v.texture.clone()));
             let vram = match shared {
                 // a sampled surface's VRAM texture has no RenderTarget usage, and the runtime refuses a pass that
                 // draws into it: a render target over that surface draws into the surface itself, which the sampled
@@ -1788,10 +1799,7 @@ impl State {
                 Some(v) if desc.usage.contains(TextureUsage::RENDER_TARGET) && !v.descriptor().usage.contains(TextureUsage::RENDER_TARGET) => {
                     Err("the surface's VRAM texture is a sampled one, made without RenderTarget usage".to_string())
                 }
-                Some(v) => {
-                    // the VRAM texture's own index stays with the proxy that made it; this one needs none of its own
-                    Ok(v)
-                }
+                Some(v) => Ok(v),
                 None => {
                     // x86Sim (issue #197): every texture over the surface shares this one, whichever was made first.
                     // An app's drawable is a render target only; one made over the same surface later may be
@@ -1810,15 +1818,16 @@ impl State {
             };
             match vram {
                 Ok(v) => {
-                    if let Some(k) = key {
-                        self.shared_vram.insert(k, v.clone());
-                        self.proxy_keys.insert(id, k);
-                    }
                     let host_written = !desc.usage.contains(TextureUsage::RENDER_TARGET);
-                    // noted once the proxy exists, and dropped with the surface's VRAM texture (OBJ_DEL): a key left
-                    // behind would match a later surface at the same memfd offset, whose changes would go unseen
-                    if let (Some(k), false) = (key, host_written) {
-                        self.drawn.insert(k);
+                    if let Some(k) = key {
+                        let shared = self.shared_vram.entry(k).or_insert_with(|| SharedVram {
+                            texture: v.clone(),
+                            holders: 0,
+                            index: self.idx.remove(&id),
+                            drawn: false,
+                        });
+                        shared.holders += 1;
+                        shared.drawn |= !host_written;
                     }
                     if self.log {
                         eprintln!(
@@ -1826,7 +1835,10 @@ impl State {
                             if host_written { "kept in VRAM, refreshed from the surface when its bytes change" } else { "drawn in VRAM, copied to the surface after each command buffer" }
                         );
                     }
-                    self.proxies.insert(id, Proxy { buf: b, buf_id: buf, offset, bpr, host_written, hash: Cell::new(None), changes: Cell::new(0), volatile: Cell::new(0) });
+                    let proxy = Proxy { key, buf: b, buf_id: buf, offset, bpr, host_written, hash: Cell::new(None), changes: Cell::new(0), volatile: Cell::new(0) };
+                    if let Some(old) = self.proxies.insert(id, proxy).and_then(|p| p.key) {
+                        self.give_proxy(old);
+                    }
                     let rid = v.gpu_resource_id().to_bits();
                     self.objs.insert(id, Obj::Tex(v));
                     self.kinds.insert(id, (Kind::TexProxy, 0));
@@ -2118,7 +2130,7 @@ impl State {
         // x86Sim: a host-written proxy holds its surface as of its last refresh, and the guest's CPU may have written
         // the surface since: getBytes reads what the surface holds now
         let root = *self.proxy_views.get(&id).unwrap_or(&id);
-        if let Some(p) = self.proxies.get(&root).filter(|p| p.host_written && !self.proxy_keys.get(&root).is_some_and(|k| self.drawn.contains(k))) {
+        if let Some(p) = self.proxies.get(&root).filter(|p| p.host_written && !self.drawn_surface(p)) {
             if let Some(m) = self.mirrors.get(&p.buf_id) {
                 m.to_gpu();
             }
@@ -2327,7 +2339,7 @@ impl State {
         let read = std::mem::take(&mut *self.read_proxies.borrow_mut());
         for id in read {
             let (Some(p), Ok(v)) = (self.proxies.get(&id), self.tex(id)) else { continue };
-            if self.proxy_keys.get(&id).is_some_and(|k| self.drawn.contains(k)) {
+            if self.drawn_surface(p) {
                 continue;
             }
             let (base, len) = match self.mirrors.get(&p.buf_id) {
@@ -4317,7 +4329,8 @@ pub fn selftest_compute(device: &Device, metallib: &[u8]) -> Res<()> {
             return Err(format!("surface TEX_NEW_BUF {id} failed"));
         }
     }
-    if !s.proxy_keys.contains_key(&701) || s.proxy_keys.get(&701) != s.proxy_keys.get(&702) {
+    let key = s.proxies.get(&701).and_then(|p| p.key).ok_or("no surface key")?;
+    if s.proxies.get(&702).and_then(|p| p.key) != Some(key) || s.shared_vram[&key].holders != 2 {
         return Err("expected the two textures over one surface to share a VRAM texture".into());
     }
     // clear the first to (1, 0, 0, 1), then sample the second
@@ -4336,6 +4349,16 @@ pub fn selftest_compute(device: &Device, metallib: &[u8]) -> Res<()> {
     println!("sampled texture over a render-target-only drawable's surface: texel {:?}, {bad} wrong", &o[..4]);
     if bad != 0 {
         return Err("a texture sharing a render-target-only VRAM texture reads nothing".into());
+    }
+    // Delete the original owner first. Its index stays live until the sampler goes too.
+    let used = index_use().texture_used;
+    s.handle(OBJ_DEL, &701u64.to_le_bytes(), None);
+    if index_use().texture_used != used || !s.drawn_surface(&s.proxies[&702]) || s.shared_vram[&key].holders != 1 {
+        return Err("deleting the first proxy lost the shared surface or its index".into());
+    }
+    s.handle(OBJ_DEL, &702u64.to_le_bytes(), None);
+    if s.shared_vram.contains_key(&key) || index_use().texture_used + 1 != used {
+        return Err("deleting the last proxy did not release the shared surface and its index".into());
     }
     selftest_reach(device, metallib)
 }
