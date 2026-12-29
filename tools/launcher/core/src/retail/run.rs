@@ -15,6 +15,7 @@ use super::{bin, of_dir, paths, COMM};
 use anyhow::{bail, Context, Result};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{lchown, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
@@ -36,6 +37,31 @@ fn write_file(p: &str, s: &str) -> Result<()> {
 fn sys(r: libc::c_int, what: &str) -> Result<()> {
     if r != 0 {
         bail!("{what}: {}", std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Gives `path`, and with `inside` all it holds, the group `gid`: the only one [`enter`]'s namespace maps. Under a
+/// setgid folder of a shared workspace everything is made with that folder's group. Of a group that is not mapped,
+/// overlayfs cannot make work/work (EACCES: no mount) and copies nothing up from the firmware (EOVERFLOW: the guest's
+/// parts are not installed, and an iPhone restarts for ever). A folder comes after what it holds, so that a pass that
+/// was interrupted is made again, and one that is done costs a stat.
+fn own_group(path: &Path, gid: libc::gid_t, inside: bool) -> Result<()> {
+    let meta = path.symlink_metadata()?;
+    if meta.gid() == gid {
+        return Ok(());
+    }
+    if inside && meta.is_dir() {
+        for e in std::fs::read_dir(path).with_context(|| path.display().to_string())? {
+            own_group(&e?.path(), gid, true)?;
+        }
+    }
+    lchown(path, None, Some(gid)).with_context(|| format!("{}: its group", path.display()))?;
+    // a folder hands its group on no more; a file's setuid and setgid bits, which the change took, come back
+    let mode = meta.mode() & 0o7777;
+    let want = if meta.is_dir() { mode & !libc::S_ISGID } else { mode };
+    if !meta.is_symlink() && mode & (libc::S_ISUID | libc::S_ISGID) != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(want))?;
     }
     Ok(())
 }
@@ -393,6 +419,13 @@ pub fn run(dir: &Path) -> Result<i32> {
     std::env::set_var("IDROID_JETSAM_DIR", &records);
     let jetsam = (std::env::var("X86SIM_RETAIL_JETSAM").as_deref() != Ok("0") && std::env::var_os("X86SIM_RETAIL_SCOPE").is_some()).then_some(records);
     std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
+    // (work/work is the kernel's, made anew by the mount)
+    for (at, inside) in [(&fw.root(), true), (&p.upper, true), (&p.work, false)] {
+        // SAFETY: getgid has no preconditions
+        if let Err(e) = own_group(at, unsafe { libc::getgid() }, inside) {
+            eprintln!("retail: a folder of another group: {e:#}");
+        }
+    }
     if let Err(e) = share_cache(fw, &inst.dir, &p.upper) {
         eprintln!("retail: the firmware's shared cache: {e:#}");
     }
@@ -602,4 +635,33 @@ pub fn run(dir: &Path) -> Result<i32> {
         let _ = std::fs::remove_file(s);
     }
     Ok(code)
+}
+
+/// A tree of another group, as a setgid folder makes one, becomes the own group's: files keep their modes, folders
+/// hand it on no more. (A user with one group alone can't make such a tree: nothing to test.)
+#[test]
+fn a_tree_of_another_group_becomes_the_own_groups() {
+    let mut groups = [0; 64];
+    // SAFETY: getgid has no preconditions; getgroups writes at most the count it is given
+    let (gid, n) = unsafe { (libc::getgid(), libc::getgroups(groups.len() as i32, groups.as_mut_ptr())) };
+    let Some(&other) = groups[..n.max(0) as usize].iter().find(|&&g| g != gid) else { return };
+    let t = crate::dev::tempdir(&crate::aot::scratch(), "retail-setgid").unwrap();
+    let set = |p: &Path, mode| std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    let is = |p: &Path| p.symlink_metadata().map(|m| (m.gid(), m.mode() & 0o7777)).unwrap();
+    let top = t.0.join("root");
+    let (sub, file, link) = (top.join("sub"), top.join("sub/file"), top.join("sub/link"));
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(&file, "x").unwrap();
+    std::os::unix::fs::symlink("nowhere", &link).unwrap();
+    for p in [&link, &file, &sub, &top] {
+        lchown(p, None, Some(other)).unwrap();
+    }
+    set(&file, 0o4755);
+    set(&sub, 0o2750);
+    set(&top, 0o2755);
+    own_group(&top, gid, false).unwrap();
+    assert_eq!((is(&top), is(&sub)), ((gid, 0o755), (other, 0o2750)), "the folder alone");
+    lchown(&top, None, Some(other)).unwrap();
+    own_group(&top, gid, true).unwrap();
+    assert_eq!((is(&top), is(&sub), is(&file), is(&link).0), ((gid, 0o755), (gid, 0o750), (gid, 0o4755), gid));
 }
