@@ -358,13 +358,11 @@ mod tests {
     /// systemd scope of its own when there is a user manager
     #[test]
     fn starts_outside_the_phone() {
-        use std::os::unix::fs::PermissionsExt;
         let t = crate::aot::scratch().join(format!("x86sim-mtlvk-{}", std::process::id()));
         std::fs::create_dir_all(&t).unwrap();
         // a stand-in named mtlvk: makes its socket file, then waits
         let bin = t.join("mtlvk");
-        std::fs::write(&bin, "#!/bin/sh\ntouch \"$1\"\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::dev::testutil::program(&bin, "#!/bin/sh\ntouch \"$1\"\nexec sleep 30\n");
         let base = t.join("mtlvk-i0");
         let env: Vec<(String, String)> = [("PATH", "/usr/bin:/bin"), ("DPREFIX", "/p"), ("A64_DEVICE", "/d"), ("MTLVK_DEVICE", "0")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let pid = {
@@ -389,13 +387,11 @@ mod tests {
 
     impl Rig {
         fn new(name: &str) -> Rig {
-            use std::os::unix::fs::PermissionsExt;
             let t = crate::aot::scratch().join(format!("x86sim-mtlvk-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&t).unwrap();
             // (scripts: a process's name is its file's; a symlink to coreutils' sleep refuses another name)
             for (name, touch) in [("mtlvk", "touch \"$1\"\n"), (super::super::COMM, ""), ("darlingserver", "")] {
-                std::fs::write(t.join(name), format!("#!/bin/sh\ntrap 'kill $!; exit 0' TERM\n{touch}sleep 60 &\nwait\n")).unwrap();
-                std::fs::set_permissions(t.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::dev::testutil::program(&t.join(name), &format!("#!/bin/sh\ntrap 'kill $!; exit 0' TERM\n{touch}sleep 60 &\nwait\n"));
             }
             Rig(t, vec![])
         }

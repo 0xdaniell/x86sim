@@ -311,15 +311,11 @@ mod tests {
     /// working: status says so and setup builds it again, though its marker is there
     #[test]
     fn a_tool_that_does_not_start_is_not_installed() {
-        use std::os::unix::fs::PermissionsExt;
         let d = crate::aot::scratch().join(format!("gen-runs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let carthage = TOOLS.iter().find(|t| t.id == "carthage").unwrap();
-        let tool = |body: &str| {
-            std::fs::write(d.join("carthage"), format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(d.join("carthage"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
+        let tool = |body: &str| crate::dev::testutil::program(&d.join("carthage"), &format!("#!/bin/sh\n{body}\n"));
         tool("[ \"$1\" = version ] && echo 0.40.0");
         assert_eq!(runs(carthage, &d), Ok(()));
         tool("echo 'carthage: error while loading shared libraries: libswiftCore.so: cannot open shared object file' >&2; exit 127");
