@@ -174,8 +174,7 @@ impl Build {
         f
     }
 
-    /// A macro plugin executable built for macOS (CocoaPods takes the npm package's universal binary) -> the package's
-    /// Linux build next to it (@scope/<name>-linux-<arch>/<binary>)
+    /// A macro plugin executable built for macOS (CocoaPods takes the npm package's universal binary) -> its Linux build
     fn swift_plugin(&self, p: &str) -> Result<String> {
         let is_elf = std::fs::File::open(p).and_then(|mut f| {
             let mut m = [0u8; 4];
@@ -184,28 +183,7 @@ impl Build {
         if !Path::new(p).is_file() || is_elf.unwrap_or(false) {
             return Ok(p.to_string());
         }
-        let arch = match std::env::consts::ARCH {
-            "x86_64" => "x64",
-            "aarch64" => "arm64",
-            a => a,
-        };
-        let mut d = path::dirname(p);
-        while !d.is_empty() && path::basename(path::dirname(d)) != "node_modules" && d != "/" {
-            d = path::dirname(d);
-        }
-        let nm = Path::new(path::dirname(d));
-        let suffix = format!("-linux-{arch}");
-        let mut hits: Vec<_> = std::fs::read_dir(nm)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|s| s.file_name().to_string_lossy().starts_with('@'))
-            .flat_map(|s| std::fs::read_dir(s.path()).into_iter().flatten().flatten())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
-            .map(|e| e.path().join(path::basename(p)))
-            .collect();
-        hits.sort();
-        if let Some(c) = hits.into_iter().find(|c| crate::fsx::is_exe(c)) {
+        if let Some(c) = crate::dev::macos::linux_twin(Path::new(p)) {
             return Ok(c.to_string_lossy().into_owned());
         }
         // Expo SDK 57 ships a universal Mach-O with Swift sources and no Linux package.

@@ -2,6 +2,8 @@
 //! - a macOS executable a phase runs (a build tool it downloaded: Firefox's nimbus-fml): Swift Build runs in a user
 //!   namespace of x86Sim's (xcodebuild/helpers.rs) with a binfmt_misc of its own (`x86sim tool binfmt`), where Linux
 //!   hands x86_64 and universal Mach-O executables to `x86sim tool macho`;
+//!   A program with a Linux build of its own beside it runs that instead (linux_twin: React Native's hermesc, Expo's
+//!   Swift macros);
 //! - `swift run` (`x86sim tool swift@macos`, first on the phases' PATH): on a Mac SwiftPM builds the package's tool for the
 //!   host and runs it. Here a tool that builds for Linux runs on Linux; build tools such as SwiftGen use AppKit and
 //!   CoreText, so they do not: the Linux toolchain builds those for macOS (x86_64, with the Darwin SDK's MacOSX SDK)
@@ -375,6 +377,36 @@ pub fn binfmt(argv: Vec<OsString>) -> Result<i32> {
     Ok(st.code().unwrap_or(128 + std::os::unix::process::ExitStatusExt::signal(&st).unwrap_or(0)))
 }
 
+/// The Linux build an npm package ships of its macOS executable EXE: `osx-bin/<exe>` -> `linux64-bin/<exe>` (React
+/// Native's hermes-compiler), or another package's, `@scope/<name>-linux-<arch>/<exe>` in the same node_modules (Expo's
+/// macros)
+pub(crate) fn linux_twin(exe: &Path) -> Option<PathBuf> {
+    let name = exe.file_name()?;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        a => a,
+    };
+    let dir = exe.parent()?;
+    if dir.file_name()? == "osx-bin" && arch == "x64" {
+        return Some(dir.with_file_name("linux64-bin").join(name)).filter(|p| crate::fsx::is_exe(p));
+    }
+    let modules = dir.ancestors().find(|d| d.file_name().is_some_and(|n| n == "node_modules"))?;
+    let suffix = format!("-linux-{arch}");
+    let mut hits: Vec<_> = std::fs::read_dir(modules)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|s| s.file_name().to_string_lossy().starts_with('@'))
+        .flat_map(|s| std::fs::read_dir(s.path()).into_iter().flatten().flatten())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
+        .map(|e| e.path().join(name))
+        .filter(|p| crate::fsx::is_exe(p))
+        .collect();
+    hits.sort();
+    hits.into_iter().next()
+}
+
 /// `x86sim tool macho EXE ARGS` (binfmt_misc's interpreter for macOS executables)
 pub fn macho(argv: Vec<OsString>) -> Result<i32> {
     let Some((exe, args)) = argv.split_first() else { bail!("usage: x86sim tool macho EXE [ARGS]") };
@@ -387,6 +419,10 @@ pub fn macho(argv: Vec<OsString>) -> Result<i32> {
     }
     if std::env::var_os("PATH").is_none() {
         unsafe { std::env::set_var("PATH", "/usr/local/bin:/usr/bin:/bin") };
+    }
+    if let Some(linux) = linux_twin(&std::path::absolute(exe)?) {
+        use std::os::unix::process::CommandExt;
+        return Err(Command::new(&linux).args(args).exec()).with_context(|| format!("running {}", linux.display()));
     }
     run(Path::new(exe), args)
 }
@@ -508,9 +544,9 @@ fn usr_bin(dir: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
     if !bin.join("what").exists() {
         b.push((dir.join("what"), bin.join("what")));
     }
-    // Arch keeps it in /usr/bin/core_perl
+    // Arch keeps it in /usr/bin/core_perl, which only a login shell has on PATH
     if !bin.join("shasum").exists() {
-        if let Some(p) = super::which("shasum") {
+        if let Some(p) = super::which("shasum").or_else(|| Some(bin.join("core_perl/shasum")).filter(|p| p.exists())) {
             b.push((p, bin.join("shasum")));
         }
     }
@@ -641,6 +677,34 @@ mod tests {
 
     fn os(v: &[&str]) -> Vec<OsString> {
         v.iter().map(OsString::from).collect()
+    }
+
+    /// The packages' own names (hermes-compiler of React Native 0.88, @expo/modules-macros-linux-x64 of Expo 58); a file
+    /// that is not there, or a program of no such package, has none
+    #[test]
+    fn linux_twins() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::dev::tempdir(&crate::aot::scratch(), "linux-twin").unwrap();
+        let nm = tmp.0.join("app/node_modules");
+        let put = |p: &str| {
+            let f = nm.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, "").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            f
+        };
+        let mac = put("expo-modules-macros/apple/ExpoModulesMacros");
+        assert_eq!(linux_twin(&mac), None);
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+        put("@expo/modules-macros-linux-other/ExpoModulesMacros");
+        let linux = put(&format!("@expo/modules-macros-linux-{arch}/ExpoModulesMacros"));
+        assert_eq!(linux_twin(&mac), Some(linux));
+        assert_eq!(linux_twin(&put("tool/bin/other")), None);
+        assert_eq!(linux_twin(Path::new("/usr/local/bin/swiftlint")), None);
+        let hermesc = put("hermes-compiler/hermesc/osx-bin/hermesc");
+        assert_eq!(linux_twin(&hermesc), None);
+        let linux = put("hermes-compiler/hermesc/linux64-bin/hermesc");
+        assert_eq!(linux_twin(&hermesc), cfg!(target_arch = "x86_64").then_some(linux));
     }
 
     /// swiftc builds for macOS only with a MacOSX SDK and no target of the command line's own

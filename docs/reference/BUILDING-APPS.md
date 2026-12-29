@@ -259,7 +259,8 @@ Notes per toolchain:
   for it, the host being Linux. SwiftLint (through SourceKitten) loads `sourcekitdInProc.framework` from the developer
   dir: Darling's (`/Library/Developer/DarlingCLT`) has one that forwards to the host Swift toolchain's
   `libsourcekitdInProc.so` (`LINUX_SOURCEKIT_LIB_PATH`; Xcode's is arm64 only). The namespace's `/usr/bin` gets what a
-  phase run with `env -i` finds on a Mac: `what`, `shasum`, and a `grep` that reads `\d` / `\D` as BSD grep does.
+  phase run with `env -i` finds on a Mac: `what`, `shasum`, and a `grep` that reads `\d` / `\D` as BSD grep does. A
+  macOS program whose npm package ships a Linux build runs as that one (React Native's `hermesc`, Expo's Swift macros).
   Those wrappers and the `swift` in Swift Build's universal platform exist only inside the namespace (tmp overlays,
   from a dir of that build's own), so nothing outside it changes. Without bwrap the build runs as before, and those
   phases fail as they would.
