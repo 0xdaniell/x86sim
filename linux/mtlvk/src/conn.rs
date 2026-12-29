@@ -16,7 +16,7 @@ use metal2vulkan::pipeline::{
 use metal2vulkan::pipeline::{ComputePipelineDescriptor, StageSource};
 use metal2vulkan::reflection::OpaqueShape;
 use metal2vulkan_runtime::{
-    BlitCommandEncoder, Buffer, BufferLayout, ClearColor, CommandBuffer, CommandBufferStatus, CommandQueue, ComputeCommandEncoder, ComputePipelineState, DepthStencilState, Device, DispatchType,
+    BlitCommandEncoder, Block, Buffer, BufferLayout, ClearColor, CommandBuffer, CommandBufferStatus, CommandQueue, ComputeCommandEncoder, ComputePipelineState, DepthStencilState, Device, DispatchType,
     HostBytes, IndexBuffer, IndexClass, LoadAction, MemoryClass, NumberedSampler, Region, RenderCommandEncoder, RenderPassDescriptor, RenderPipelineState, Resource, ResourceUsage, SamplerState,
     ScissorRect, SharedEvent, StorageMode, StoreAction, Texture, TextureDescriptor, TexturePlace, Viewport,
 };
@@ -363,6 +363,23 @@ fn function_type(stage: FunctionStage) -> u32 {
 fn own_buffer(device: &Device, len: u64) -> Res<Buffer> {
     let block = device.take_block(MemoryClass::Shared, len.max(1)).map_err(err("take_block"))?;
     device.new_buffer(block.id, 0, len.max(1), Some(0)).map_err(err("new_buffer"))
+}
+
+/// A shared memfd mapping. The guest can send different fds and byte offsets for the same
+/// page range. Only equal ranges can share an import, never two merely overlapping mappings.
+type ImportKey = (u64, u64, u64, usize);
+
+struct SharedImport {
+    block: Block,
+    holders: usize,
+    udmabuf: bool,
+}
+
+fn page_range(off: u64, length: u64) -> (u64, u64, usize) {
+    let map_off = off & !(PAGE - 1);
+    let delta = off - map_off;
+    let map_len = ((delta + length.max(1) + PAGE - 1) & !(PAGE - 1)) as usize;
+    (map_off, delta, map_len)
 }
 
 /// A MAP_SHARED mapping of a memfd from metalhostd.
@@ -815,6 +832,7 @@ pub struct State {
     proxy_views: HashMap<u64, u64>,
     shared_vram: HashMap<VramKey, SharedVram>,
     buf_keys: HashMap<u64, (u64, u64, u64)>,
+    imports: HashMap<ImportKey, SharedImport>,
     written: RefCell<std::collections::BTreeSet<u64>>,
     stats_seen: u32,
     /// x86Sim RAM 2: what each buffer/texture id is and roughly how many bytes of its own memory it holds
@@ -1086,6 +1104,7 @@ impl State {
             proxy_views: HashMap::new(),
             shared_vram: HashMap::new(),
             buf_keys: HashMap::new(),
+            imports: HashMap::new(),
             written: Default::default(),
             stats_seen: 0,
             kinds: HashMap::new(),
@@ -1255,6 +1274,7 @@ impl State {
             }
             OBJ_DEL => {
                 let id = r.u64();
+                self.give_buffer_key(id);
                 self.objs.remove(&id);
                 if let Some(m) = self.mirrors.remove(&id) {
                     self.mirror_spans.remove(&m.buffer.gpu_address());
@@ -1264,7 +1284,6 @@ impl State {
                 }
                 self.over.remove(&id);
                 self.proxy_views.remove(&id);
-                self.buf_keys.remove(&id);
                 // x86Sim Speed 7: these were never dropped (a released library kept its bytes for good)
                 self.lib_bytes.remove(&id);
                 self.func_src.remove(&id);
@@ -1506,6 +1525,22 @@ impl State {
         }
     }
 
+    /// Called before removing or replacing the buffer. A mirror or snapshot of the same file
+    /// has its own block and never holds the shared import.
+    fn give_buffer_key(&mut self, id: u64) {
+        let Some((dev, ino, off)) = self.buf_keys.remove(&id) else { return };
+        let Some(Obj::Buf(b)) = self.objs.get(&id) else { return };
+        let (map_off, _, map_len) = page_range(off, b.length());
+        let key = (dev, ino, map_off, map_len);
+        let Some(import) = self.imports.get_mut(&key) else { return };
+        if import.block.id == b.block() {
+            import.holders -= 1;
+            if import.holders == 0 {
+                self.imports.remove(&key);
+            }
+        }
+    }
+
     /// Returns whether the buffer is a copy (metalhostd must BUF_WRITE/BUF_READ it).
     fn buf_new(&mut self, id: u64, length: u64, options: u64, off: u64, fd: Option<OwnedFd>, shared: bool) -> Res<bool> {
         // Pages from metalhostd are host memory whatever storage mode the app asked for (Private buffers too, for
@@ -1513,20 +1548,12 @@ impl State {
         let _ = options;
         let Some(fd) = fd else {
             let b = own_buffer(&self.device, length)?;
+            self.give_buffer_key(id);
             self.objs.insert(id, Obj::Buf(b));
             self.kinds.insert(id, (Kind::BufOwn, length));
             return Ok(false);
         };
-        if self.vram_targets {
-            // SAFETY: fstat of the fd we were given.
-            let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } == 0 {
-                self.buf_keys.insert(id, (st.st_dev as u64, st.st_ino as u64, off));
-            }
-        }
-        let map_off = off & !(PAGE - 1);
-        let delta = off - map_off;
-        let map_len = ((delta + length.max(1) + PAGE - 1) & !(PAGE - 1)) as usize;
+        let (map_off, delta, map_len) = page_range(off, length);
         // SAFETY: mapping a memfd we were given.
         let base = unsafe { libc::mmap(std::ptr::null_mut(), map_len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), map_off as libc::off_t) };
         if base == libc::MAP_FAILED {
@@ -1535,11 +1562,35 @@ impl State {
         let map = Arc::new(Mapping { base: base.cast(), len: map_len });
         // SAFETY: inside the mapping.
         let ptr = unsafe { map.base.add(delta as usize) };
+        // Do the writable mmap even for an existing import. Each fd must allow this access.
+        self.give_buffer_key(id);
+        let mut pages = None;
+        if self.vram_targets || (shared && !self.no_import) {
+            // SAFETY: fstat of the fd we were given.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } == 0 {
+                let (dev, ino) = (st.st_dev as u64, st.st_ino as u64);
+                self.buf_keys.insert(id, (dev, ino, off));
+                if st.st_mode & libc::S_IFMT == libc::S_IFREG {
+                    pages = Some((dev, ino, map_off, map_len));
+                }
+            }
+        }
         if shared && self.no_import {
             if crate::bufstate::mirrored("import off (MTLVK_NO_IMPORT)") {
                 eprintln!("mtlvk: buffer {id:#x}: import off (MTLVK_NO_IMPORT); mirroring it and every buffer after it");
             }
         } else if shared {
+            // The runtime orders accesses by block. A second import of the same pages would hide
+            // writes through one buffer from textures over the other. Keep a distinct buffer per id.
+            if let Some(import) = pages.and_then(|key| self.imports.get_mut(&key)) {
+                let b = self.device.new_buffer(import.block.id, delta, length.max(1), None).map_err(err("shared import"))?;
+                import.holders += 1;
+                crate::bufstate::imported(import.udmabuf);
+                self.objs.insert(id, Obj::Buf(b));
+                self.kinds.insert(id, (Kind::BufImported, length));
+                return Ok(false);
+            }
             // The whole mapping (page-aligned, whole pages: NVIDIA's and RADV's minImportedHostPointerAlignment is the
             // page) is imported as one block, the buffer placed at the plane's offset in it. By its address first
             // (VK_EXT_external_memory_host); where that is refused (amdgpu: libdrm asks USERPTR_ANONONLY, and these
@@ -1550,7 +1601,7 @@ impl State {
                 // SAFETY: the pages stay mapped (and writable) until the release drops `keep`, which the runtime runs
                 // once the block and every command buffer that used it are gone.
                 unsafe { this.device.import_host_memory(NonNull::new(map.base).unwrap(), map_len as u64, Some(Box::new(move || drop(keep)))) }
-                    .and_then(|(block, _)| this.device.new_buffer(block.id, delta, length.max(1), None))
+                    .and_then(|(block, _)| this.device.new_buffer(block.id, delta, length.max(1), None).map(|b| (b, block)))
                     .map_err(|e| e.to_string())
             };
             let dmabuf = |this: &Self| {
@@ -1560,7 +1611,7 @@ impl State {
                 let keep = map.clone();
                 this.device
                     .import_dma_buf((dfd, map_len as u64), map_len as u64, Some(Box::new(move || drop(keep))))
-                    .and_then(|(block, _)| this.device.new_buffer(block.id, delta, length.max(1), None))
+                    .and_then(|(block, _)| this.device.new_buffer(block.id, delta, length.max(1), None).map(|b| (b, block)))
                     .map_err(|e| format!("import_dma_buf: {e}"))
             };
             use std::sync::atomic::Ordering::Relaxed;
@@ -1578,8 +1629,12 @@ impl State {
             };
             drop(fd);
             match r {
-                Ok((b, how)) => {
-                    crate::bufstate::imported(how == "a udmabuf");
+                Ok(((b, block), how)) => {
+                    let udmabuf = how == "a udmabuf";
+                    if let Some(key) = pages {
+                        self.imports.insert(key, SharedImport { block, holders: 1, udmabuf });
+                    }
+                    crate::bufstate::imported(udmabuf);
                     if self.log {
                         eprintln!("mtlvk: buffer {id:#x}: {length} bytes imported without a copy, as {how}");
                     }
@@ -3578,6 +3633,40 @@ pub fn selftest(device: &Device) -> Res<()> {
     if st != 0 {
         return Err("BUF_NEW failed".into());
     }
+    // The guest can send another fd for the same pages. Both buffers must name the same block
+    // so the runtime can order their accesses, but their lengths and offsets are independent.
+    if !s.mirrors.contains_key(&1) {
+        let alias = |s: &mut State, id: u64, off: u64, len: u64| -> Res<()> {
+            // SAFETY: memfd remains open. Pass only our own duplicate to BUF_NEW.
+            let fd = unsafe { libc::dup(memfd) };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let mut w = Wr::default();
+            w.u64(id).u64(len).u64(0).u64(off).u32(1).u32(1);
+            if s.handle(BUF_NEW, &w.0, Some(unsafe { OwnedFd::from_raw_fd(fd) })).unwrap()[..4] != [0; 4] {
+                return Err("alias BUF_NEW failed".into());
+            }
+            Ok(())
+        };
+        let bytes = (2 * LEN) as u64;
+        alias(&mut s, 901, 0, bytes)?;
+        alias(&mut s, 902, 256, bytes - 256)?;
+        if s.buf(901)?.block() != s.buf(1)?.block() || s.buf(902)?.block() != s.buf(1)?.block()
+            || s.buf(902)?.gpu_address() != s.buf(1)?.gpu_address() + 256 || s.buf(902)?.length() != bytes - 256 {
+            return Err("two imports of the same pages did not share a block with independent offsets".into());
+        }
+        s.handle(OBJ_DEL, &901u64.to_le_bytes(), None);
+        s.handle(OBJ_DEL, &902u64.to_le_bytes(), None);
+        alias(&mut s, 903, PAGE, bytes - PAGE)?;
+        if s.buf(903)?.block() == s.buf(1)?.block() {
+            return Err("a different page range shared the first block".into());
+        }
+        s.handle(OBJ_DEL, &903u64.to_le_bytes(), None);
+        if s.imports.len() != 1 || s.imports.values().next().unwrap().holders != 1 {
+            return Err("BUF_NEW alias release lost a live import or retained a dead one".into());
+        }
+    }
     // texture 64x64 RGBA8, private, render target
     let mut w = Wr::default();
     w.u64(2).u32(2).u32(70).u64(64).u64(64).u64(1).u32(1).u32(1).u64(1).u64(0x20).u64(0x4 | 0x1).u32(0x05040302).u32(1);
@@ -4307,6 +4396,63 @@ pub fn selftest_compute(device: &Device, metallib: &[u8]) -> Res<()> {
         return Err("a texture descriptor's swizzle is not read through".into());
     }
 
+    let clear_red = |id: u64, width: u64, height: u64| {
+        let mut pass = Wr::default();
+        for i in 0..MAX_COLOR {
+            pass.u64(if i == 0 { id } else { 0 }).u32(0).u32(0).u32(0).u32(2).u32(1).u32(0);
+            pass.f64(1.0).f64(0.0).f64(0.0).f64(1.0).u64(0).u32(0).u32(0);
+        }
+        for _ in 0..2 {
+            pass.u64(0).u32(0).u32(0).u32(0).u32(0).u32(0).u32(0).f64(0.0).f64(0.0).f64(0.0).f64(0.0).u64(0).u32(0).u32(0);
+        }
+        pass.u64(width).u64(height).u64(0).u64(1);
+        pass
+    };
+    // Two different handles onto the same memfd, outside the IOSurface proxy path. Clear a
+    // render target over the first buffer, then sample through the second in the same submission.
+    if !s.no_import {
+        let alignment = device.minimum_linear_texture_alignment(PixelFormat::BGRA8Unorm).map_err(err("alias alignment"))?;
+        let pitch = 256_u64.next_multiple_of(alignment);
+        let bytes = (16 * pitch).next_multiple_of(PAGE);
+        // SAFETY: create a fresh fd and pass only our own handles to the bridge.
+        let raw = unsafe { libc::memfd_create(c"alias".as_ptr(), 0) };
+        if raw < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as i64) } != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        for (id, handle) in [(620_u64, fd.try_clone().map_err(err("dup alias"))?), (621, fd)] {
+            let mut w = Wr::default();
+            w.u64(id).u64(bytes).u64(0).u64(0).u32(1).u32(1);
+            if s.handle(BUF_NEW, &w.0, Some(handle)).unwrap()[..4] != [0; 4] {
+                return Err("alias BUF_NEW failed".into());
+            }
+        }
+        if !s.mirrors.contains_key(&620) && !s.mirrors.contains_key(&621) {
+            for (id, buf, usage) in [(622_u64, 620_u64, 5_u64), (623, 621, 1)] {
+                let mut w = Wr::default();
+                w.u64(id).u64(buf).u32(2).u32(80).u64(16).u64(16).u64(1).u32(1).u32(1).u64(1).u64(0).u64(usage).u32(0x05040302).u32(1);
+                w.u64(0).u64(pitch).u32(0).u32(0);
+                if s.handle(TEX_NEW_BUF, &w.0, None).unwrap()[0] != 0 {
+                    return Err("alias TEX_NEW_BUF failed".into());
+                }
+            }
+            let pass = clear_red(622, 16, 16);
+            let o = mk(&mut s, 309, 4 * 16 * 4, &|_| -1.0)?;
+            sample(&mut s, Some(&pass), 623, 309, 503)?;
+            let bad = wrong(o, 16, [1.0, 0.0, 0.0, 1.0]);
+            println!("sample through another fd for the same pages: texel {:?}, {bad} wrong", &o[..4]);
+            if bad != 0 {
+                return Err("a texture over a second fd missed the first texture's draw".into());
+            }
+        }
+        for id in [622u64, 623, 620, 621] {
+            s.handle(OBJ_DEL, &id.to_le_bytes(), None);
+        }
+    }
+
     // An app's drawable is a render target only; a texture made later over the same surface shares its VRAM
     // texture and is sampled, so it reads what the first one drew.
     const W: u64 = 1206;
@@ -4334,15 +4480,7 @@ pub fn selftest_compute(device: &Device, metallib: &[u8]) -> Res<()> {
         return Err("expected the two textures over one surface to share a VRAM texture".into());
     }
     // clear the first to (1, 0, 0, 1), then sample the second
-    let mut pass = Wr::default();
-    for i in 0..MAX_COLOR {
-        pass.u64(if i == 0 { 701 } else { 0 }).u32(0).u32(0).u32(0).u32(2).u32(1).u32(0);
-        pass.f64(1.0).f64(0.0).f64(0.0).f64(1.0).u64(0).u32(0).u32(0);
-    }
-    for _ in 0..2 {
-        pass.u64(0).u32(0).u32(0).u32(0).u32(0).u32(0).u32(0).f64(0.0).f64(0.0).f64(0.0).f64(0.0).u64(0).u32(0).u32(0);
-    }
-    pass.u64(W).u64(H).u64(0).u64(1);
+    let pass = clear_red(701, W, H);
     let o = mk(&mut s, 308, 4 * W as usize * 4, &|_| -1.0)?;
     sample(&mut s, Some(&pass), 702, 308, 502)?;
     let bad = wrong(o, W as usize, [1.0, 0.0, 0.0, 1.0]);
