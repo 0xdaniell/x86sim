@@ -624,6 +624,8 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
     } else {
         build(&p.dir, &BuildOpts { platform: inst.platform.clone(), isolated: o.isolated, release: o.release, ..Default::default() }, say)?
     };
+    // an isolated product is only for this install: gone when this returns, whatever happens
+    let product = if o.isolated { build::isolated::product(&app) } else { None };
     let bundle_id = crate::apps::bundle_id(&app).unwrap_or(p.bundle_id.clone());
     // a Debug React Native / Expo build loads its JavaScript from Metro
     if p.kind.is_js() && !o.release {
@@ -674,6 +676,7 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
     }
     say(&launched);
     remember(&p.dir, Some(&inst.id));
+    let app = if product.is_some() { crate::devctl::app_bundle(&inst.dir, &bundle_id).map_or(app, |(installed, _)| installed) } else { app };
     Ok(RunResult { phone: inst.name.clone(), app, bundle_id, installed, launched, secs: t0.elapsed().as_secs_f64() })
 }
 

@@ -53,6 +53,12 @@ pub fn build(dir: &Path, work: &Path, compile: impl FnOnce(&Path) -> Result<Path
     Ok(path)
 }
 
+/// The private directory of a product made here, removed with the guard (once a phone has the app)
+pub(crate) fn product(app: &Path) -> Option<TempDir> {
+    let dir = app.parent()?;
+    dir.file_name()?.to_str()?.starts_with("product-").then(|| TempDir(dir.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +87,9 @@ mod tests {
         assert_eq!(fs::read_to_string(out.join("payload"))?, "native edit");
         assert_eq!(fs::read_to_string(app.join("ios/Custom.swift"))?, "native edit");
         assert!(!app.join("ios/build").exists());
+        assert!(product(&app.join("ios/build/Demo.app")).is_none());
+        drop(product(&out));
+        assert!(!out.exists() && !out.parent().unwrap().exists() && app.exists());
         Ok(())
     }
 

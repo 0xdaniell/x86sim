@@ -133,8 +133,9 @@ Notes per toolchain:
   Prebuild, pod install and compilation run on that copy. Debug Metro still serves your original
   sources, so install their JavaScript dependencies there first. Keep scratch outside the workspace
   and allow space for the copy. The staged tree is discarded on return, including build failures
-  and cooperative cancellation. A successful build leaves a private product directory under
-  `$X86SIM_SCRATCH/dev`. Remove it when finished. Use the returned path to install the app later.
+  and cooperative cancellation. `dev run` and `dev test` remove the built app too once it is installed and
+  answer the installed app's path. `dev build` leaves it in a private directory under `$X86SIM_SCRATCH/dev`
+  and prints its path to install it later. Remove that directory when finished.
   `--no-build` still refers to the ordinary checkout build and cannot be combined with this option.
   This protects against incidental project writes. Trusted scripts still have access to the host.
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
