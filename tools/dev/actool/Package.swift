@@ -36,7 +36,8 @@ let package = Package(
         // appearance, SVG layers that are light, and the flat icon's color, shading and geometry (x86sim/AssetKit#9-#19).
         // The flat icon pixel for pixel as actool 27.3 draws it, HEIC layers, and positions of their own for iOS, macOS and
         // watchOS (x86sim/AssetKit#21, #22).
-        .package(url: "https://github.com/x86sim/AssetKit", revision: "8ba8c616ff9f3b7d2fcc12c63342d15c398a26f4"),
+        // Symbol layer styles, nine-part bitmap resizing and SVG fill opacity (x86sim/AssetKit#23–#25).
+        .package(url: "https://github.com/x86sim/AssetKit", revision: "24dd100c7e0bc79cba869d72870812767db24fe1"),
         .package(url: "https://github.com/tayloraswift/swift-png", from: "4.5.0"),
     ],
     targets: [
