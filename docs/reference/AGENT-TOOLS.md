@@ -319,6 +319,9 @@ the file with its peak and RMS level and the stretches with sound ([audio-record
 `action` it records `secs` seconds and answers when done. A video has each frame the device showed once, at
 the time it was shown, so an animation can be looked at and counted frame by frame (`ffprobe -show_frames`); the answer
 reports the duration to the nearest millisecond (`duration_ms`) and how many frames are missing (`lost_frames`).
+For a timed video or `action=start`, optional `crf` selects software H.264 (libx264) for this clip.
+Lower values within 0–51 give higher quality and usually larger files. Try 18 for fine text. Omit it to keep
+automatic encoding (libx264 uses 22). It cannot be combined with HEVC or a different forced encoder.
 `sim_env` sets a device's test environment in one call (appearance, text size, language, time zone, status bar,
 location, permissions, keychain), `screen_compare` checks the screen against a baseline PNG (tolerance, threshold,
 masks, a diff image), and `sim_saved` saves a device's state and makes devices from it ([TESTING.md](TESTING.md#test-setup-environment-screen-compare-saved-devices)).

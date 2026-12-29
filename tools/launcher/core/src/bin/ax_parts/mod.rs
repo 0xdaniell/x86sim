@@ -347,11 +347,14 @@ fn run(mut args: Vec<String>) -> Result<()> {
             print(ax::terminate(&inst, &rest, after)?)
         }
         "record" => {
+            let crf = crate::x86sim_parts::args::need(&mut args, "--crf")?
+                .map(|s| s.parse::<u8>().map_err(|_| anyhow!("--crf: an integer from 0 to 51"))).transpose()?;
+            anyhow::ensure!(crf.is_none() || args.first().is_some_and(|s| s == "start"), "--crf is for record start");
             let v = match args.first().map(|s| s.as_str()) {
-                Some("start") => x86sim_core::record::start(&inst, std::path::Path::new(args.get(1).map(|s| s.as_str()).unwrap_or("")), max.and_then(|m| m.parse().ok()).unwrap_or(300.0), "h264")?,
+                Some("start") => x86sim_core::record::start(&inst, std::path::Path::new(args.get(1).map(|s| s.as_str()).unwrap_or("")), max.and_then(|m| m.parse().ok()).unwrap_or(300.0), "h264", crf)?,
                 Some("stop") => x86sim_core::record::stop(&inst)?,
                 Some("status") | None => x86sim_core::record::status(&inst, x86sim_core::record::Kind::Video)?,
-                Some(o) => bail!("record start OUT.mp4 [--max S] | stop | status, not {o}"),
+                Some(o) => bail!("record start OUT.mp4 [--max S] [--crf N] | stop | status, not {o}"),
             };
             x86sim_core::json::print(&v)?;
         }

@@ -907,7 +907,20 @@ pub fn screenshot_png(ring: &Path) -> Result<Vec<u8>> {
 #[derive(Debug, Clone)]
 pub struct Record {
     pub codec: String,
+    /// An explicit CRF selects software H.264 for this recording only.
+    pub crf: Option<u8>,
     pub secs: Option<f64>,
+}
+
+/// Check both timed and background recordings before opening a file or starting a child.
+pub(crate) fn video_encoder<'a>(codec: &str, crf: Option<u8>, forced: Option<&'a str>) -> Result<Option<&'a str>> {
+    anyhow::ensure!(matches!(codec, "h264" | "hevc"), "codec: h264 or hevc");
+    if let Some(q) = crf {
+        anyhow::ensure!(q <= 51, "crf: an integer from 0 to 51");
+        anyhow::ensure!(codec == "h264" && matches!(forced, None | Some("libx264")), "crf requires h264 and libx264 (check X86SIM_RECORD_ENCODER)");
+        return Ok(Some("libx264"));
+    }
+    Ok(forced)
 }
 
 /// What a recording wrote
@@ -934,11 +947,9 @@ impl std::fmt::Display for Recorded {
 /// encoder that fails) closes its input, and the next frame must fail the write rather than end the process before it
 /// can say the recording failed.
 pub fn record(ring: &Path, dir: &Path, out: &Path, o: &Record, stop: &dyn Fn() -> bool, say: &mut dyn FnMut(&str)) -> Result<Recorded> {
-    let (sw, hw) = match o.codec.as_str() {
-        "h264" => ("libx264", "h264_nvenc"),
-        "hevc" => ("libx265", "hevc_nvenc"),
-        c => anyhow::bail!("x86sim io recordVideo: codec {c:?}: h264 or hevc"),
-    };
+    let configured = crate::config::get("X86SIM_RECORD_ENCODER");
+    let forced = video_encoder(&o.codec, o.crf, configured.as_deref())?;
+    let (sw, hw) = if o.codec == "h264" { ("libx264", "h264_nvenc") } else { ("libx265", "hevc_nvenc") };
     let mut r = crate::ring::Ring::new(ring);
     let f = r.latest().context("x86sim io recordVideo: no frames (is the device booted?)")?;
     let ffmpeg = |args: &[&str]| std::process::Command::new("ffmpeg").args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
@@ -952,12 +963,11 @@ pub fn record(ring: &Path, dir: &Path, out: &Path, o: &Record, stop: &dyn Fn() -
         crate::devlife::output_within(&mut probe, Duration::from_secs(10)).is_some_and(|o| o.status.success())
     };
     // X86SIM_RECORD_ENCODER (cli/lib/config.sh): ffmpeg's encoder, no probe
-    let forced = crate::config::get("X86SIM_RECORD_ENCODER");
-    let enc = forced.as_deref().unwrap_or_else(|| pick_encoder(&String::from_utf8_lossy(&encoders.stdout), hw, sw, &works));
+    let enc = forced.unwrap_or_else(|| pick_encoder(&String::from_utf8_lossy(&encoders.stdout), hw, sw, &works));
     let mut cmd = std::process::Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "matroska", "-i", "-"])
         .args(["-vf", &format!("crop={cw}:{ch}:0:0,setparams=color_primaries=bt709:color_trc=bt709:colorspace=smpte170m:range=tv"), "-c:v", enc])
-        .args(encoder_opts(enc, crate::limits::nproc()))
+        .args(encoder_opts(enc, crate::limits::nproc(), o.crf))
         // each frame once (an MP4's default is a constant rate) and its time not rounded to the rate. No B-frames: with
         // frames reordered, ffmpeg's MP4 ends before a last frame that comes after a pause (and without them a scroll
         // takes x264 a third less CPU for 2% more bytes and the same quality)
@@ -1063,7 +1073,7 @@ fn pick_encoder<'a>(listed: &str, hw: &'a str, sw: &'a str, works: &dyn Fn(&str)
 /// ffmpeg options for the encoder. libx264: `veryfast` at CRF 22 against its default (`medium`, CRF 23), on a phone's
 /// screen scrolling Settings: about 43% less encode CPU, the same size, the same worst frame (41.5 dB PSNR, in motion),
 /// 1.5 dB less on average (still frames, already near 48 dB). A recording otherwise takes several cores at 60 fps
-fn encoder_opts(enc: &str, cpus: usize) -> Vec<String> {
+fn encoder_opts(enc: &str, cpus: usize, crf: Option<u8>) -> Vec<String> {
     if enc != "libx264" {
         return Vec::new();
     }
@@ -1071,7 +1081,7 @@ fn encoder_opts(enc: &str, cpus: usize) -> Vec<String> {
     // (30 x264 frame threads on a 20-core host). Bound both the filter pool and frame parallelism.
     let filters = cpus.min(2).to_string();
     let frames = cpus.min(8).to_string();
-    ["-preset", "veryfast", "-crf", "22", "-filter_threads", &filters, "-threads:v", &frames].map(str::to_owned).into()
+    ["-preset", "veryfast", "-crf", &crf.unwrap_or(22).to_string(), "-filter_threads", &filters, "-threads:v", &frames].map(str::to_owned).into()
 }
 
 /// simctl spawn's program in the simulator: a path in its root (a Darling /Volumes/SystemRoot path), or a name looked
@@ -1440,12 +1450,23 @@ mod tests {
     }
 
     #[test]
+    fn record_crf_is_per_call() {
+        assert_eq!(video_encoder("h264", None, None).unwrap(), None);
+        assert_eq!(video_encoder("h264", None, Some("h264_nvenc")).unwrap(), Some("h264_nvenc"));
+        assert_eq!(video_encoder("h264", Some(18), None).unwrap(), Some("libx264"));
+        assert_eq!(encoder_opts("libx264", 20, Some(18))[3], "18");
+        assert!(video_encoder("h264", Some(52), None).is_err());
+        assert!(video_encoder("h264", Some(18), Some("h264_nvenc")).is_err());
+        assert!(video_encoder("hevc", Some(18), None).is_err());
+    }
+
+    #[test]
     fn record_tunes_libx264_only() {
-        assert_eq!(encoder_opts("libx264", 20), ["-preset", "veryfast", "-crf", "22", "-filter_threads", "2", "-threads:v", "8"]);
-        assert_eq!(&encoder_opts("libx264", 4)[4..], ["-filter_threads", "2", "-threads:v", "4"]);
-        assert_eq!(&encoder_opts("libx264", 1)[4..], ["-filter_threads", "1", "-threads:v", "1"]);
+        assert_eq!(encoder_opts("libx264", 20, None), ["-preset", "veryfast", "-crf", "22", "-filter_threads", "2", "-threads:v", "8"]);
+        assert_eq!(&encoder_opts("libx264", 4, None)[4..], ["-filter_threads", "2", "-threads:v", "4"]);
+        assert_eq!(&encoder_opts("libx264", 1, None)[4..], ["-filter_threads", "1", "-threads:v", "1"]);
         // the hardware encoders and libx265 (not measured) keep ffmpeg's defaults
-        assert!(encoder_opts("h264_nvenc", 20).is_empty() && encoder_opts("libx265", 20).is_empty());
+        assert!(encoder_opts("h264_nvenc", 20, None).is_empty() && encoder_opts("libx265", 20, None).is_empty());
     }
 
     #[test]

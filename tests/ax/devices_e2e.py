@@ -192,7 +192,7 @@ class Run(Checks):
     def record(self, out):
         import subprocess
         path = os.path.join(out, "rec-%d.mp4" % os.getpid())
-        text, st, err, dt = self.m.call("sim_record_video", action="start", path=path)
+        text, st, err, dt = self.m.call("sim_record_video", action="start", path=path, crf=18)
         self.check("record: start returns at once", not err and dt < 8 and (st or {}).get("recording"), "%.1f s: %s" % (dt, text[:200]))
         text, _, err, _ = self.m.call("sim_record_video", action="start", path=path + ".2.mp4")
         self.check("record: a second start is refused", err and "already" in text, text[:160])

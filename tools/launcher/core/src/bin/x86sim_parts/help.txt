@@ -335,7 +335,7 @@ Apps (as xcrun simctl install/uninstall/launch)
                        where a recording stood still (S seconds, default 5) or went round the same 2 to 4 screens, from
                        its pixels alone; exit 1 when it did
   capture index DIR    index.html and summary.md over a folder of captures
-  record [PHONE] start OUT.mp4 [--max S] | stop | status
+  record [PHONE] start OUT.mp4 [--max S] [--crf N] | stop | status
                        record the screen in the background until stop (at most --max s, 300); JSON answers (MCP
                        sim_record_video)
   compare [PHONE] BASELINE.png [--image SHOT.png] [--tolerance N] [--threshold 0.1%|PIXELS] [--mask X,Y,W,H]...
@@ -371,7 +371,7 @@ Apps (as xcrun simctl install/uninstall/launch)
   icloud_sync DEVICE | darwinup [-fnsv] PLATFORM CMD [ROOT...]
                        as simctl: no iCloud account on a device (BRCloudDocsErrorDomain 153, Apple's answer then); no
                        darwinup here (-n prints what it would get)
-  io screenshot [out.png] | io recordVideo [--codec h264|hevc] [--secs N] OUT.mp4
+  io screenshot [out.png] | io recordVideo [--codec h264|hevc] [--crf N] [--secs N] OUT.mp4
                        as simctl io: newest frame / MP4 from the frame ring until Ctrl-C (each frame once, at its own
                        time; it says how many were lost)
 
