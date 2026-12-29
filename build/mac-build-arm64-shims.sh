@@ -141,14 +141,14 @@ idroid-installd)
 	devsign exe "$X/host/idroid/arm64$SUF/idroid-installd" "$X/external/idroid/guest/installer/entitlements.plist" ;;
 openurl)
 	# arm64 sim target. Linux inotify via svc #0xfffe.
-	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
+	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h applink.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m"
 	devsign exe "$X/host/openurl/arm64$SUF/openurl" "$X/host/openurl/openurl.entitlements" ;;
 simbridge)
 	# x86Sim's stand-in for Apple's CoreSimulatorBridge (X86SIM_BRIDGE=standin: the com.apple.CoreSimulator.bridge job,
 	# answering host_support; docs/protocols/BRIDGE.md). Frameworks by name at run time: one source for every platform.
-	tar cf - -C "$X/host/simbridge" simbridge.m apps.m settings.m simbridge.entitlements -C "$X/host/common" machcompat.h hswire.h | build_exe a64simbridge "$X/host/simbridge/arm64$SUF/simbridge" "$CC \
+	tar cf - -C "$X/host/simbridge" simbridge.m apps.m settings.m simbridge.entitlements -C "$X/host/common" machcompat.h hswire.h applink.h | build_exe a64simbridge "$X/host/simbridge/arm64$SUF/simbridge" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -fobjc-arc-exceptions -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,simbridge.entitlements -o simbridge simbridge.m" ;;
 netconfig)

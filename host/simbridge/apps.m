@@ -247,14 +247,21 @@ ROUTINE(terminate_app) {
 
 // The Bridge asks LaunchServices (-[LSApplicationWorkspace openURL:withOptions:error:]); x86Sim opens the app that
 // claims the URL through FrontBoard with the URL as its payload (what lsd does once it picked the app): lsd aborted on
-// an open from a launchd job here (host/openurl/openurl.m). No app for it: LaunchServices' error, as the Bridge
+// an open from a launchd job here (host/openurl/openurl.m). A universal link goes to its app first (applink.h). No app for it: LaunchServices' error, as the Bridge
 // answers it (LSApplicationWorkspaceErrorDomain 115, observed).
 ROUTINE(open_url) {
 	NSString* u = str(a, 0);
 	NSURL* url = [NSURL URLWithString:u];
 	if (!url) { ANSWER(obj0, [NSError errorWithDomain:NSPOSIXErrorDomain code:EINVAL userInfo:nil]); return; }
+	NSError* why = nil;
+	NSString* bid = openAppLink(url, &why);
+	if (bid) {
+		LOG("Opened URL (%s) as an app link of %s", u.UTF8String, bid.UTF8String);
+		ANSWER(obj0, nil);
+		return;
+	}
+	if (why) LOG("The app link of URL (%s) did not open: %s", u.UTF8String, why.description.UTF8String);
 	id w = MSG(id, id, SEL)(cls(@"LSApplicationWorkspace"), sel_getUid("defaultWorkspace"));
-	NSString* bid = nil;
 	if ([w respondsToSelector:sel_getUid("applicationForOpeningResource:")]) {
 		id app = MSG(id, id, SEL, id)(w, sel_getUid("applicationForOpeningResource:"), url);
 		if ([app respondsToSelector:sel_getUid("applicationIdentifier")]) bid = MSG(id, id, SEL)(app, sel_getUid("applicationIdentifier"));

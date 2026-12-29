@@ -4,6 +4,8 @@
 <dict>
 	<key>com.apple.frontboard.launchapplications</key>
 	<true/>
+	<key>com.apple.private.canGetAppLinkInfo</key>
+	<true/>
 	<key>com.apple.springboard.opensensitiveurl</key>
 	<true/>
 	<key>com.apple.private.security.no-sandbox</key>

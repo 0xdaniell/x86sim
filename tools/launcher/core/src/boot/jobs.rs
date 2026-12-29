@@ -236,6 +236,9 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // an app has drawn. Without it every app opened as a black window until its first frame, seconds under the JIT. Photos,
 // Calendar, Maps and Safari still do, as in Apple's simulators: SplashBoard refuses their launch storyboards, which the
 // runtime's code signatures do not seal (errSecCSBadResource; hasKnownBadLaunchImage in FrontBoard's applicationState.db).
+// swcd (iOS, tvOS, watchOS and visionOS, on demand and at each app's registration, ~20 MB): it reads the site's
+// apple-app-site-association for an app's associated domains. Without it no app was approved for a domain, so a universal
+// link opened Safari where Apple's simulator opens the app (#1045).
 const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.apple.backboardd com.apple.SpringBoard
     com.apple.sleepd com.apple.TextInput.kbd com.apple.FileCoordination com.apple.usernotificationsd
     com.apple.InputUI com.apple.assistantd com.apple.assetsd com.apple.photos.ImageConversionService
@@ -258,7 +261,7 @@ const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.appl
     com.apple.ScreenTimeAgent com.apple.dmd com.apple.videosubscriptionsd com.apple.managedappdistributiond
     com.apple.shazamd com.apple.backgroundassets.user com.apple.merchantd com.apple.itunescloudd
     com.apple.sensorkitd com.apple.biomed com.apple.WebBookmarks.webbookmarksd com.apple.SafariBookmarksSyncAgent
-    com.apple.intelligencecontextd
+    com.apple.intelligencecontextd com.apple.swcd
     com.apple.akd com.apple.appstored com.apple.eligibilityd com.apple.ShortcutsUI com.apple.ClockAngel
     com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd com.apple.splashboardd";
 // eligibilityd (iOS since xctest-parity, as visionOS below): runs at boot until it has written
@@ -373,7 +376,7 @@ const TV_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.app
     com.apple.GameController.gamecontrollerd com.apple.assetsd com.apple.ctkd com.apple.syncdefaultsd
     com.apple.accountsd com.apple.amsaccountsd com.apple.devicecheckd com.apple.gamed com.apple.linkd
     com.apple.backgroundassets.user com.apple.videosubscriptionsd com.apple.managedconfiguration.profiled
-    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed";
+    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed com.apple.swcd";
 const TV_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Pineboard com.apple.TextInput.kbd
     com.apple.FileCoordination";
 // corespotlightd (watchOS, on demand, sdkcov P7): the watch's Spotlight index (com.apple.spotlight.IndexAgent; no
@@ -417,7 +420,7 @@ const WATCH_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.
     com.apple.remindd com.apple.mediaremoted com.apple.gamed com.apple.linkd
     com.apple.telephonyutilities.callservicesd com.apple.corespotlightd com.apple.itunescloudd com.apple.shazamd
     com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed
-    com.apple.siriactionsd com.apple.gizmoappd";
+    com.apple.siriactionsd com.apple.gizmoappd com.apple.swcd";
 const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd
     com.apple.FileCoordination com.apple.nanoregistryd com.apple.nanotimekitd";
 // Platforms 2: visionOS. SurfBoard is its SpringBoard; vhmdd (the simulator's virtual head-mounted display,
@@ -475,7 +478,7 @@ const XR_UI: &str = "com.apple.togetherd com.apple.installcoordinationd com.appl
     com.apple.backgroundassets.user
     com.apple.itunescloudd com.apple.biomed com.apple.akd com.apple.intelligencecontextd com.apple.ShortcutsUI
     com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd com.apple.corespeechd
-    com.apple.siriknowledged com.apple.assistant_cdmd";
+    com.apple.siriknowledged com.apple.assistant_cdmd com.apple.swcd";
 // slim: pasted and installcoordinationd as on iOS (#739, UI_SLIM).
 const XR_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.SurfBoard com.apple.vhmdd com.apple.wakeboardd
     com.apple.RealityEnvironment com.apple.TextInput.kbd com.apple.FileCoordination com.apple.pasteboard.pasted";

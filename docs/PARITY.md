@@ -134,7 +134,7 @@ The `appinfo` to `darwinup` rows: checked against Xcode 27.2's `xcrun simctl` (i
 | `rename` | the hub only | close |
 | `erase`, `clone` | `x86sim erase NAME`, `x86sim clone NAME NEW`, MCP `sim_erase` / `sim_clone` (phone off, named explicitly) | same |
 | `install`, `uninstall`, `launch`, `terminate`, `listapps`, `get_app_container` | same names | same (plus device builds) |
-| `openurl`, `addmedia`, `push`, `privacy`, `location`, `spawn` | same names | same |
+| `openurl`, `addmedia`, `push`, `privacy`, `location`, `spawn` | same names | same; an https link of an installed app's associated domain opens the app, once `swcd` has the site's apple-app-site-association |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `pbsync` | same names | same |
 | `keychain` | `reset` only | close |
 | `io screenshot`, `io recordVideo` | same (`--codec h264\|hevc`); also `record start\|stop`, MCP `sim_record_video`. Recording encodes with ffmpeg: NVENC when a one-frame test encode works, else libx264 (`veryfast`, CRF 22) / libx265 (`X86SIM_RECORD_ENCODER=<ffmpeg encoder>` picks one). Each frame the device showed is in the file once, at its own time; the recorder says how many it lost | close: when the screen stood still at the end, its last frame is there once more, so that the file is as long as the recording (Apple's ends at the last change: a still screen gives one frame of 0.07 s); no `io enumerate`; the default codec is h264 (Apple: hevc), and an existing file is overwritten without `--force` |
