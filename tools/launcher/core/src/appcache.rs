@@ -66,7 +66,7 @@ fn progress_printer() -> impl FnMut(&Progress) {
     }
 }
 
-fn image_for(cfg: &Config, placement: &Path) -> Result<String> {
+pub(crate) fn image_for(cfg: &Config, placement: &Path) -> Result<String> {
     let uuid = crate::dyldcache::Cache::open(&cfg.runtime_root).context("opening the dyld cache")?.uuid_hex();
     Ok(key::image_name(&uuid, key::build_id(placement)))
 }
