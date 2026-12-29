@@ -93,7 +93,7 @@ struct GuestThread final : Dynarmic::A64::UserCallbacks {
     // the innermost guest handler running in deliver_one (its stack: lo..sp) and a longjmp on its way out of it (signals.cpp)
     struct SigFrame { u64 sp, lo; int depth; SigFrame *outer; } *sig_frame = nullptr;
     struct { u64 pc = 0, buf = 0, val = 0; bool mask = false; } jump;
-    uint32_t blocked_faults = 0;  // Darwin SIGBUS / SIGSEGV bits the guest blocked (kept out of the Linux mask: h_sigmask)
+    uint32_t blocked_faults = 0;  // Darwin SIGBUS / SIGSEGV / SIGFPE / SIGTRAP bits the guest blocked (kept out of the Linux mask: h_sigmask)
     // Darling's thread suspension (SIGRTMIN, thread_suspend / task_suspend) deferred to a safe point (signals.cpp)
     bool native = false;                  // inside a thunk handler (not in a nested call())
     int tid = 0;
@@ -285,6 +285,7 @@ uint32_t thunk_count();                // acquire-load of published thunk count 
 
 bool memcheck();            // X86SIM_A64_MEMCHECK=1: inline address check per guest access (RAM 3; jit.cpp)
 bool unfused_fma();         // a host without AVX + FMA: a multiply-add is a multiply and an add (jit.cpp)
+bool nan_traps();           // X86SIM_A64_NAN_TRAPS=0: code that looks for NaNs instead of an exception where one is made (jit.cpp)
 bool strict_monitor();      // X86SIM_A64_STRICT_MONITOR=1: dynarmic's global exclusive monitor (handlers.cpp)
 bool timebase_apple();       // X86SIM_A64_TIMEBASE=apple: guest mach time at 24 MHz (handlers.cpp)
 void tb_convert_qos_changes(void *list, int n);  // kevent_qos_s timer changes: guest ticks -> ns (handlers.cpp)
@@ -327,7 +328,7 @@ void h_posix_spawn(GuestThread &t, u32 i);
 void h_setjmp(GuestThread &t, u32 i);   // the setjmp family's svc: the signal mask, and a jump out of a handler
 void h_longjmp(GuestThread &t, u32 i);
 void h_disable_threadsignal(GuestThread &t, u32 i);
-void open_fault_signals();  // SIGSEGV / SIGBUS unblocked on this Linux thread (see h_sigmask)
+void open_fault_signals();  // SIGSEGV / SIGBUS / SIGFPE / SIGTRAP unblocked on this Linux thread (see h_sigmask)
 void deliver_signals(GuestThread &t);
 // Guest handlers for synchronous signals (signals.cpp). Darwin signal numbers.
 bool guest_sig_action_set(int dsig);       // a handler or SIG_IGN

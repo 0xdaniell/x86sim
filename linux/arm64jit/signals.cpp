@@ -32,7 +32,7 @@ constexpr int kSA_ONSTACK = 0x1, kSA_RESTART = 0x2, kSA_SIGINFO = 0x40, kSA_RESE
 constexpr int kSIG_BLOCK = 1, kSIG_SETMASK = 3;
 constexpr int kSS_ONSTACK = 1, kSS_DISABLE = 4;
 constexpr u64 kMINSIGSTKSZ = 32768;
-constexpr int kDSIGBUS = 10, kDSIGSEGV = 11;
+constexpr int kDSIGTRAP = 5, kDSIGFPE = 8, kDSIGBUS = 10, kDSIGSEGV = 11;
 
 // Darwin arm64 ucontext + mcontext64.
 struct ArmUcontext {
@@ -191,7 +191,8 @@ void h_sigaltstack(GuestThread &t, u32) {
 // on_fault. With SIGSEGV blocked such an access killed the process at once, without a report (a GCD worker inside a
 // "block all signals" section; MAUI at launch). They stay unblocked on Linux; the guest's own view is kept per thread
 // and is what it reads back. (XNU's trap signals are not held off by the mask either: a fault still ends the process.)
-constexpr uint32_t kFaultBits = (1u << (kDSIGBUS - 1)) | (1u << (kDSIGSEGV - 1));
+// SIGFPE and SIGTRAP too: translated code raises them where an operation makes a NaN (on_nan_trap).
+constexpr uint32_t kFaultBits = (1u << (kDSIGBUS - 1)) | (1u << (kDSIGSEGV - 1)) | (1u << (kDSIGFPE - 1)) | (1u << (kDSIGTRAP - 1));
 constexpr int kSIG_UNBLOCK = 2;
 // The signals whose handler runs (in_handler) are blocked too, until the guest unblocks them.
 static int guest_sigmask(GuestThread &t, int how, const uint32_t *set, uint32_t *oset, const void *native) {
@@ -250,7 +251,7 @@ void h_longjmp(GuestThread &t, u32) {
 // exit blocks everything before the guest's TSD destructors run. GuestThread's constructor (on the thread) and those
 // destructors open them again.
 void open_fault_signals() {
-    const unsigned long faults = (1ul << (SIGSEGV - 1)) | (1ul << (SIGBUS - 1));
+    const unsigned long faults = (1ul << (SIGSEGV - 1)) | (1ul << (SIGBUS - 1)) | (1ul << (SIGFPE - 1)) | (1ul << (SIGTRAP - 1));
     syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, &faults, nullptr, sizeof faults);
 }
 // __disable_threadsignal(1) (libpthread's thread exit): Darling blocks every signal; SIGSEGV / SIGBUS stay open (above)
@@ -297,7 +298,7 @@ static bool deliver_one(GuestThread &t, int sig) {
     // the handler's mask, applied by Darling to the Linux thread mask; not SIGSEGV/SIGBUS there (translated code's
     // own faults: fastmem, the stack guard), whose blocking in_handler emulates for guest faults
     const uint32_t own = (flags & kSA_NODEFER) ? 0 : 1u << (sig - 1);
-    uint32_t old_mask = 0, block = (g_act[sig].mask.load() | own) & ~((1u << (kDSIGBUS - 1)) | (1u << (kDSIGSEGV - 1)));
+    uint32_t old_mask = 0, block = (g_act[sig].mask.load() | own) & ~kFaultBits;
     if (dsigmask) dsigmask(kSIG_BLOCK, &block, &old_mask);
     uc->uc_onstack = to_alt || was_on; uc->ss_sp = t.alt_sp; uc->ss_size = t.alt_size;
     uc->ss_flags = t.alt_size ? 0 : kSS_DISABLE;
