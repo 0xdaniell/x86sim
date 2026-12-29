@@ -300,6 +300,12 @@ formats and what capture changes for an app: [protocols/NET.md](../protocols/NET
 
 ### Devices, apps and GPUs
 
+**A device the user has taken over.** Take over, on a device's page in the hub, keeps agents off it: every tool that
+acts on it (and every `x86sim` command, batch or flow step that does) fails at once with "the user has control",
+`phones_list` says `taken_over`, and the hub shows what was blocked. Looking still works: `snapshot`, `screenshot`,
+`wait_for`, `app_logs` and the other read-only tools. It ends with Hand back, when the device stops, or 30 minutes after
+the user's last input there. A pool lease can be given back meanwhile; the pool resets the device once it is handed back.
+
 `phones_list` lists every device (`phone`: only that one) with its state, whether it reached the home screen, whether it hangs, and the GPU
 it renders on (`gpu_name`). It samples CPU for a second; with `cpu=false` it answers at once, for polling. At the home screen it also gives `input` ("ready", or why touches can't arrive) and
 `backboardd` (running or not); a device whose input socket is down or whose backboardd is gone or stopped is

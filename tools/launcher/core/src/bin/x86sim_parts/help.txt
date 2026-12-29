@@ -85,6 +85,8 @@ Devices
 
 Agents (read the screen as text, act on elements; same core as the MCP server's snapshot / tap / ... tools)
   [--phone NAME] <command>   any command on a device by name / folder / path (default: x86sim.env's X86SIM_DEVICE)
+  --force <command>    act on a device that was taken over in the hub too (its Take over button: agents only look
+                       until it is handed back)
   snapshot [--diff] [--all] [--json | --compact] [--ocr] [--screenshot OUT.png]
                        the screen as text: the front app's accessibility elements, SpringBoard's (alerts, home screen,
                        status bar) and web content, one per line: @e3 role "label" value= id= [states] (x,y points).

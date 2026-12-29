@@ -626,6 +626,9 @@ pub struct Summary {
     /// nothing until resumed
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// a person has taken it over in the hub: it can be looked at, actions of agents are refused (crate::takeover)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub taken_over: bool,
     /// why the last check failed (empty when it answered)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hung_reason: String,
@@ -793,6 +796,7 @@ pub(crate) fn summarize(insts: &[Instance], st: Vec<Status>, probe: bool) -> Vec
                 locked: l.as_ref().and_then(|l| l.locked),
                 hung,
                 paused,
+                taken_over: s.phase != Phase::Off && crate::takeover::held(&i.state_dir),
                 hung_reason,
                 unavailable: i.unavailable.clone(),
                 input: input.map(|st| st.describe()),

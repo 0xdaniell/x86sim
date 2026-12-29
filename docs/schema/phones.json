@@ -402,6 +402,10 @@
           "description": "\"off\" | \"starting\" | \"running\" | \"stopping\", or \"unresponsive\": running, but SpringBoard has not answered for\na while (`hung`; sim_restart)",
           "type": "string"
         },
+        "taken_over": {
+          "description": "a person has taken it over in the hub: it can be looked at, actions of agents are refused (crate::takeover)",
+          "type": "boolean"
+        },
         "unavailable": {
           "description": "why the device can't boot on its runtime (Instance::unavailable)",
           "type": [

@@ -1766,6 +1766,10 @@ pub fn renew(pool: &str, phone: &str, ttl_s: u64) -> Result<u64> {
 /// one that left the phone (or its watch) no device (a re-clone that failed) marks it broken: never handed out, and
 /// `pool prune` / `pool up` deal with it.
 pub fn reset_worker(pool: &str, id: &str, mode: &str, apps_at_take: &[String], watch_apps_at_take: &[String]) -> Result<()> {
+    // a person has it (crate::takeover): it is theirs until they hand it back
+    while instance::by_id(id).is_some_and(|i| crate::takeover::held(&i.state_dir) && running(id)) {
+        std::thread::sleep(Duration::from_secs(2));
+    }
     let r = reset_member(pool, id, mode, apps_at_take, watch_apps_at_take);
     // a phone just back from a restarted service (or Home pressed) may take a moment to answer: frozen only once it
     // is ready (freeze_idle), so it is given that moment here, outside the lock

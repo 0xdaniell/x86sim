@@ -70,6 +70,8 @@ pub async fn power(p: Phone, what: &'static str) {
                 "pause" => "Paused",
                 "resume" => "Resumed",
                 "unkeep" => "No longer keeping",
+                "take-over" => "Took over",
+                "hand-back" => "Handed back",
                 _ => "Restarting",
             },
             p.name
@@ -386,6 +388,7 @@ fn Badges(p: Phone) -> Element {
         } else if !p.pairs.is_empty() {
             Badge { tone: "outline", tip: "Paired, not active", Icon { name: "arrow-left-right", class: "size-3" } "Inactive" }
         }
+        if p.taken_over { Badge { tone: "info", tip: "Agents can only look at it", "Taken over" } }
         if p.needs_restart { Badge { tone: "warning", tip: "Settings changed: restart to apply", "Restart to apply" } }
         if let Some(h) = &p.hold {
             match h.state.as_str() {

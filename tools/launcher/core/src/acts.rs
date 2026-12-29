@@ -31,6 +31,11 @@ pub(crate) fn did(inst: &Instance, did: &str) {
     note(inst, json!({"t": "act", "did": banner(did)}));
 }
 
+/// An action refused: a person has the device (crate::takeover)
+pub(crate) fn blocked(inst: &Instance, what: &str) {
+    note(inst, json!({"t": "act", "did": format!("Blocked: {what}")}));
+}
+
 /// The line for a person: its first one, without the element's ref and point, a typed text or a value set (it may be
 /// a password) or an address's query
 fn banner(did: &str) -> String {
