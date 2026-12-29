@@ -463,6 +463,8 @@ pub fn new_project(name: &str, parent: &Path, say: &mut dyn FnMut(&str)) -> Resu
 
 #[derive(Debug, Clone, Default)]
 pub struct BuildOpts {
+    /// build a private copy of a React Native / Expo workspace
+    pub isolated: bool,
     /// ios, tvos, watchos, xros (a phone's Instance::platform)
     pub platform: String,
     pub release: bool,
@@ -515,7 +517,15 @@ pub fn build(dir: &Path, o: &BuildOpts, say: &mut dyn FnMut(&str)) -> Result<Pat
         }
         _ => {}
     }
-    let app = logged(&p, say, |say| build::build(&p, &o.platform, false, o.release, &o.settings, say))?;
+    let app = logged(&p, say, |say| {
+        if o.isolated {
+            anyhow::ensure!(p.kind.is_js() && o.platform == "ios", "--isolated requires a React Native or Expo iOS simulator project");
+            say("== stage a private workspace");
+            build::isolated::build(&p.dir, &work_dir(), |copy| build::pods::build(copy, p.kind, false, o.release, say))
+        } else {
+            build::build(&p, &o.platform, false, o.release, &o.settings, say)
+        }
+    })?;
     remember(&p.dir, None);
     Ok(app)
 }
@@ -547,6 +557,8 @@ fn logged(p: &Project, say: &mut dyn FnMut(&str), f: impl FnOnce(&mut dyn FnMut(
 
 #[derive(Debug, Clone)]
 pub struct RunOpts {
+    /// build a private copy of a React Native / Expo workspace
+    pub isolated: bool,
     pub release: bool,
     /// start the phone when it's off (else an error)
     pub start: bool,
@@ -606,11 +618,14 @@ pub fn wait_running(inst: &Instance, secs: u64, say: &mut dyn FnMut(&str)) -> Re
 pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) -> Result<RunResult> {
     let t0 = Instant::now();
     let p = project(dir)?;
+    anyhow::ensure!(!(o.no_build && o.isolated), "isolated requires a build (omit no_build)");
     let app = if o.no_build {
         p.app.clone().context("no earlier build (xtool/<App>.app, target/ios-sim/<App>.app for Rust): build first")?
     } else {
-        build(&p.dir, &BuildOpts { platform: inst.platform.clone(), release: o.release, ..Default::default() }, say)?
+        build(&p.dir, &BuildOpts { platform: inst.platform.clone(), isolated: o.isolated, release: o.release, ..Default::default() }, say)?
     };
+    // an isolated product is only for this install: gone when this returns, whatever happens
+    let product = if o.isolated { build::isolated::product(&app) } else { None };
     let bundle_id = crate::apps::bundle_id(&app).unwrap_or(p.bundle_id.clone());
     // An explicit packager address belongs to the caller. Otherwise use this checkout's Metro.
     let mut args = o.args.clone();
@@ -672,6 +687,7 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
     }
     say(&launched);
     remember(&p.dir, Some(&inst.id));
+    let app = if product.is_some() { crate::devctl::app_bundle(&inst.dir, &bundle_id).map_or(app, |(installed, _)| installed) } else { app };
     Ok(RunResult { phone: inst.name.clone(), app, bundle_id, installed, launched, secs: t0.elapsed().as_secs_f64() })
 }
 
@@ -801,11 +817,11 @@ pub fn mcp_tools() -> Vec<serde_json::Value> {
                "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "a Swift identifier, e.g. HelloApp"}, "parent": {"type": "string"}}, "required": ["name"]}}),
         json!({"name": "dev_projects", "description": "Recently built app projects: name, kind, bundle id, directory, last build.", "inputSchema": {"type": "object", "properties": {}}}),
         json!({"name": "dev_build", "description": "Build an app project for the simulator (xtool: xtool dev build, then the app laid out as Xcode does, icon included; an .xcodeproj / .xcworkspace: Swift Build; React Native / Expo: CocoaPods + xcbuild; a Rust cargo package: cargo for aarch64-apple-ios-sim; .NET for iOS: NativeAOT; Kotlin Multiplatform: the shared framework linked, then the xtool app; Flutter: a debug build with the simulator's JIT engine, as flutter run on a Mac, release refused), for a device's platform (or platform: ios, tvos, watchos, xros). settings: KEY=VALUE build settings for an Xcode project's build, as xcodebuild takes them. Returns the .app path and the build log's tail.",
-               "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "platform": {"type": "string", "enum": ["ios", "tvos", "watchos", "xros"]}, "release": {"type": "boolean"}, "settings": {"type": "array", "items": {"type": "string"}}}, "required": ["project"]}}),
+               "inputSchema": {"type": "object", "properties": {"project": project, "isolated": {"type": "boolean", "description": "Build a disposable copy of a React Native or Expo workspace. Metro serves the original."}, "phone": phone, "platform": {"type": "string", "enum": ["ios", "tvos", "watchos", "xros"]}, "release": {"type": "boolean"}, "settings": {"type": "array", "items": {"type": "string"}}}, "required": ["project"]}}),
         json!({"name": "dev_run", "description": "Build an app project for a device, install it and launch it (the edit-build-run loop). start=true boots the device first when it is off (minutes). args go to the app. Returns the bundle id, the install / launch answers and the log's tail. Use dev_test to check whether the launched app stays running.",
-               "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "start": {"type": "boolean"}, "release": {"type": "boolean"}, "no_build": {"type": "boolean"}, "args": args}, "required": ["project"]}}),
+               "inputSchema": {"type": "object", "properties": {"project": project, "isolated": {"type": "boolean", "description": "Build a disposable copy of a React Native or Expo workspace. Metro serves the original."}, "phone": phone, "start": {"type": "boolean"}, "release": {"type": "boolean"}, "no_build": {"type": "boolean"}, "args": args}, "required": ["project"]}}),
         json!({"name": "dev_test", "description": "Smoke-test an app project on a device: build, install, launch, wait secs (default 10), check it is still running, take a screenshot (PNG path in the answer). passed=false when the app died.",
-               "inputSchema": {"type": "object", "properties": {"project": project, "phone": phone, "start": {"type": "boolean"}, "secs": {"type": "integer"}, "screenshot": {"type": "string"}}, "required": ["project"]}}),
+               "inputSchema": {"type": "object", "properties": {"project": project, "isolated": {"type": "boolean", "description": "Build a disposable copy of a React Native or Expo workspace. Metro serves the original."}, "phone": phone, "start": {"type": "boolean"}, "secs": {"type": "integer"}, "screenshot": {"type": "string"}}, "required": ["project"]}}),
         json!({"name": "dev_device", "description": "x86sim dev device in the project: build, sign, install and launch on a real iPhone over USB or the tailnet (needs a paired iPhone and xtool auth). args are x86sim dev device's (e.g. [\"--rsd\", HOST, PORT, \"App.ipa\", \"--console\", \"20\", \"--symbolicate\"], [\"--over-tailnet\", \"100.x.y.z\", \"App.ipa\"], [\"symbolicate\", \"crash.ips\", \"--binary\", \"App\"]); interactive LLDB is not available here (LLDB_CMDS scripts it). A Flutter app: its release device build (build/ios-linux/Runner.ipa) installed with xtool; args are KEY=VALUE dart defines. Runs up to 30 minutes; returns the output's tail.",
                "inputSchema": {"type": "object", "properties": {"project": project, "args": args}, "required": ["project"]}}),
         json!({"name": "dev_ship", "description": "x86sim dev ship in the project (a Flutter app: its device build from dev_device or x86sim dev flutter build): an App Store .ipa, signed (the local TEST identity unless ASC_KEY_ID is set) and validated offline; args [\"--upload\"] uploads to TestFlight (needs ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH in the environment), [\"--device\", TEAMID] a device build, [\"--simulator\"], [\"--xcarchive\"] an .xcarchive too; or a step on its own: [\"validate\", IPA], [\"upload\", IPA], [\"publish\", IPA, NOTES_JSON], [\"xcarchive\", APP], [\"provision-dev\", \"--bundle-id\", ID], [\"sign-dev\", APP, OUT_IPA], [\"fill-team-prefix\", \"--team\", TEAMID, APP] (x86sim dev ship --help lists them). ship_mac=true builds the package's macOS .app instead (x86sim dev ship-mac: signed with the Developer ID identity in DEVELOPER_ID_DIR, else ad hoc, zipped; args [\"--notarize\"] notarizes and staples it (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH); [\"provision\"] makes its Developer ID profiles). Returns the output's tail (and the notice below as `notice`). BEFORE calling this for a store or notarized build (any args but --device, --simulator or validate; ship_mac=true; upload; publish), stop and warn the user: Apple's Xcode and Apple SDKs Agreement allows its SDKs only on Apple-branded computers, so a build signed, uploaded or notarized from this Linux machine is outside those terms and could put their Apple Developer Program membership at risk; a macOS CI or build service (Xcode Cloud, GitHub Actions macOS runners, Codemagic, Bitrise) is the completely safe way. Call it only after the user accepts that risk in this conversation, then with accept_risk=true: without it such a call is refused and nothing runs.",
@@ -900,13 +916,13 @@ pub fn mcp_call(name: &str, a: &serde_json::Value) -> Result<serde_json::Value> 
             } else {
                 "ios".into()
             };
-            let r = build(Path::new(&s("project")), &BuildOpts { platform, release: a["release"].as_bool().unwrap_or(false), settings: strs("settings") }, &mut |l| log.push(l.to_string()));
+            let r = build(Path::new(&s("project")), &BuildOpts { platform, isolated: a["isolated"].as_bool().unwrap_or(false), release: a["release"].as_bool().unwrap_or(false), settings: strs("settings") }, &mut |l| log.push(l.to_string()));
             let app = with_tail(r, &log)?;
             json!({"app": app, "bundle_id": crate::apps::bundle_id(&app), "log_tail": last_lines(&log, 25)})
         }
         "dev_run" | "dev_test" => {
             let inst = pick_phone(a["phone"].as_str())?;
-            let o = RunOpts { release: a["release"].as_bool().unwrap_or(false), start: a["start"].as_bool().unwrap_or(false), no_build: a["no_build"].as_bool().unwrap_or(false), args: strs("args") };
+            let o = RunOpts { isolated: a["isolated"].as_bool().unwrap_or(false), release: a["release"].as_bool().unwrap_or(false), start: a["start"].as_bool().unwrap_or(false), no_build: a["no_build"].as_bool().unwrap_or(false), args: strs("args") };
             let dir = PathBuf::from(s("project"));
             let mut say = |l: &str| log.push(l.to_string());
             let r = if name == "dev_run" {

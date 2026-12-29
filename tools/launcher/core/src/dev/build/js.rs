@@ -34,7 +34,7 @@ fn lock(d: &Path) -> Option<(&Path, &'static str)> {
 /// Where the app's install is decided: its directory, then each directory above it that is the root of a JavaScript
 /// workspace the app is a member of (its path from there matches the root's workspace globs, as npm, yarn, bun and pnpm
 /// decide)
-fn scope(d: &Path) -> impl Iterator<Item = &Path> {
+pub(super) fn scope(d: &Path) -> impl Iterator<Item = &Path> {
     d.ancestors().filter(move |a| *a == d || d.strip_prefix(a).is_ok_and(|rel| member(&workspace_globs(a), rel)))
 }
 

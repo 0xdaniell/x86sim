@@ -134,6 +134,18 @@ Notes per toolchain:
 - **Expo Swift macros.** For Expo SDK 57 packages that ship a Mac-only `ExpoModulesMacros-tool` with Swift
   sources, xcbuild builds the compiler plugin for Linux in DerivedData. It uses the Swift toolchain's host
   libraries and leaves the npm package intact.
+- **Disposable iOS builds for React Native and Expo.** Pass `--isolated` to `dev build`, `dev run` or
+  `dev test` (MCP `isolated: true` on the corresponding tools). This uses rsync to copy the current
+  workspace including local packages, uncommitted edits, installed dependencies and existing native
+  files. Git metadata, ios/Pods and ios/build are excluded. Use relative links within the workspace.
+  Prebuild, pod install and compilation run on that copy. Debug Metro still serves your original
+  sources, so install their JavaScript dependencies there first. Keep scratch outside the workspace
+  and allow space for the copy. The staged tree is discarded on return, including build failures
+  and cooperative cancellation. `dev run` and `dev test` remove the built app too once it is installed and
+  answer the installed app's path. `dev build` leaves it in a private directory under `$X86SIM_SCRATCH/dev`
+  and prints its path to install it later. Remove that directory when finished.
+  `--no-build` still refers to the ordinary checkout build and cannot be combined with this option.
+  This protects against incidental project writes. Trusted scripts still have access to the host.
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
   their own localhost. `x86sim dev run DIR` starts Metro and edits arrive by Fast Refresh. The first checkout
   uses 8081. If another checkout owns that port, x86Sim starts a separate Metro and passes its address to the
