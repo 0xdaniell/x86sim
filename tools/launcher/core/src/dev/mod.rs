@@ -614,11 +614,13 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
     let bundle_id = crate::apps::bundle_id(&app).unwrap_or(p.bundle_id.clone());
     // An explicit packager address belongs to the caller. Otherwise use this checkout's Metro.
     let mut args = o.args.clone();
-    if p.kind.is_js() && !o.release && !args.iter().any(|a| a == "-RCT_jsLocation") {
+    let mut metro = None;
+    if p.kind.is_js() && !o.release && !args.iter().any(|a| a.strip_prefix('-') == Some(build::pods::JS_LOCATION)) {
         let port = build::pods::start_metro(&p.dir, p.kind.as_str(), say)?;
         if port != build::pods::DEFAULT_PORT {
-            args.extend(["-RCT_jsLocation".into(), format!("127.0.0.1:{port}")]);
+            args.extend([format!("-{}", build::pods::JS_LOCATION), build::pods::location(port)]);
         }
+        metro = Some(port);
     }
     let (state, _) = phone_state(inst);
     if state == "off" {
@@ -646,6 +648,11 @@ pub fn run(dir: &Path, inst: &Instance, o: &RunOpts, say: &mut dyn FnMut(&str)) 
         }
     }
     say(&installed);
+    if let Some(port) = metro {
+        if let Err(e) = build::pods::save_port(inst, &bundle_id, port) {
+            say(&format!("could not save Metro's address in the app ({e:#}): open the app with x86sim dev run, not from the home screen"));
+        }
+    }
     say(&format!("== launch {bundle_id}"));
     let mut a: Vec<&std::ffi::OsStr> = vec!["launch".as_ref(), inst.dir.as_os_str(), "--terminate-running-process".as_ref(), bundle_id.as_ref()];
     a.extend(args.iter().map(|s| std::ffi::OsStr::new(s.as_str())));

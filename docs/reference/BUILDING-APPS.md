@@ -129,7 +129,9 @@ Notes per toolchain:
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
   their own localhost. `x86sim dev run DIR` starts Metro and edits arrive by Fast Refresh. The first checkout
   uses 8081. If another checkout owns that port, x86Sim starts a separate Metro and passes its address to the
-  Debug app with `-RCT_jsLocation`. Use a different phone per checkout. An explicit `-RCT_jsLocation` argument
+  Debug app with `-RCT_jsLocation`. It also saves the address in the app's settings, so that the app finds its own
+  Metro when it is opened again from the home screen. While that Metro is stopped, React Native falls back to 8081.
+  Use a different phone per checkout. An explicit `-RCT_jsLocation` argument
   leaves Metro startup to you. `x86sim dev metro DIR` prints the URL and reuses the same port until stopped.
   The project root reported by Metro must match DIR. If it is missing, check Metro's `/status` middleware.
   `x86sim dev reload DIR` reloads the apps using this project (`r` in Metro). Without DIR it reloads 8081

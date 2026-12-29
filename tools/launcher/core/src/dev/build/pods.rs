@@ -200,6 +200,35 @@ pub fn start_metro(dir: &Path, kind: &str, say: &mut dyn FnMut(&str)) -> Result<
     })
 }
 
+/// Keeps PORT in the app's own settings, where React Native looks at every launch: a launch argument is gone when the app
+/// is opened again from the home screen, and the app would then take port 8081, another checkout's JavaScript. On the
+/// default port an address saved here before is removed (any other, e.g. one set in the dev menu, stays).
+pub fn save_port(inst: &crate::instance::Instance, bundle: &str, port: u16) -> Result<()> {
+    let dev = crate::simctl::Dev::new(&inst.dir);
+    let defaults = |args: &[&str]| -> Result<(bool, String)> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let mut out = vec![];
+        let st = crate::simctl::spawn(&dev, "defaults", &args, &Default::default(), 30.0, &mut |b| out.extend_from_slice(b), &mut |_| {})?;
+        Ok((crate::simctl::spawn_exit(st) == 0, String::from_utf8_lossy(&out).trim().to_string()))
+    };
+    if port != DEFAULT_PORT {
+        anyhow::ensure!(defaults(&["write", bundle, JS_LOCATION, &location(port)])?.0, "defaults write failed");
+    } else if defaults(&["read", bundle, JS_LOCATION]).is_ok_and(|(ok, v)| ok && saved_here(&v)) {
+        anyhow::ensure!(defaults(&["delete", bundle, JS_LOCATION])?.0, "defaults delete failed");
+    }
+    Ok(())
+}
+
+pub(crate) const JS_LOCATION: &str = "RCT_jsLocation";
+
+pub(crate) fn location(port: u16) -> String {
+    format!("127.0.0.1:{port}")
+}
+
+fn saved_here(value: &str) -> bool {
+    value.strip_prefix("127.0.0.1:").is_some_and(|p| p.parse::<u16>().is_ok())
+}
+
 /// Stops the Metro this module started for DIR (its process group, by the recorded pid)
 pub fn stop_metro(dir: &Path) -> Result<bool> {
     let (_, pidf) = metro_files(dir);
@@ -265,6 +294,14 @@ mod tests {
         for invalid in [format!("{}:{} 18082", id.pid, id.start + 1), format!("{id} 0"), format!("{id} wrong")] {
             std::fs::write(&f, invalid).unwrap();
             assert_eq!(super::started(&f), None);
+        }
+    }
+
+    #[test]
+    fn only_an_address_saved_here_is_removed() {
+        assert!(super::saved_here(&super::location(18082)));
+        for other in ["192.168.1.5:8081", "localhost:18082", "127.0.0.1", "127.0.0.1:18082/x", ""] {
+            assert!(!super::saved_here(other), "{other}");
         }
     }
 
