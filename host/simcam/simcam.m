@@ -12,6 +12,8 @@
 //     committed / live, started / stopped, a FigLocalQueue per video data and metadata sink (frames as CMSampleBuffers),
 //     a CAImageQueue per preview sink (AVCaptureVideoPreviewLayer shows it), the photo sink's capture notifications with
 //     the photo's JPEG in an IOSurface.
+// UIImagePickerController's camera (Apple's own screen, CameraUI) runs on the same two cameras: "the system's camera
+// screen" below fills in what the simulator's build of it leaves out.
 // Frames come from the host: x86sim ctl simcam (core services/simcam.rs) decodes an image, a video (looped) or a V4L2
 // webcam with ffmpeg and streams raw frames over X86SIM_CAMERA_SOCKET; with no source set (x86sim camera off) there is
 // no camera, as in Apple's simulator. libsimshim dlopens this library into a third-party app that loads CMCapture
@@ -766,6 +768,13 @@ static NSArray* our_connections(id config, X86SimCamSource* __strong* src)
 	return out.count ? out : nil;
 }
 
+// whether a session with this configuration is ours: it names one of our cameras, or nothing at all yet while there is a
+// virtual camera (CameraUI commits an empty session first; Apple's answers that with a runtime error, a device's does not)
+static BOOL is_ours(id config)
+{
+	return our_connections(config, NULL) || (g_sources && ![msg(config, "connectionConfigurations") count]);
+}
+
 static int sink_type(id connection) { return msg_i(msg(connection, "sinkConfiguration"), "sinkType"); }
 static NSString* sink_id(id connection) { return msg(msg(connection, "sinkConfiguration"), "sinkID"); }
 
@@ -1267,7 +1276,7 @@ static void session_drop(CFTypeRef ref)
 static OSStatus ses_setConfiguration(CFTypeRef ref, id config)
 {
 	X86SimCamSession* s = session_for(ref);
-	if (!our_connections(config, NULL)) {
+	if (!is_ours(config)) {
 		if (s) {
 			dispatch_sync(s.workQueue, ^{
 				[s.stream stop];
@@ -1522,6 +1531,192 @@ static IMP swizzle(Class c, const char* name, IMP imp, BOOL meta)
 	return method_setImplementation(m, imp);
 }
 
+// ---- the system's camera screen: UIImagePickerController with the camera as its source (x86sim#1046)
+
+// Apple's simulator says it has no camera, and the source type raises. The screen itself is in the runtime all the same
+// (CameraUI's CAMImagePickerCameraViewController, over AVFoundation): it runs on the two cameras above once the picker
+// answers YES, CameraUI hears what they are, and the few methods the simulator's build leaves empty do their work.
+// Photos only (there is no movie file output). CameraUI takes a phone's cameras from its model (CAMCaptureCapabilities) and
+// asks for the back camera with the most lenses, which is not there: the session it then sets up has no camera at all.
+static BOOL (*orig_sourceAvailable)(id, SEL, NSInteger);
+static NSArray* (*orig_mediaTypes)(id, SEL, NSInteger);
+static void (*orig_setSourceType)(id, SEL, NSInteger);
+enum { kPickerCamera = 1 }; // UIImagePickerControllerSourceTypeCamera
+
+static BOOL cap_no(id self, SEL sel) { return NO; }
+static void tell(id o, const char* sel, id arg) { ((void (*)(id, SEL, id)) objc_msgSend)(o, sel_registerName(sel), arg); }
+
+// CameraUI's engine (CAMCaptureEngine) works by commands: set the session up for a mode and camera, focus, take a photo,
+// ... The simulator's build has all of it but what would touch the hardware: running a command and starting the session
+// only log there, and the method that takes the finished photo is missing.
+
+// -_executeCommand:withContext:. The context hears what the session has now (-_updateContext:, which nothing in the
+// simulator's build calls), then the command runs, then its subcommands, some of which it adds as it runs. An exception
+// ends the command, not the app: one may ask for what these cameras lack.
+static void hook_execute(id self, SEL sel, id command, id ctx)
+{
+	LOG("CameraUI: %s", object_getClassName(command));
+	@try {
+		tell(self, "_updateContext:", ctx);
+		tell(command, "executeWithContext:", ctx);
+	} @catch (NSException* e) {
+		WARN("CameraUI: %s: %s", object_getClassName(command), e.reason.UTF8String);
+	}
+	for (id c in msg(command, "subcommands"))
+		hook_execute(self, sel, c, ctx);
+}
+
+static void (*orig_start)(id, SEL, NSUInteger, double, id, id);
+static void hook_start(id self, SEL sel, NSUInteger retries, double interval, id reason, id completion)
+{
+	id cs = msg(self, "_captureSession");
+	if (!msg_b(cs, "isRunning"))
+		msg(cs, "startRunning");
+	orig_start(self, sel, retries, interval, reason, completion);
+}
+
+// -captureOutput:didFinishProcessingPhoto:error: (AVCapturePhotoCaptureDelegate), as its neighbours that take a photo's
+// other callbacks: the request registered for the photo, a CAMStillImageCaptureResult (its initializer is missing too),
+// and the engine's services, the capture controller among them, hear of it.
+static void set_ivar(id o, const char* name, id value)
+{
+	Ivar v = class_getInstanceVariable(object_getClass(o), name);
+	if (v)
+		object_setIvarWithStrongDefault(o, v, value);
+}
+static void add_didFinishPhoto(id self, SEL sel, id output, id photo, NSError* error)
+{
+	dispatch_queue_t q = msg(self, "_captureResultsQueue");
+	if (!q)
+		return;
+	dispatch_async(q, ^{
+		long long uid = msg_ll(msg(photo, "resolvedSettings"), "uniqueID");
+		id request = msg([msg(self, "_resultsQueueRegisteredStillImageRequests") objectForKey:@(uid)], "request");
+		id result = [objc_getClass("CAMStillImageCaptureResult") new];
+		LOG("CameraUI: photo %lld%s", uid, request ? "" : ": no request");
+		if (!request || !result)
+			return;
+		id metadata = msg(photo, "metadata");
+		set_ivar(result, "_capturePhoto", photo);
+		set_ivar(result, "_metadata", metadata);
+		set_ivar(result, "_captureDate", [NSDate date]);
+		set_ivar(result, "_error", error);
+		set_ivar(result, "_persistenceUUID", msg(request, "persistenceUUID"));
+		set_ivar(result, "_coordinationInfo",
+			((id (*)(id, SEL, id, id)) objc_msgSend)(self, sel_registerName("_coordinationInfoForRequest:photo:"), request, photo));
+		SEL done = sel_registerName("stillImageRequest:didCompleteStillImageCaptureWithResult:");
+		((void (*)(id, SEL, id)) objc_msgSend)(self, sel_registerName("_enumerateCaptureServicesUsingBlock:"), ^(id service) {
+			if ([service respondsToSelector:done])
+				((void (*)(id, SEL, id, id)) objc_msgSend)(service, done, request, result);
+		});
+	});
+}
+
+// CAMCameraViewController's -_clientPropertiesForStillImageWithURL:..., what the review screen and the app's info dictionary
+// are made from: the simulator's build returns an empty dictionary. The keys are CameraUI's own.
+static id hook_photoProperties(id self, SEL sel, id url, NSInteger mode, NSInteger orientation, void* surface, NSInteger previewOrientation, id uuid, BOOL saved, id result)
+{
+	NSMutableDictionary* d = [NSMutableDictionary dictionary];
+	id photo = result ? msg(result, "capturePhoto") : nil;
+	NSData* data = photo ? msg(photo, "fileDataRepresentation") : nil;
+	id image = data ? ((id (*)(id, SEL, id)) objc_msgSend)(objc_getClass("UIImage"), sel_registerName("imageWithData:"), data) : nil;
+	if (!image)
+		return d;
+	d[@"CAMCameraViewControllerFullsizeImage"] = d[@"CAMCameraViewControllerPreviewImage"] = image;
+	d[@"CAMCameraViewControllerFullsizeImageData"] = data;
+	d[@"CAMCameraViewControllerCaptureMode"] = @(mode);
+	d[@"CAMCameraViewControllerCaptureOrientation"] = @(orientation);
+	d[@"CAMCameraViewControllerOrientation"] = @(msg_ll(image, "imageOrientation"));
+	d[@"CAMCameraViewControllerSavedToPhotoLibrary"] = @(saved);
+	d[@"CAMCameraViewControllerPhotoMetadata"] = msg(photo, "metadata");
+	d[@"CAMCameraViewControllerCaptureDate"] = msg(result, "captureDate");
+	d[@"CAMCameraViewControllerPhotoURL"] = url;
+	return d;
+}
+
+// The viewfinder (CAMPreviewView). The simulator's build makes a grey box with a white border and the words "Live
+// Preview" where a device's makes the view of the session's preview layer (CAMVideoPreviewView); the rest of the class
+// uses that view where there is one.
+static id (*orig_previewInit)(id, SEL, CGRect, NSInteger, NSInteger);
+static id hook_previewInit(id self, SEL sel, CGRect frame, NSInteger mode, NSInteger windowedMode)
+{
+	self = orig_previewInit(self, sel, frame, mode, windowedMode);
+	Ivar slot = self ? class_getInstanceVariable(object_getClass(self), "_videoPreviewView") : NULL;
+	Class k = objc_getClass("CAMVideoPreviewView");
+	if (!slot || !k || object_getIvar(self, slot))
+		return self;
+	id video = ((id (*)(id, SEL, CGRect)) objc_msgSend)([k alloc], sel_registerName("initWithFrame:"), frame);
+	((void (*)(id, SEL, NSInteger)) objc_msgSend)(video, sel_registerName("setPreviewViewAspectMode:"), mode);
+	((void (*)(id, SEL, NSInteger)) objc_msgSend)(video, sel_registerName("setPreviewViewAspectModeWindowed:"), windowedMode);
+	object_setIvarWithStrongDefault(self, slot, video);
+	((void (*)(id, SEL, id, NSInteger)) objc_msgSend)(self, sel_registerName("insertSubview:atIndex:"), video, 0);
+	msg(msg(self, "_simulatorLabel"), "removeFromSuperview");
+	tell(self, "setBackgroundColor:", msg(objc_getClass("UIColor"), "blackColor"));
+	((CALayer*) msg(self, "layer")).borderWidth = 0;
+	return self;
+}
+
+// one plain camera on each side: no second lens, flash, Live Photo, HDR, portrait mode or zoom
+static void patch_camera_ui(void)
+{
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		dlopen("/System/Library/PrivateFrameworks/CameraUI.framework/CameraUI", RTLD_NOW);
+		Class k = objc_getClass("CAMCaptureCapabilities");
+		static const char* const no[] = {
+			"isDualSupported", "isBackDualSupported", "isWideDualSupported", "isBackWideDualSupported", "isTripleCameraSupported",
+			"isBackTripleCameraSupported", "isSuperWideSupported", "isBackSuperWideSupported", "isFrontSuperWideSupported",
+			"isFrontRenoSuperWideSupported", "isFrontBostonSuperWideSupported", "isTelephotoSupported", "isBackTelephotoSupported",
+			"isQuadraWideSupported", "isBackQuadraWideSupported", "isBackQuadraTeleSupported", "isBackQuadraSuperWideSupported",
+			"isSuperWideAutoMacroSupported", "isTimeOfFlightSupported", "isBackTimeOfFlightSupported", "isBackPearlSupported",
+			"isFrontPearlSupported", "isBackFlashSupported", "isFrontFlashSupported", "isBackTorchSupported", "isBackTorchPatternSupported",
+			"isFrontTorchSupported", "isLivePhotoSupported", "isBackLivePhotoSupported", "isFrontLivePhotoSupported", "isBackHDRSupported",
+			"isBackHDROnSupported", "isFrontHDRSupported", "isFrontHDROnSupported", "isSmartHDRSupported", "isBackSmartHDRSupported",
+			"isFrontSmartHDRSupported", "isPortraitModeSupported", "isBackPortraitModeSupported", "isFrontPortraitModeSupported",
+			"isFrontSingleCameraPortraitModeSupported", "isBackBurstSupported", "isFrontBurstSupported", "zoomControlSupported",
+			"isZoomAllowedForMode:device:videoConfiguration:videoStabilizationStrength:", "isZoomPlatterSupported", "isSmudgeDetectionSupported", "isLiveFilteringSupported",
+		};
+		for (size_t i = 0; k && i < sizeof no / sizeof *no; i++)
+			if (class_getInstanceMethod(k, sel_registerName(no[i])))
+				swizzle(k, no[i], (IMP) cap_no, NO);
+		Class engine = objc_getClass("CAMCaptureEngine"), preview = objc_getClass("CAMPreviewView");
+		if (engine) {
+			swizzle(engine, "_executeCommand:withContext:", (IMP) hook_execute, NO);
+			class_addMethod(engine, sel_registerName("captureOutput:didFinishProcessingPhoto:error:"), (IMP) add_didFinishPhoto, "v40@0:8@16@24@32");
+			orig_start = (void (*)(id, SEL, NSUInteger, double, id, id)) swizzle(engine, "_sessionQueue_startWithRetryCount:retryInterval:logReason:completion:", (IMP) hook_start, NO);
+		}
+		Class screen = objc_getClass("CAMCameraViewController");
+		if (screen)
+			swizzle(screen, "_clientPropertiesForStillImageWithURL:captureMode:captureOrientation:previewSurface:previewOrientation:uniqueIdentifier:savedToPhotoLibrary:captureResult:", (IMP) hook_photoProperties, NO);
+		if (preview)
+			orig_previewInit = (id (*)(id, SEL, CGRect, NSInteger, NSInteger)) swizzle(preview, "initWithFrame:initialPreviewAspectMode:initialWindowedPreviewAspectMode:", (IMP) hook_previewInit, NO);
+		LOG("CameraUI: %s", k ? "one plain camera on each side" : "not loaded");
+	});
+}
+
+static BOOL hook_sourceAvailable(id self, SEL sel, NSInteger type) { return (type == kPickerCamera && cam_on()) || orig_sourceAvailable(self, sel, type); }
+static BOOL hook_deviceAvailable(id self, SEL sel, NSInteger device) { return (device == 0 || device == 1) && cam_on(); }
+static NSArray* hook_mediaTypes(id self, SEL sel, NSInteger type) { return type == kPickerCamera && cam_on() ? @[ @"public.image" ] : orig_mediaTypes(self, sel, type); }
+static NSArray* hook_captureModes(id self, SEL sel, NSInteger device) { return hook_deviceAvailable(self, sel, device) ? @[ @0 ] : nil; } // photo
+static void hook_setSourceType(id self, SEL sel, NSInteger type)
+{
+	if (type == kPickerCamera && cam_on())
+		patch_camera_ui();
+	orig_setSourceType(self, sel, type);
+}
+
+static void patch_picker(void)
+{
+	Class k = objc_getClass("UIImagePickerController");
+	if (!k)
+		return;
+	orig_sourceAvailable = (BOOL (*)(id, SEL, NSInteger)) swizzle(k, "isSourceTypeAvailable:", (IMP) hook_sourceAvailable, YES);
+	orig_mediaTypes = (NSArray* (*)(id, SEL, NSInteger)) swizzle(k, "availableMediaTypesForSourceType:", (IMP) hook_mediaTypes, YES);
+	orig_setSourceType = (void (*)(id, SEL, NSInteger)) swizzle(k, "setSourceType:", (IMP) hook_setSourceType, NO);
+	swizzle(k, "isCameraDeviceAvailable:", (IMP) hook_deviceAvailable, YES);
+	swizzle(k, "availableCaptureModesForCameraDevice:", (IMP) hook_captureModes, YES);
+}
+
 __attribute__((constructor)) static void simcam_init(void)
 {
 	const char* l = getenv("X86SIM_CAMERA_LOG");
@@ -1547,5 +1742,6 @@ __attribute__((constructor)) static void simcam_init(void)
 	Class mrc = objc_getClass("AVMetadataMachineReadableCodeObject");
 	if (mrc)
 		orig_mrc = (id (*)(id, SEL, id, id)) swizzle(mrc, "machineReadableCodeObjectWithFigEmbeddedCaptureDeviceMachineReadableCodeDictionary:input:", (IMP) hook_mrc, YES);
+	patch_picker();
 	LOG("ready (frames from %s)", g_socket);
 }

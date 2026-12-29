@@ -625,7 +625,9 @@ and leaves AVFoundation as Apple ships it:
   frames over `simcam.sock` in the phone's sockets dir (`X86SIM_CAMERA_SOCKET`); a slow app skips frames. The scene is drawn as
   a phone held upright sees it: the landscape sensor's frames show it upright in a portrait preview. A QR reader on the
   host (rqrr) reads the frames five times a second; its codes reach AVCaptureMetadataOutput as the attachments a
-  device's barcode scanner puts on a sample buffer. With no source set there is no camera, as in Apple's simulator.
+  device's barcode scanner puts on a sample buffer.
+- **The system's camera screen** (`UIImagePickerController`, CameraUI) runs on the same session; libsimcam fills in the
+  methods the simulator's build leaves empty. With no source set there is no camera, as in Apple's simulator.
   Loading, the source file and the socket's protocol: [protocols/CAMERA.md](protocols/CAMERA.md).
 
 ## Debugging, profiling and web inspection
