@@ -127,12 +127,14 @@ Notes per toolchain:
   sources, xcbuild builds the compiler plugin for Linux in DerivedData. It uses the Swift toolchain's host
   libraries and leaves the npm package intact.
 - **React Native and Expo.** Debug builds load their JavaScript from Metro on the host, which the devices reach as
-  their own localhost (port 8081; Metro listens on 127.0.0.1 only, not on the network); `x86sim dev run` starts it and edits arrive by Fast Refresh. `x86sim dev reload`
-  reloads the JavaScript (`r` in Metro), `x86sim dev metro DIR --stop` ends Metro. Both `dev run` and `dev metro` check the project root
-  reported by Metro before reusing it. If another checkout owns 8081, stop that server from its own directory
-  first. If Metro does not identify its root, check its `/status` middleware. For two Expo worktrees at once,
-  start the second with `npx expo start --host localhost --port 18082` and launch its installed Debug app
-  with `x86sim launch BUNDLE_ID -RCT_jsLocation 127.0.0.1:18082` on the second phone.
+  their own localhost. `x86sim dev run DIR` starts Metro and edits arrive by Fast Refresh. The first checkout
+  uses 8081. If another checkout owns that port, x86Sim starts a separate Metro and passes its address to the
+  Debug app with `-RCT_jsLocation`. Use a different phone per checkout. An explicit `-RCT_jsLocation` argument
+  leaves Metro startup to you. `x86sim dev metro DIR` prints the URL and reuses the same port until stopped.
+  The project root reported by Metro must match DIR. If it is missing, check Metro's `/status` middleware.
+  `x86sim dev reload DIR` reloads the apps using this project (`r` in Metro). Without DIR it reloads 8081
+  only when x86Sim has no other Metro port in use. `x86sim dev metro DIR --stop` ends the server x86Sim
+  started for that checkout.
   `x86sim dev device` makes a
   Release device build and installs it with `xtool install`.
 - **Flutter on the simulator.** `x86sim dev build` / `x86sim dev run` (MCP `dev_build` / `dev_run`) in a Flutter app,

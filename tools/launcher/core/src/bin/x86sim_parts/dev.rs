@@ -99,7 +99,7 @@ Real devices and publishing (run in DIR)
   pod [DIR] ARGS       CocoaPods (x86sim dev setup cocoapods) in DIR, e.g. x86sim dev pod ios install
   metro [DIR] [--stop] Metro for a React Native / Expo app (run starts it for Debug builds; it serves edits by
                        Fast Refresh until stopped)
-  reload               reload the JavaScript of the apps connected to Metro (r in Metro's terminal)
+  reload [DIR]         reload JavaScript for this project (DIR required for multiple Metros)
   path                 the dev toolchain's own files (tools/dev)";
 
 /// `x86sim dev` (help: USAGE; every subcommand rejects unknown flags)
@@ -152,7 +152,7 @@ enum Cmd {
         #[arg(long)]
         stop: bool,
     },
-    Reload,
+    Reload { dir: Option<PathBuf> },
     Path,
     Env,
     // their own command lines, passed through whole
@@ -363,13 +363,13 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
             if stop {
                 println!("{}", if dev::build::pods::stop_metro(&p.dir)? { "stopped" } else { "no Metro started by x86sim dev for this app" });
             } else {
-                dev::build::pods::start_metro(&p.dir, p.kind.as_str(), &mut |l| println!("{l}"))?;
-                println!("Metro: http://localhost:8081");
+                let port = dev::build::pods::start_metro(&p.dir, p.kind.as_str(), &mut |l| println!("{l}"))?;
+                println!("Metro: http://localhost:{port}");
             }
             0
         }
-        Cmd::Reload => {
-            dev::build::pods::reload()?;
+        Cmd::Reload { dir } => {
+            dev::build::pods::reload(dir.as_deref())?;
             println!("reloaded");
             0
         }

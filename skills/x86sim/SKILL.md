@@ -302,7 +302,7 @@ x86sim dev status                             # Swift, xtool, iOS SDK: what is r
 x86sim dev new HelloApp                       # SwiftUI app for iOS / tvOS / watchOS / visionOS
 x86sim dev run HelloApp --phone qa --start    # build for the phone's platform, install, launch (--start boots it)
 x86sim dev test HelloApp --phone qa --shot out.png    # run, wait, fail if it died, screenshot
-x86sim dev reload                             # React Native / Expo: reload the JavaScript
+x86sim dev reload .                           # React Native / Expo: reload this checkout’s JavaScript
 ```
 
 `dev run DIR` builds whatever the directory is: an xtool Swift package, an Xcode project or workspace (Swift Build),

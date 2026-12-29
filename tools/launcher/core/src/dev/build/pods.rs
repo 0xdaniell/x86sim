@@ -1,6 +1,6 @@
 //! React Native and Expo apps: the iOS project from `expo prebuild` (or the app's own ios/), its pods from `pod install`
 //! (`x86sim dev setup cocoapods`), the build by the CocoaPods workspace builder (`x86sim tool xcbuild`). Metro for their
-//! Debug builds: the JavaScript is served from this computer (127.0.0.1:8081 only, which the phones reach as their own
+//! Debug builds: the JavaScript is served from this computer (loopback only, which the phones reach as their own
 //! localhost); started by `x86sim dev run`, reloaded by `x86sim dev reload`.
 use super::js::{node_module, node_modules, Js};
 use super::{titled, tool, Say};
@@ -94,30 +94,40 @@ fn project_root(value: &str) -> Option<PathBuf> {
     String::from_utf8(path).ok().map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-/// A phone runs whatever JavaScript port 8081 serves, even when its native app is from a different checkout.
-/// Only "dev reload" is global and does not ask for a particular app.
-fn metro_status(response: &str, dir: Option<&Path>) -> Result<bool> {
-    let Some((headers, body)) = response.split_once("\r\n\r\n") else { return Ok(false) };
+pub(crate) const DEFAULT_PORT: u16 = 8081;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Metro {
+    Down,
+    Ready,
+    Other,
+}
+
+/// A running packager with another project needs a separate port. A missing root is never a match for a project.
+fn metro_status(response: &str, dir: Option<&Path>) -> Result<Metro> {
+    let Some((headers, body)) = response.split_once("\r\n\r\n") else { return Ok(Metro::Down) };
     if !matches!(headers.split_whitespace().nth(1), Some("200")) || body.trim() != "packager-status:running" {
-        return Ok(false);
+        return Ok(Metro::Down);
     }
     if let Some(dir) = dir {
         let root = headers.lines().filter_map(|h| h.split_once(':')).find(|(k, _)| k.eq_ignore_ascii_case("X-React-Native-Project-Root"))
-            .and_then(|(_, v)| project_root(v.trim())).context("Metro on localhost:8081 did not identify its project. Stop it and retry.")?;
-        anyhow::ensure!(same_path(&root, dir), "Metro on localhost:8081 serves {}, not {}. Stop that Metro first (x86sim dev metro DIR --stop if started by x86sim).", root.display(), dir.display());
+            .and_then(|(_, v)| project_root(v.trim())).context("Metro did not identify its project. Check its /status middleware.")?;
+        if !same_path(&root, dir) {
+            return Ok(Metro::Other);
+        }
     }
-    Ok(true)
+    Ok(Metro::Ready)
 }
 
-fn metro_running(dir: Option<&Path>) -> Result<bool> {
+fn metro(port: u16, dir: Option<&Path>) -> Result<Metro> {
     use std::io::{Read, Write};
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&"127.0.0.1:8081".parse().unwrap(), std::time::Duration::from_secs(1)) else { return Ok(false) };
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_secs(1)) else { return Ok(Metro::Down) };
     s.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
     s.write_all(b"GET /status HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
     let mut b = String::new();
     // Expo flushes the headers while the bundler is still warming up.
     if s.take(65536).read_to_string(&mut b).is_err() {
-        return Ok(false);
+        return Ok(Metro::Down);
     }
     metro_status(&b, dir)
 }
@@ -127,60 +137,97 @@ fn metro_files(dir: &Path) -> (PathBuf, PathBuf) {
     (work_dir().join(format!("metro-{name}.log")), work_dir().join(format!("metro-{name}.pid")))
 }
 
-/// Starts Metro for the app (expo start / react-native start) in the background unless one answers on 8081.
-/// Its log and pid are in the dev work dir; it keeps running for edits (Fast Refresh) until `x86sim dev metro --stop`.
-pub fn start_metro(dir: &Path, kind: &str, say: &mut dyn FnMut(&str)) -> Result<()> {
-    if metro_running(Some(dir))? {
-        say("Metro already answers on localhost:8081");
-        return Ok(());
-    }
+/// An older pid file has just the process identity and always means 8081.
+fn started(pidf: &Path) -> Option<(ProcId, u16)> {
+    let text = std::fs::read_to_string(pidf).ok()?;
+    let mut fields = text.split_whitespace();
+    let id = fields.next()?.parse::<ProcId>().ok()?;
+    let port = fields.next().map(str::parse).transpose().ok()?.unwrap_or(DEFAULT_PORT);
+    (fields.next().is_none() && port != 0 && id.pid > 1 && id.alive()).then_some((id, port))
+}
+
+fn stop(id: ProcId) -> bool {
+    id.pid > 1 && id.alive() && unsafe { libc::kill(-(id.pid as i32), libc::SIGTERM) == 0 }
+}
+
+/// Start once per checkout and keep that port even if the checkout on 8081 goes away.
+pub fn start_metro(dir: &Path, kind: &str, say: &mut dyn FnMut(&str)) -> Result<u16> {
+    use crate::aot::Lock;
     let (log, pidf) = metro_files(dir);
-    std::fs::create_dir_all(work_dir())?;
+    let _checkout = Lock::acquire(&pidf.with_extension("lock"), "this project's Metro")?;
+    if let Some((_, port)) = started(&pidf) {
+        anyhow::ensure!(metro(port, Some(dir))? == Metro::Ready, "check Metro on port {port} (log {}) or stop it with x86sim dev metro DIR --stop", log.display());
+        return Ok(port);
+    }
+    // Two checkouts can ask before either Metro has bound 8081. Only one tries the default.
+    let first = Lock::try_acquire(&work_dir().join("metro-8081.lock"))?;
+    let port = match metro(DEFAULT_PORT, Some(dir))? {
+        Metro::Ready => return Ok(DEFAULT_PORT),
+        Metro::Down if first.is_some() => DEFAULT_PORT,
+        _ => std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port(),
+    };
     let mut c = Js::of(dir)?.cmd("setsid");
     c.arg("npx");
-    // on this computer only: both listen on every interface by default (Expo's host type lan, React Native's empty
-    // --host), which serves the app's source to the network; the phones reach it as their own localhost, and device
-    // builds (dev device) are Release builds with the JavaScript inside
+    // Keep the source on loopback. Expo needs CI unset for Fast Refresh.
     if kind == "expo" {
-        c.args(["expo", "start", "--port", "8081", "--host", "localhost"]);
+        c.args(["expo", "start", "--port", &port.to_string(), "--host", "localhost"]);
     } else {
-        c.args(["react-native", "start", "--port", "8081", "--host", "127.0.0.1"]);
+        c.args(["react-native", "start", "--port", &port.to_string(), "--host", "127.0.0.1"]);
     }
     c.current_dir(dir).env("BROWSER", "none").env("EXPO_NO_TELEMETRY", "1").env_remove("CI");
     let f = std::fs::File::create(&log)?;
     c.stdin(std::process::Stdio::null()).stdout(f.try_clone()?).stderr(f);
     let mut child = c.spawn().map_err(|e| anyhow::anyhow!("starting Metro: {e}"))?;
     let id = ProcId::of(child.id()).context("Metro exited at startup")?;
-    std::fs::write(&pidf, id.to_string())?;
     std::thread::spawn(move || child.wait());
-    say(&format!("== Metro (log {})", log.display()));
-    for _ in 0..90 {
-        if metro_running(Some(dir))? {
-            return Ok(());
+    say(&format!("== Metro on localhost:{port} (log {})", log.display()));
+    let ready = || -> Result<u16> {
+        std::fs::write(&pidf, if port == DEFAULT_PORT { id.to_string() } else { format!("{id} {port}") })?;
+        for _ in 0..90 {
+            crate::cancel::check()?;
+            anyhow::ensure!(id.alive(), "Metro exited at startup (log {})", log.display());
+            match metro(port, Some(dir))? {
+                Metro::Ready => return Ok(port),
+                Metro::Other => anyhow::bail!("another project took port {port}, retry"),
+                Metro::Down => crate::cancel::sleep(std::time::Duration::from_secs(1))?,
+            }
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-    anyhow::bail!("Metro did not answer on localhost:8081 within 90 s (log: {})", log.display())
+        anyhow::bail!("Metro did not answer on localhost:{port} within 90 s (log: {})", log.display())
+    };
+    ready().inspect_err(|_| {
+        stop(id);
+        let _ = std::fs::remove_file(&pidf);
+    })
 }
 
 /// Stops the Metro this module started for DIR (its process group, by the recorded pid)
 pub fn stop_metro(dir: &Path) -> Result<bool> {
     let (_, pidf) = metro_files(dir);
-    let Some(id) = std::fs::read_to_string(&pidf).ok().and_then(|s| s.trim().parse::<ProcId>().ok()) else { return Ok(false) };
-    let stopped = id.pid > 1 && id.alive() && unsafe { libc::kill(-(id.pid as i32), libc::SIGTERM) == 0 };
+    let _checkout = crate::aot::Lock::acquire(&pidf.with_extension("lock"), "this project's Metro")?;
+    let stopped = started(&pidf).is_some_and(|(id, _)| stop(id));
     let _ = std::fs::remove_file(pidf);
     Ok(stopped)
 }
 
-/// Reloads the JavaScript of every app connected to Metro (what `r` in Metro's terminal does)
-pub fn reload() -> Result<()> {
-    use std::io::{Read, Write};
-    anyhow::ensure!(metro_running(None)?, "Metro is not running on localhost:8081 (x86sim dev run starts it)");
-    let mut s = std::net::TcpStream::connect("127.0.0.1:8081")?;
-    s.write_all(b"POST /reload HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")?;
+/// The project's Metro, or the usual developer-started server on 8081.
+pub fn reload(dir: Option<&Path>) -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    // Old clients omit the project. Never let a reload meant for a second checkout hit the first.
+    if dir.is_none() {
+        let other = entries(&work_dir()).iter().any(|f| {
+            f.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("metro-") && s.ends_with(".pid"))
+                && started(f).is_some_and(|(_, port)| port != DEFAULT_PORT)
+        });
+        anyhow::ensure!(!other, "a project uses another Metro port. Pass the project directory (x86sim dev reload DIR or dev_reload with project)");
+    }
+    let port = dir.and_then(|d| started(&metro_files(d).1)).map_or(DEFAULT_PORT, |(_, port)| port);
+    anyhow::ensure!(metro(port, dir)? == Metro::Ready, "no matching Metro on localhost:{port} (x86sim dev run starts it)");
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+    s.write_all(b"POST /reload HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
     let mut b = String::new();
-    let _ = s.read_to_string(&mut b);
-    anyhow::ensure!(b.starts_with("HTTP/1.1 200") || b.starts_with("HTTP/1.0 200"), "Metro refused the reload: {}", b.lines().next().unwrap_or(""));
+    BufReader::new(s.take(4096)).read_line(&mut b)?;
+    anyhow::ensure!(b.split_whitespace().nth(1) == Some("200"), "Metro refused the reload: {}", b.trim());
     Ok(())
 }
 
@@ -197,13 +244,28 @@ mod tests {
         std::os::unix::fs::symlink(&a, &link).unwrap();
         let status = |header: &str| format!("HTTP/1.1 200 OK\r\n{header}\r\n\r\npackager-status:running");
         let reply = status(&format!("x-react-native-project-root: {}/one%20+%20%E4%BA%8C/mobile", t.0.display()));
-        assert!(super::metro_status(&reply, Some(&link)).unwrap());
-        assert!(super::metro_status(&reply, Some(&b)).is_err());
+        assert_eq!(super::metro_status(&reply, Some(&link)).unwrap(), super::Metro::Ready);
+        assert_eq!(super::metro_status(&reply, Some(&b)).unwrap(), super::Metro::Other);
         assert!(super::metro_status(&status("Server: Metro"), Some(&a)).is_err());
-        assert!(super::metro_status(&status("Server: Metro"), None).unwrap());
-        assert!(!super::metro_status(reply.trim_end_matches("running"), Some(&a)).unwrap());
+        assert_eq!(super::metro_status(&status("Server: Metro"), None).unwrap(), super::Metro::Ready);
+        assert_eq!(super::metro_status(reply.trim_end_matches("running"), Some(&a)).unwrap(), super::Metro::Down);
         assert_eq!(super::metro_files(&a), super::metro_files(&link));
         assert_ne!(super::metro_files(&a), super::metro_files(&b));
+    }
+
+    #[test]
+    fn metro_port_follows_a_live_process() {
+        let t = crate::dev::tempdir(&crate::aot::scratch(), "metro-pid").unwrap();
+        let f = t.0.join("metro.pid");
+        let id = super::ProcId::of(std::process::id()).unwrap();
+        std::fs::write(&f, id.to_string()).unwrap();
+        assert_eq!(super::started(&f), Some((id, 8081)));
+        std::fs::write(&f, format!("{id} 18082")).unwrap();
+        assert_eq!(super::started(&f), Some((id, 18082)));
+        for invalid in [format!("{}:{} 18082", id.pid, id.start + 1), format!("{id} 0"), format!("{id} wrong")] {
+            std::fs::write(&f, invalid).unwrap();
+            assert_eq!(super::started(&f), None);
+        }
     }
 
     /// The app's React Native: its workspace root's, or its own when it has one
