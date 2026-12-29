@@ -117,14 +117,20 @@ pub fn install(say: &mut dyn FnMut(&str)) -> Result<i32> {
     stream(c, say)
 }
 
+/// NODE_OPTIONS for the Node a `pod` or a build's script phase runs: node-linux.js preloaded, then the caller's own
+pub fn node_options() -> String {
+    let ours = format!("--require \"{}\"", assets().join("cocoapods/node-linux.js").display());
+    match std::env::var("NODE_OPTIONS") {
+        Ok(o) if o.contains(&ours) => o,
+        Ok(o) if !o.is_empty() => format!("{ours} {o}"),
+        _ => ours,
+    }
+}
+
 /// `x86sim tool pod ARGS`: CocoaPods in its own Ruby
 pub fn run(args: Vec<OsString>) -> Result<i32> {
     let h = pod_home();
     let d = assets().join("cocoapods");
-    let node = match std::env::var("NODE_OPTIONS") {
-        Ok(o) if !o.is_empty() => format!("--require \"{}\" {o}", d.join("node-linux.js").display()),
-        _ => format!("--require \"{}\"", d.join("node-linux.js").display()),
-    };
     // the Swift toolchain's clang (the shims call it) and the shims first
     let tc = super::sdk::toolchain_root().map(|r| r.join("usr/bin")).unwrap_or_else(|_| "/usr/bin".into());
     let mut path = super::super::shims::path_dirs();
@@ -133,7 +139,7 @@ pub fn run(args: Vec<OsString>) -> Result<i32> {
     let mut c = Command::new(h.join("ruby/bin/ruby"));
     c.arg(h.join("gems/bin/pod")).args(args);
     c.env("GEM_HOME", h.join("gems")).env("GEM_PATH", h.join("gems")).env_remove("RUBYLIB").env_remove("BUNDLE_GEMFILE");
-    c.env("RUBYOPT", format!("-r{}", d.join("linux.rb").display())).env("NODE_OPTIONS", node).env("PATH", std::env::join_paths(path)?);
+    c.env("RUBYOPT", format!("-r{}", d.join("linux.rb").display())).env("NODE_OPTIONS", node_options()).env("PATH", std::env::join_paths(path)?);
     // CocoaPods refuses to run without a UTF-8 locale
     let loc = format!("{}{}", std::env::var("LANG").unwrap_or_default(), std::env::var("LC_ALL").unwrap_or_default());
     if !loc.contains("UTF-8") && !loc.contains("utf8") {

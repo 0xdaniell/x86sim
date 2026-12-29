@@ -21,5 +21,12 @@ Module.prototype._compile = function (content, filename, ...rest) {
       "// The scanner ships for macOS, Linux and Windows (Linux: the omarchy-apple-dev preload).\n$1if (false) {"
     );
   }
+  // the scanner's 5 s are enough on an idle machine (0.4 s); in a build it runs beside a compiler on every core
+  if (
+    typeof content === 'string' &&
+    filename.endsWith(path.join('expo-modules-autolinking', 'build', 'platforms', 'apple', 'moduleScanner.js'))
+  ) {
+    content = content.replace(/timeout: 5000\b/, 'timeout: 60000');
+  }
   return origCompile.call(this, content, filename, ...rest);
 };

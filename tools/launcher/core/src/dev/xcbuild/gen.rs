@@ -167,9 +167,8 @@ pub(crate) fn script_env(mut env: IndexMap<String, String>, path: &str, bundle: 
     env.retain(|k, _| is_ident(k) && k != "PATH");
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let assets = crate::dev::assets().join("cocoapods");
-    let node = format!("--require \"{}\"", assets.join("node-linux.js").display());
     env.insert("PATH".into(), path.into());
-    env.insert("NODE_OPTIONS".into(), var("NODE_OPTIONS").map_or(node.clone(), |o| format!("{node} {o}")));
+    env.insert("NODE_OPTIONS".into(), crate::dev::setup::pods::node_options());
     env.insert("RUBYOPT".into(), format!("-r{}", assets.join("linux.rb").display()));
     env.insert("DARWIN_SDK_BUNDLE".into(), bundle.into());
     env.insert("LANG".into(), std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()));
@@ -216,12 +215,9 @@ impl Gen {
                 (k, v)
             })
             .collect();
-        // React Native's hermesc is the macOS build in the hermes-compiler package; it ships a Linux one too
-        if let Some(hc) = env.get("HERMES_CLI_PATH").filter(|h| h.contains("/osx-bin/")) {
-            let linux = hc.replace("/osx-bin/", "/linux64-bin/");
-            if Path::new(&linux).exists() {
-                env.insert("HERMES_CLI_PATH".into(), linux);
-            }
+        // React Native's hermesc is the macOS build in the hermes-compiler package
+        if let Some(linux) = env.get("HERMES_CLI_PATH").and_then(|h| crate::dev::macos::linux_twin(Path::new(h))) {
+            env.insert("HERMES_CLI_PATH".into(), linux.to_string_lossy().into_owned());
         }
         let mut path = b.shims.clone();
         path.push(b.tc.clone());

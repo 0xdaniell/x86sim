@@ -48,6 +48,9 @@ pub fn build_env() -> Result<Vec<(String, String)>> {
             env.push(("LINUX_SOURCEKIT_LIB_PATH".into(), lib.display().to_string()));
         }
     }
+    // what Expo's and React Native's script phases need of Node (cocoapods/node-linux.js): without it Expo leaves modules
+    // out of the app and says nothing (#1054)
+    env.push(("NODE_OPTIONS".into(), crate::dev::setup::pods::node_options()));
     // KMP's script phase: embedAndSignAppleFrameworkForXcode, which Gradle registers only on a Mac
     env.extend(crate::dev::build::kmp::xcode_env()?);
     if std::env::var("TMPDIR").map_or(true, |t| t.is_empty()) {
