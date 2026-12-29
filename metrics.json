@@ -1,0 +1,12 @@
+{
+  "codec_name": "h264",
+  "width": 1206,
+  "height": 2622,
+  "duration": "10.011522",
+  "frames": 601,
+  "repeated": 0,
+  "skipped": 0,
+  "fresh_fps": 60.031,
+  "p95_gap_ms": 17.53,
+  "worst_gap_ms": 20.68
+}
