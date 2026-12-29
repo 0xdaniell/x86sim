@@ -1014,7 +1014,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
             const bool write = ctx->uc_mcontext.gregs[REG_ERR] & 2;
             const uint32_t esr = 0x24u << 26 | 1u << 25 | (write ? 1u << 6 : 0) | (gsig == 11 ? 0x07 : 0x0F);
             if (blk) {
-                t->jit->LoadPinnedFromHost(context_registers(ctx));
+                t->jit->LoadPinnedFromHost(r, context_registers(ctx), context_xmm(ctx));
                 gpc = guest_fault_pc(*t, *blk, a, write);
             } else gpc = t->jit->GetPC();
             // a debugger sees the fault first (EXC_BAD_ACCESS, KERN_INVALID_ADDRESS / KERN_PROTECTION_FAILURE, the address)

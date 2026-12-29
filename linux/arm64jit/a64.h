@@ -341,6 +341,7 @@ bool guest_sync_signal(GuestThread &t, int dsig, int dcode, u64 addr, u64 pc, u6
 // The general registers of a Linux signal's context by their x86-64 numbers: what Jit::LoadPinnedFromHost / StorePinnedToHost take
 // (which of them hold guest registers is dynarmic's to know).
 std::array<u64, 16> context_registers(const void *host_ctx);
+const void *context_xmm(const void *host_ctx);  // ... and its XMM registers
 void set_context_registers(void *host_ctx, const std::array<u64, 16> &regs);
 // A fault in guest code (JIT block: pinned registers loaded from host_ctx) or in a thunk's native code: runs the
 // guest's handler now, from the Linux SIGSEGV/SIGBUS handler, on the interrupted stack.
