@@ -335,6 +335,11 @@
           "default": "",
           "type": "string"
         },
+        "taken_over": {
+          "default": false,
+          "description": "a person has taken it over in the hub (core takeover.rs): agents only look at it",
+          "type": "boolean"
+        },
         "two_screens": {
           "default": false,
           "type": "boolean"
@@ -358,6 +363,7 @@
         "installed",
         "state",
         "paused",
+        "taken_over",
         "home",
         "memory_mb",
         "cpu_pct",

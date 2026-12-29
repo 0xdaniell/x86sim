@@ -797,6 +797,7 @@ impl Server {
                     state: s.map(|s| s.state.clone()).unwrap_or_else(|| "off".into()),
                     home: s.is_some_and(|s| s.home),
                     paused: s.is_some_and(|s| s.paused),
+                    taken_over: s.is_some_and(|s| s.taken_over),
                     memory_mb: s.map(|s| s.memory_mb),
                     cpu_pct: s.map(|s| s.cpu_pct),
                     uptime_ms: s.and_then(|s| s.uptime_ms),
@@ -1203,6 +1204,8 @@ fn handle(srv: &Arc<Server>, mut s: TcpStream, peer: SocketAddr) {
                 "stop" => Ok(stop_phone(&inst)),
                 "pause" => crate::pause::pause(&inst).map(|_| json!({"paused": true})),
                 "resume" => crate::pause::resume(&inst).map(|_| json!({"paused": false})),
+                "take-over" => crate::takeover::take(&inst).map(|_| json!({"taken_over": true})),
+                "hand-back" => crate::takeover::hand_back(&inst).map(|_| json!({"taken_over": false})),
                 _ => Err(anyhow::anyhow!("unknown action")),
             };
             srv.forget_phones();
@@ -1521,6 +1524,8 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     let mut cursor_time = None;
     // what agents do on the phone, drawn over the picture (acts.rs)
     let mut acts = crate::acts::Tail::new(&inst).ok();
+    // a viewer's input keeps a device they took over (takeover.rs)
+    let mut used = Instant::now() - Duration::from_secs(5);
     loop {
         for a in acts.iter_mut().flat_map(|t| t.next()) {
             let _ = tx.send(Out::Text(a));
@@ -1579,6 +1584,10 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
                         }
                     }
                     _ if control => {
+                        if used.elapsed() > Duration::from_secs(5) {
+                            used = Instant::now();
+                            crate::takeover::used(&inst);
+                        }
                         if let Err(e) = input.handle(&v) {
                             let _ = tx.send(Out::Text(json!({"t": "error", "error": e}).to_string()));
                         }

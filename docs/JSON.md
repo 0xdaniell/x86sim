@@ -1074,6 +1074,7 @@ One device for tools: what the hub shows on a card.
 | `responsive` | boolean or null | always | its SpringBoard answers (crate::liveness): None while not known (booting, or the shell never answered) |
 | `stalled` | string | optional | starting, but its boot stalled and the boot watchdog left it as it is: why (crate::bootwatch::stalled) |
 | `state` | string | always | "off" \| "starting" \| "running" \| "stopping", or "unresponsive": running, but SpringBoard has not answered for a while (`hung`; sim_restart) |
+| `taken_over` | boolean | optional | a person has taken it over in the hub: it can be looked at, actions of agents are refused (crate::takeover) |
 | `unavailable` | string | optional | why the device can't boot on its runtime (Instance::unavailable) |
 | `uptime_ms` | integer or null | always |  |
 
@@ -3317,6 +3318,7 @@ A device's holder
 | `retail` | boolean | always | Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator |
 | `screen` | [number] | always |  |
 | `state` | string | always |  |
+| `taken_over` | boolean | always | a person has taken it over in the hub (core takeover.rs): agents only look at it |
 | `two_screens` | boolean | always |  |
 | `uptime_ms` | integer or null | always |  |
 <!-- /fields -->

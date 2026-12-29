@@ -119,7 +119,8 @@ Free devices are frozen and use no CPU. When an agent's session ends, its device
 [Device pools](LIMITS.md#device-pools)
 
 **Watch it work.** Open the agent's device in the hub. A blue ring shows each tap, a line each swipe, and a label
-what the agent did last. You can take over at any time.
+what the agent did last. **Take over** keeps the agent off the device while you use it: it can look, not touch, until you
+click **Hand back**.
 
 ## From another machine
 

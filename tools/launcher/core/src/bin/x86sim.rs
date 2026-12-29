@@ -28,6 +28,9 @@ struct Cli {
     /// the device every command acts on: its name, folder, path or UDID
     #[arg(short, long, value_name = "NAME")]
     phone: Option<String>,
+    /// act on a device taken over in the hub too
+    #[arg(long)]
+    force: bool,
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<String>,
 }
@@ -124,6 +127,9 @@ fn dispatch(raw: Vec<std::ffi::OsString>) -> ExitCode {
         std::env::set_var("SIMHID_SOCKET", i.dir.join("data/simhid.sock"));
         use_device(&i, false);
     }
+    if cli.force {
+        x86sim_core::takeover::force();
+    }
     let dev = devlife::configured_device();
     if !dev.join("sim.env").is_file() && dev != aot::repo_root().join("var/device-a64") {
         let why = instance::ambiguous_error(&dev.to_string_lossy()).unwrap_or_else(|| "no such device (x86sim device list)".into());
@@ -148,6 +154,14 @@ fn dispatch(raw: Vec<std::ffi::OsString>) -> ExitCode {
     // a command of a group the device has not (a retail device's that are not there yet): said at once
     if let Err(e) = x86sim_core::caps::check_command(&c, &a, &devlife::configured_device()) {
         return ExitCode::from(exit::report(Err(e)) as u8);
+    }
+    // a device a person has taken over in the hub (the ax commands take --phone after their name too)
+    if x86sim_core::takeover::command_acts(&c, &a) && !wants_help(&c, &a) {
+        let named = a.iter().position(|x| x == "--phone" || x == "-p").and_then(|i| instance::pick(a.get(i + 1)?));
+        let inst = named.unwrap_or_else(|| instance::load(&devlife::configured_device()));
+        if let Err(e) = x86sim_core::takeover::check(&inst, &c) {
+            return ExitCode::from(exit::report(Err(e)) as u8);
+        }
     }
     match run(&c, a, picked, ring_given) {
         Ok(Done::Code(n)) => ExitCode::from(n as u8),

@@ -184,10 +184,26 @@ pub fn PhoneHeader(id: String) -> Element {
             span { class: "hidden truncate text-xs muted md:inline", "{sub}" }
             // below 640 px the screen says it (the name keeps the room)
             if !st.is_empty() { DeviceState { state: st.clone(), class: "shrink-0 max-sm:hidden" } }
+            if p.as_ref().is_some_and(|p| p.taken_over) { span { class: "hidden sm:inline-flex", Badge { tone: "info", tip: "Agents can only look at it", if h.control() { "You have control" } else { "Taken over" } } } }
             if needs { span { class: "hidden sm:inline-flex", Badge { tone: "warning", tip: "Feature or start settings changed since this device started", "Restart to apply" } } }
         }
         if h.control() {
             if let Some(p) = p { PowerButtons { p, pending } }
+        }
+    }
+}
+
+/// Take over / Hand back (core takeover.rs): while a person has the device, agents only look at it
+#[component]
+fn TakeOver(p: Phone) -> Element {
+    let (label, tip, act) = if p.taken_over { ("Hand back", "Let agents act on it again", "hand-back") } else { ("Take over", "Agents can only look at it until you hand it back", "take-over") };
+    rsx! {
+        Tip { text: tip, side: "bottom",
+            // filled while it is taken over: below 640 px the button alone says so
+            button { class: if p.taken_over { "btn sm max-sm:w-7 max-sm:px-0" } else { "btn outline sm max-sm:w-7 max-sm:px-0" }, r#type: "button", onclick: move |_| { spawn(crate::pages::devices::power(p.clone(), act)); },
+                Icon { name: "hand" }
+                span { class: "max-sm:sr-only", "{label}" }
+            }
         }
     }
 }
@@ -261,6 +277,7 @@ fn PowerButtons(p: Phone, pending: bool) -> Element {
     };
     rsx! {
         div { class: "flex shrink-0 items-center gap-2",
+            if running { TakeOver { p: p.clone() } }
             if running {
                 Tip { text: if pending { "Pairing changed since this device started" } else if apply { "Feature or start settings changed since this device started" } else { "Stop and start again" }, side: "bottom",
                     button { class: if apply { "btn sm max-sm:w-7 max-sm:px-0" } else { "btn outline sm max-sm:w-7 max-sm:px-0" }, r#type: "button", onclick: restart,
@@ -407,9 +424,16 @@ pub fn PhoneView(id: String, #[props(default)] float: bool) -> Element {
         let (n, did) = act();
         if !did.is_empty() {
             spawn(async move {
-                gloo_timers::future::TimeoutFuture::new(4000).await;
-                if act.peek().0 == n {
-                    act.set((n, String::new()));
+                // (one that was blocked stays until the device is handed back)
+                loop {
+                    gloo_timers::future::TimeoutFuture::new(4000).await;
+                    if act.peek().0 != n {
+                        break;
+                    }
+                    if !did.starts_with("Blocked") || !facts.peek().as_ref().is_some_and(|p| p.taken_over) {
+                        act.set((n, String::new()));
+                        break;
+                    }
                 }
             });
         }
@@ -523,6 +547,7 @@ pub fn PhoneView(id: String, #[props(default)] float: bool) -> Element {
             header { class: "flex h-10 shrink-0 items-center gap-2 border-b px-3",
                 PageTitle { title: name.clone(), class: "min-w-0 truncate text-sm font-semibold" }
                 if let Some(p) = &p { DeviceState { state: p.shown_state(), class: "shrink-0" } }
+                if let Some(p) = p.clone().filter(|p| control && p.state == "running") { div { class: "ml-auto shrink-0", TakeOver { p } } }
             }
         } else {
             header { class: "flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4", PhoneHeader { id: id.clone() } }

@@ -187,6 +187,8 @@ pub mod skill;
 pub mod stuck;
 /// the Swift toolchain's lldb set up for x86sim debug
 pub mod swiftlldb;
+/// "Take over": a person has the device, agents only look
+pub mod takeover;
 /// simctl getenv / logverbose / upgrade / monitor / darwinup for a device (x86sim ctl simdevice)
 pub mod simdevice;
 pub mod update;

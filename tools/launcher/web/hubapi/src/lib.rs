@@ -97,6 +97,8 @@ pub struct Phone {
     pub state: String,
     /// running, frozen by a pause (core pause.rs): no CPU, its memory kept, until resumed
     pub paused: bool,
+    /// a person has taken it over in the hub (core takeover.rs): agents only look at it
+    pub taken_over: bool,
     pub home: bool,
     pub memory_mb: Option<f64>,
     pub cpu_pct: Option<f64>,

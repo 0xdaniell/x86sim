@@ -24,7 +24,8 @@ Its pages:
   its own, rename, clone, erase or remove it. Drop an .app, .ipa or .xcarchive on a running device's row to install
   it. **Running** keeps to the devices that are on; **Table** shows every device as one table instead of the groups
   (state, model, memory, CPU, OS and uptime as the width allows; a pool's member keeps to Open there, its pool's
-  controls are in the list). Both are remembered in this browser. A device's page has its screen and buttons, its
+  controls are in the list). Both are remembered in this browser. **Take over** on a running device's page keeps agents
+  off it while you use it ([AGENT-TOOLS.md](AGENT-TOOLS.md)): they can look, not act, until **Hand back**. A device's page has its screen and buttons, its
   feature toggles, memory, CPU and processes, and its logs (copied or saved). **Detach window** (beside the screen;
   **Open in own window** in the ⋯ menus) moves the screen and its buttons into a window of their own, fitted to them,
   as Simulator gives each device a window. The device's page shows **Reattach** meanwhile, and the window has

@@ -345,6 +345,7 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
         Cmd::Test { run: r, xctest: true, .. } => {
             // XCTest bundles of a Swift package, run by x86sim test --spm (x86sim ctl test, core xctest/)
             let inst = dev::pick_phone(r.phone.as_deref())?;
+            x86sim_core::takeover::check(&inst, "dev run")?;
             let d = dir(r.dir);
             let mut c = dev::command(x86sim_core::aot::bin());
             c.env("X86SIM_DEVICE", &inst.dir).args(["ctl", "test", "--spm"]).arg(d.canonicalize().unwrap_or(d)).args(&r.args);
@@ -352,12 +353,14 @@ fn run(cmd: Cmd, raw: &[String]) -> anyhow::Result<i32> {
         }
         Cmd::Run(r) => {
             let inst = dev::pick_phone(r.phone.as_deref())?;
+            x86sim_core::takeover::check(&inst, "dev run")?;
             let res = dev::run(&dir(r.dir.clone()), &inst, &opts(r), &mut |l| println!("{l}"))?;
             println!("== {} launched on {} ({:.0} s)", res.bundle_id, res.phone, res.secs);
             0
         }
         Cmd::Test { run: r, secs, shot, .. } => {
             let inst = dev::pick_phone(r.phone.as_deref())?;
+            x86sim_core::takeover::check(&inst, "dev run")?;
             let t = dev::smoke_test(&dir(r.dir.clone()), &inst, &opts(r), secs, shot.as_deref(), &mut |l| println!("{l}"))?;
             let id = &t.run.bundle_id;
             println!("== {}: {id} {} after {secs} s", if t.passed { "PASS" } else { "FAIL" }, if t.passed { "still running" } else { "original process not found" });
