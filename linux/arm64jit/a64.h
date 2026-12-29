@@ -364,6 +364,8 @@ std::optional<uint32_t> guest_code_word(u64 a);  // jit.cpp: a code word, nullop
 void susp_thread_init(GuestThread &t);  // signals.cpp: suspension wrapper, timer, port registry
 void susp_thread_fini(GuestThread &t);
 void h_thread_get_state(GuestThread &t, u32 i);
+// handlers.cpp: task_info(TASK_DYLD_INFO) of the process's own task; false: another task or flavor (Darling's)
+bool own_dyld_info(uint32_t task, int flavor, uint32_t *out, uint32_t *cnt);
 void h_mach_msg(GuestThread &t, u32 i);
 void h_mach_msg2(GuestThread &t, u32 i);
 void h_thread_set_state(GuestThread &t, u32 i);

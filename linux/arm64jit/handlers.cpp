@@ -1087,22 +1087,20 @@ static bool own_task_port(uint32_t task, uint32_t self) {
     static auto *is_self = (unsigned (*)(uint32_t))dsym("mach_task_is_self");
     return task != 0 && is_self && is_self(task) != 0;
 }
-static void h_task_info(GuestThread &t, u32 i) {
+bool own_dyld_info(uint32_t task, int flavor, uint32_t *out, uint32_t *cnt) {
     static auto *task_self = (unsigned *)dsym("mach_task_self_");
-    const u64 flavor = t.x(1);
-    u64 *out = (u64 *)t.x(2);
-    uint32_t *cnt = (uint32_t *)t.x(3);
-    if (flavor == 17 /* TASK_DYLD_INFO */ && out && cnt && *cnt >= 5 && task_self && own_task_port((uint32_t)t.x(0), *task_self)) {
-        if (const u64 a = a64_all_image_infos()) {
-            out[0] = a;    // all_image_info_addr
-            out[1] = 368;  // all_image_info_size (struct dyld_all_image_infos, version 17)
-            ((uint32_t *)out)[4] = 1;  // all_image_info_format: TASK_DYLD_ALL_IMAGE_INFO_64
-            *cnt = 5;      // TASK_DYLD_INFO_COUNT
-            t.set_x(0, 0);
-            return;
-        }
-    }
-    h_generic(t, i);
+    if (flavor != 17 /* TASK_DYLD_INFO */ || !out || !cnt || *cnt < 5 || !task_self || !own_task_port(task, *task_self)) return false;
+    const u64 a = a64_all_image_infos();
+    if (!a) return false;
+    const u64 info[2] = {a, 368};  // all_image_info_addr, all_image_info_size (struct dyld_all_image_infos, version 17)
+    memcpy(out, info, sizeof info);
+    out[4] = 1;  // all_image_info_format: TASK_DYLD_ALL_IMAGE_INFO_64
+    *cnt = 5;    // TASK_DYLD_INFO_COUNT
+    return true;
+}
+static void h_task_info(GuestThread &t, u32 i) {
+    if (own_dyld_info((uint32_t)t.x(0), (int)t.x(1), (uint32_t *)t.x(2), (uint32_t *)t.x(3))) t.set_x(0, 0);
+    else h_generic(t, i);
 }
 
 // task_suspend / task_suspend2 of the process's own task through another name than mach_task_self_ (a read or inspect

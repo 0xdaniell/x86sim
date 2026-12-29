@@ -6,9 +6,12 @@
 // trap; a BSD call returns carry clear and the result in x0 (x1), or carry set, the errno in x0 and x1 = 0, errno
 // untouched.
 // GitHub issue #1044: a hand-made thread_get_state message through mach_msg2 (-47, set as "mov w16, #-47").
+// GitHub issue #1091: a hand-made task_info(TASK_DYLD_INFO) message the same way.
 // Prints one line per check; "BAD" lines are differences. Exit status: the number of BAD lines.
 #include <errno.h>
 #include <fcntl.h>
+#include <mach-o/dyld_images.h>
+#include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <signal.h>
@@ -200,6 +203,43 @@ int main(void) {
               "%s thread_get_state: kr %d count %u, sp %lld below this frame", how, m.r.kr, m.r.count, (long long)(sp - at));
         CHECK(m.r.trailer.msgh_trailer_size == sizeof m.r.trailer, "%s thread_get_state: trailer %u", how, m.r.trailer.msgh_trailer_size);
         mach_port_deallocate(mach_task_self(), self);
+    }
+
+    // task_info (3405) of this task for TASK_DYLD_INFO, built by hand as an app protection SDK sends it: the image list
+    // the library call names, whose images are arm64
+    {
+        union {
+            struct { mach_msg_header_t h; NDR_record_t ndr; task_flavor_t flavor; mach_msg_type_number_t count; } q;
+            struct { mach_msg_header_t h; NDR_record_t ndr; kern_return_t kr; mach_msg_type_number_t count; integer_t info[TASK_DYLD_INFO_COUNT]; mach_msg_trailer_t trailer; } r;
+        } m;
+        memset(&m, 0, sizeof m);
+        const mach_port_t reply = mig_get_reply_port();
+        m.q.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        m.q.h.msgh_size = sizeof m.q;
+        m.q.h.msgh_remote_port = mach_task_self();
+        m.q.h.msgh_local_port = reply;
+        m.q.h.msgh_id = 3405;
+        m.q.ndr = NDR_record;
+        m.q.flavor = TASK_DYLD_INFO;
+        m.q.count = TASK_DYLD_INFO_COUNT;
+        const uint64_t a[8] = {(uint64_t)&m, MACH_SEND_MSG | MACH_RCV_MSG | 0x200000000ull /* MACH64_SEND_KOBJECT_CALL */,
+                               m.q.h.msgh_bits | (uint64_t)sizeof m.q << 32, mach_task_self() | (uint64_t)reply << 32, 3405ull << 32,
+                               (uint64_t)reply << 32, sizeof m.r, 0};
+        const uint64_t rc = trap8_w16(a);
+        CHECK(rc == 0 && m.r.h.msgh_id == 3505 && m.r.kr == 0 && m.r.count == TASK_DYLD_INFO_COUNT,
+              "raw mach_msg2 task_info: %#llx id %d kr %d count %u", (unsigned long long)rc, m.r.h.msgh_id, m.r.kr, m.r.count);
+        task_dyld_info_data_t raw, lib;
+        memcpy(&raw, m.r.info, sizeof raw);
+        mach_msg_type_number_t n = TASK_DYLD_INFO_COUNT;
+        const kern_return_t kr = task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&lib, &n);
+        CHECK(kr == 0 && raw.all_image_info_addr == lib.all_image_info_addr && raw.all_image_info_size == lib.all_image_info_size,
+              "raw mach_msg2 task_info: image list %#llx, the library call's %#llx", (unsigned long long)raw.all_image_info_addr,
+              (unsigned long long)lib.all_image_info_addr);
+        const struct dyld_all_image_infos *all = (const struct dyld_all_image_infos *)raw.all_image_info_addr;
+        uint32_t other = 0;
+        if (all && all->infoArray)
+            for (uint32_t k = 0; k < all->infoArrayCount; k++) other += all->infoArray[k].imageLoadAddress->cputype != CPU_TYPE_ARM64;
+        CHECK(all && all->infoArray && !other, "raw mach_msg2 task_info: %u of %u images not arm64", other, all ? all->infoArrayCount : 0);
     }
 
     // shared_region_check_np (294), as Unity's helper calls it (#264): 0 and the base of a mapped dyld cache, as XNU
