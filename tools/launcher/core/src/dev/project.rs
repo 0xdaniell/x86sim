@@ -336,7 +336,7 @@ fn last_app(d: &Path, k: Kind) -> Option<PathBuf> {
             // bin/<Configuration>/<tfm>/iossimulator-arm64/<Name>.app, the newest
             newest(entries(&d.join("bin")).iter().flat_map(|c| entries(c)).map(|t| t.join("iossimulator-arm64").join(format!("{name}.app"))).filter(|a| a.is_dir()))
         }
-        Kind::Expo | Kind::Reactnative => newest_app(&d.join("ios/build/xcbuild/Build/Products"), "-iphonesimulator"),
+        Kind::Expo | Kind::Reactnative => super::build::expo_cache::last(d).or_else(|| newest_app(&d.join("ios/build/xcbuild/Build/Products"), "-iphonesimulator")),
         Kind::Flutter => Some(super::build::flutter::app_path(d, true)).filter(|a| a.is_dir()),
         // an iOS device build (converted for the simulator at install)
         Kind::Godot => {

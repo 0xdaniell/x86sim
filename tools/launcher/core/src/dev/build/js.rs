@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// is not the app's: a stray ~/package.json with its lock file and node_modules (an `npm install` run in the home
 /// directory), or a repository's root whose workspaces do not list the app (an example/ app next to packages/*), must
 /// not stand in for the app's install
-fn lock(d: &Path) -> Option<(&Path, &'static str)> {
+pub(super) fn lock(d: &Path) -> Option<(&Path, &'static str)> {
     scope(d).find_map(|a| {
         let has = |f: &str| a.join(f).exists();
         let pm = if has("yarn.lock") {
@@ -36,6 +36,10 @@ fn lock(d: &Path) -> Option<(&Path, &'static str)> {
 /// decide)
 pub(super) fn scope(d: &Path) -> impl Iterator<Item = &Path> {
     d.ancestors().filter(move |a| *a == d || d.strip_prefix(a).is_ok_and(|rel| member(&workspace_globs(a), rel)))
+}
+
+pub(super) fn workspace_root(d: &Path) -> &Path {
+    scope(d).last().unwrap_or(d)
 }
 
 /// A directory's workspace globs: package.json's "workspaces" (npm, yarn and bun: a list, or {"packages": [...]}) and

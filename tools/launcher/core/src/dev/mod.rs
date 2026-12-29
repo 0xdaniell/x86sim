@@ -475,13 +475,22 @@ pub struct BuildOpts {
 /// One Swift build at a time on this computer (they are heavy): an flock on the work dir's build.lock
 struct BuildLock(std::fs::File);
 impl BuildLock {
-    fn take(say: &mut dyn FnMut(&str)) -> Result<BuildLock> {
+    fn take(shared: bool, say: &mut dyn FnMut(&str)) -> Result<BuildLock> {
         std::fs::create_dir_all(work_dir())?;
         let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(work_dir().join("build.lock"))?;
         use std::os::fd::AsRawFd;
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            say("waiting for another build to finish…");
-            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+        let mode = if shared { libc::LOCK_SH } else { libc::LOCK_EX };
+        let mut waiting = false;
+        while unsafe { libc::flock(f.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::WouldBlock {
+                return Err(e.into());
+            }
+            if !waiting {
+                say("waiting for another build to finish…");
+                waiting = true;
+            }
+            crate::cancel::sleep(std::time::Duration::from_millis(100))?;
         }
         Ok(BuildLock(f))
     }
@@ -538,8 +547,15 @@ pub fn device_build(dir: &Path, release: bool, say: &mut dyn FnMut(&str)) -> Res
 
 /// A build under the build lock, its output to `say` and to work_dir()/build-<name>.log
 fn logged(p: &Project, say: &mut dyn FnMut(&str), f: impl FnOnce(&mut dyn FnMut(&str)) -> Result<PathBuf>) -> Result<PathBuf> {
-    let _lock = BuildLock::take(say)?;
-    let log_path = work_dir().join(format!("build-{}.log", p.name));
+    let parallel = p.kind == Kind::Expo && build::expo_cache::slots() > 1;
+    let _lock = BuildLock::take(parallel, say)?;
+    let _workspace = if parallel { Some(build::expo_cache::workspace_lock(&p.dir)?) } else { None };
+    let log_path = if p.kind == Kind::Expo && (parallel || build::expo_cache::budget() > 0) {
+        let suffix = project::xcode_path_hash(&p.dir.to_string_lossy());
+        work_dir().join(format!("build-{}-{suffix}.log", p.name))
+    } else {
+        work_dir().join(format!("build-{}.log", p.name))
+    };
     let mut log = std::fs::File::create(&log_path).ok();
     let r = f(&mut |l: &str| {
         if let Some(f) = log.as_mut() {
