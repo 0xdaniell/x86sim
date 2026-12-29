@@ -89,6 +89,7 @@ static void saveApps(void) {
 }
 
 // x86Sim: CoreSimulator's side of Apple's CoreSimulatorBridge (host_support MIG): simctl's app commands, location
+#include "applink.h"   // host/common: universal links
 #include "bridge.m"
 // x86Sim: the same commands with x86Sim's own code, for a phone without Apple's Bridge (X86SIM_BRIDGE=own: ownParts)
 #include "own.m"

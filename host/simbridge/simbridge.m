@@ -28,6 +28,7 @@
 #define MSG(ret, ...) ((ret(*)(__VA_ARGS__))objc_msgSend)
 
 #include "machcompat.h"   // host/common: mach_msg, bootstrap_*
+#include "applink.h"      // host/common: universal links
 
 static void logf_(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void logf_(const char* fmt, ...) {

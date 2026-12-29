@@ -25,7 +25,8 @@ x86Sim's own does what the Bridge does inside a Mac's device, through the same s
 entitlements: `launch` through FrontBoard's open-application service with the Bridge's debug options (arguments,
 environment, stdout / stderr, wait-for-debugger, a payload URL, in the background), `terminate` through FrontBoard,
 then RunningBoard, `install` / `uninstall` through InstallCoordination, `listapps` / `get_app_container` / `appinfo`
-from LaunchServices' records, `openurl` through FrontBoard to the app that claims the scheme (http / https: Safari),
+from LaunchServices' records, `openurl` to the app whose universal link it is (LaunchServices' LSAppLink,
+`host/common/applink.h`), else through FrontBoard to the app that claims the scheme (http / https: Safari),
 `push` through UserNotifications, `ui` appearance / content size / contrast through UIKitServices and
 libAccessibility, `keychain reset` with `SecItemDeleteAll`, `location` with `CLSimulationManager`. Its answers have the
 Bridge path's shape, so the host side reads both the same way. `openurl` waits for the device's answer either way and
@@ -318,7 +319,8 @@ and errors, with these differences:
 - Entitlements: Apple's Bridge's own (without its backlight and iCloud Drive ones, routines not done here), plus
   RunningBoard's process-state and terminateprocess for the terminate below. No InstallCoordination overrides: like
   Apple's, it can't uninstall a system app (refused first when LaunchServices says the app can't be deleted).
-- `open_url` opens the app that claims the URL through FrontBoard with the URL as payload (LaunchServices' open from a
+- `open_url` opens a universal link in its app (LSAppLink, `host/common/applink.h`; entitlement
+  com.apple.private.canGetAppLinkInfo), any other URL in the app that claims it, through FrontBoard with the URL as payload (LaunchServices' open from a
   launchd job made lsd abort here); no app: LaunchServices' LSApplicationWorkspaceErrorDomain 115, as Apple's Bridge
   answers (observed).
 - `terminate_app` answers once RunningBoard no longer has the process (plus up to 1 s for FrontBoard's completion),

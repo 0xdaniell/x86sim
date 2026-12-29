@@ -67,12 +67,16 @@ static int ownOpenSecs(void) {
 	return (getenv("X86SIM_ARCH") && !strcmp(getenv("X86SIM_ARCH"), "arm64")) ? 120 : 30;
 }
 
-// simctl openurl: the app that claims the scheme, with the URL as the payload (FBSOpenApplicationOptionKeyPayloadURL,
+// simctl openurl: the app whose universal link it is (applink.h), else the app that claims the scheme, with the URL as the payload (FBSOpenApplicationOptionKeyPayloadURL,
 // ...KeyUnlockDevice, ...KeyActivateSuspended)
 static NSDictionary* ownOpenURL(NSString* u) {
 	NSURL* url = [u isKindOfClass:NSString.class] ? [NSURL URLWithString:u] : nil;
 	if (!url) return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"not a URL: %@", u] };
-	NSString* bid = ownAppForURL(url);
+	NSError* why = nil;
+	NSString* bid = openAppLink(url, &why);
+	if (bid) return @{ @"ok": @YES, @"bundle": bid };
+	if (why) { fprintf(logf_, "openurl %s: its app link did not open: %s\n", u.UTF8String, why.description.UTF8String); fflush(logf_); }
+	bid = ownAppForURL(url);
 	// (Apple's Bridge answers LaunchServices' error: LSApplicationWorkspaceErrorDomain 115)
 	if (!bid) return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"no app handles the URL scheme %@", url.scheme],
 		@"nserror": @{ @"error_domain": @"LSApplicationWorkspaceErrorDomain", @"error_code": @115,
