@@ -200,7 +200,11 @@ fn spawn(bin: &Path, base: &Path, env: &[(String, String)], append_log: bool, in
     let log = std::fs::OpenOptions::new().create(true).write(true).append(append_log).truncate(!append_log).open(with(base, "log")).ok()?;
     let mut cmd = if in_scope {
         let mut c = Command::new("systemd-run");
-        c.args(["--user", "--scope", "--quiet", "--collect", &format!("--unit={}", unit(base)), "--slice=x86sim.slice", "--"]).arg(bin);
+        c.args(["--user", "--scope", "--quiet", "--collect", &format!("--unit={}", unit(base)), "--slice=x86sim.slice"]);
+        for p in MEMORY_CAP {
+            c.args(["-p", p]);
+        }
+        c.arg("--").arg(bin);
         c
     } else {
         Command::new(bin)
@@ -236,6 +240,12 @@ fn spawn(bin: &Path, base: &Path, env: &[(String, String)], append_log: bool, in
     }
     Some(pid)
 }
+
+/// What the helper's scope may use, of the computer's memory and swap. It serves every phone, so this is far above what
+/// it needs (~4.8 GB for 20 phones); it is there for a driver that never stops allocating. Issue #1042: NVIDIA's
+/// compiler took 84 GB for one app's compute shader, and the whole computer with it. At the cap only the helper ends,
+/// and the phones' watch starts it again.
+const MEMORY_CAP: [&str; 2] = ["MemoryMax=66%", "MemorySwapMax=25%"];
 
 /// How long a helper that is still starting may take to listen. It was 5 s whatever the helper did: on WSL 2 the first
 /// start of Mesa's Dozen (Vulkan on Direct3D 12) after its files left the page cache took 4.5 s to enumerate the

@@ -92,8 +92,10 @@ Check what a running device got: `systemctl --user show x86sim-<pid>.scope -p Me
 
 The GPU helper (mtlvk) that the devices on one GPU share runs in a scope of its own, `x86sim-mtlvk<gpu>-*.scope`
 under `x86sim.slice`: its memory counts toward `X86SIM_TOTAL_MEM_MAX` but never toward one device's `mem_max`, so
-one device reaching its cap cannot take Metal from the others (issue #307). Without a systemd user manager it runs
-where the boot that started it runs.
+one device reaching its cap cannot take Metal from the others (issue #307). Its own cap is 66% of the computer's memory
+and 25% of its swap, far above what it needs: it stops a graphics driver that never ends allocating (issue #1042). At
+the cap only the helper ends, and the devices start it again. Without a systemd user manager it runs where the boot
+that started it runs, without a cap.
 
 A boot's upkeep of the pre-translated image ([ARCHITECTURE.md](../ARCHITECTURE.md#pre-translation-toolslauncher-x86sim-aot))
 also runs in a scope of its own, `x86sim-upkeep-<boot pid>.scope` under `x86sim.slice`, with the device's caps once more:
