@@ -515,6 +515,21 @@ only if the user accepts the risk ([BUILDING-APPS.md](BUILDING-APPS.md#real-devi
 Over 120 tools in all (over HTTP also `file_upload_url`). `tools/list` gives the exact list; to count them:
 `echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | x86sim mcp | jq '.result.tools | length'`.
 
+### Queued operations on a pool member
+
+For a worker that may have delayed requests, call `phone_take {scoped: true}`. Save the
+`phone_handle` in that request's work item and use it as `phone` on every call, including
+`batch`, `phone_park`, `sim_stop` and `phone_release`. To extend the lease pass the same value
+as `renew` to `phone_take`. The handle identifies one pool allocation in one MCP session.
+It survives renewal and parking while the device is still yours. Each later take has a new
+handle, even for the same member and owner. An expired handle fails repeatedly. Discard its
+queued work instead of retrying by name. A batch step with its own selector targets that
+selector independently. The option covers the phone, not a separately addressed paired watch.
+
+This prevents mistakes among cooperating clients. Names still work and there is no access
+control boundary or cancellation of operations already running. Ordinary takes and the CLI
+keep the existing response shape.
+
 ### A WatchConnectivity app end to end
 
 ```
