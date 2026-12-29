@@ -848,7 +848,9 @@ uint32_t get_state(GuestThread &g, int flavor, uint32_t *out, uint32_t *cnt) {
 
 // A program's own thread_get_state message (MIG routine 3603, thread_act.defs), sent and answered in one mach_msg: some
 // fraud detection SDKs build it by hand (x86sim#1044). Darling's server knows the x86 flavors only, so an ARM flavor of a
-// guest thread is answered here, as h_thread_get_state answers the library call. false: not that; Darling's.
+// guest thread is answered here, as h_thread_get_state answers the library call. So is task_info (3405, task.defs) for
+// TASK_DYLD_INFO, whose request and reply have the same layout: an app protection SDK finds the loaded images that way,
+// and Darling's own list gave it x86_64 functions to call (#1091). false: neither; Darling's.
 struct GetStateRequest {
     uint32_t bits, size, remote, local, voucher;
     int32_t id;
@@ -869,10 +871,14 @@ bool state_message(GuestThread &t, u64 msg, uint32_t option, uint32_t send_size,
     if ((option & kSendRcv) != kSendRcv || send_size != sizeof(GetStateRequest) || !msg) return false;
     const GetStateRequest q = *(const GetStateRequest *)msg;
     // only the rights MIG itself sends: they leave nothing behind that the kernel would have taken
-    if (q.id != 3603 || q.bits != (kCopySend | kMakeSendOnce << 8) || q.local != rcv_name) return false;
+    if ((q.id != 3603 && q.id != 3405) || q.bits != (kCopySend | kMakeSendOnce << 8) || q.local != rcv_name) return false;
     GetStateReply r = {};
     r.count = std::min(q.count, kNeonCount);
-    if (!with_state_target(t, q.remote, q.flavor, [&](GuestThread &g) { r.kr = get_state(g, q.flavor, r.state, &r.count); }, true)) return false;
+    if (q.id == 3405) {
+        if (!own_dyld_info(q.remote, q.flavor, r.state, &r.count)) return false;
+    } else if (!with_state_target(t, q.remote, q.flavor, [&](GuestThread &g) { r.kr = get_state(g, q.flavor, r.state, &r.count); }, true)) {
+        return false;
+    }
     if (r.kr) r.count = 0;
     // an error's reply ends behind its return code (mig_reply_error_t)
     r.size = r.kr ? offsetof(GetStateReply, count) : offsetof(GetStateReply, state) + r.count * 4;
