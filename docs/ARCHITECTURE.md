@@ -179,7 +179,9 @@ Upkeep is incremental. 90 s after a boot, once the phone is idle (its scope used
 5 min more), the boot runs `x86sim aot maintain` (an image
 for the current placement assembled from the chunks that are up to date, then the cleanup of images, chunks and
 per-process caches nothing uses any more) and `x86sim aot status`, which notes in `$ST/aot-status.txt` how many chunks
-need rebuilding. `x86sim aot update --if-due` then runs right away, so headless phones (MCP, CLI, no launcher) do not run
+need rebuilding. Of phones booted together one does both: the others wait for it and take its answer (`aot/upkeep.txt`
+in the cache dir) for half an hour, while the image is the same and nothing is due; not with `X86SIM_APP_AOT`, where each
+phone builds its own apps. `x86sim aot update --if-due` then runs right away, so headless phones (MCP, CLI, no launcher) do not run
 without an image, when the status says `rebuild due`: there is no image for the installed translator, it holds far fewer
 chunks than planned, or it lacks one in a hundred or more of the trained blocks. It lacks those of the chunks a translator
 update (a new codegen, new code flags, other host CPU features) made stale, and those a stopped update built and did not

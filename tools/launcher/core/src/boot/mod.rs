@@ -200,6 +200,28 @@ fn upkeep_wait(first: bool, until: Instant, now: impl Fn() -> Instant, taken: im
     alive().then_some(put_off)
 }
 
+/// How long one phone's AOT upkeep serves the others of its cache dir
+const UPKEEP_SHARED: Duration = Duration::from_secs(30 * 60);
+
+/// The `x86sim aot update` a boot runs after a check that noted `status` (X86SIM_AOT_AUTOUPDATE `au`)
+fn upkeep_update(au: &str, status: &str) -> Option<&'static [&'static str]> {
+    match au {
+        "1" if status.contains("need rebuilding") => Some(&["update", "--workers", "2"]),
+        "translator" if status.lines().any(|l| l.starts_with(crate::aot::REBUILD_DUE)) => Some(&["update", "--if-due", "--workers", "2"]),
+        _ => None,
+    }
+}
+
+/// What the last upkeep of a cache dir noted (`note`, its `x86sim aot status`), where it holds for a phone booted now:
+/// it is younger than UPKEEP_SHARED, about `image` (this translator's, for this placement table), which is there, and
+/// it left nothing to build
+fn upkeep_shared(note: &Path, image: &Path, au: &str) -> Option<String> {
+    let age = std::fs::metadata(note).ok()?.modified().ok()?.elapsed().ok()?;
+    let s = std::fs::read_to_string(note).ok()?;
+    let about = format!("image {} (", image.file_name()?.to_str()?);
+    (age < UPKEEP_SHARED && image.is_file() && s.lines().any(|l| l.starts_with(&about)) && upkeep_update(au, &s).is_none()).then_some(s)
+}
+
 /// The container's launcher (`darling shell` under `timeout`) has started the phone's launchd_sim: Ok. It is gone with
 /// none started, or none appeared within `first_s`, or the phone is not up within `limit_s`: Err (why). Darling's
 /// launcher gives up a minute in when the container's shellspawn never comes up ("Timed out waiting for shellspawn
@@ -1362,23 +1384,39 @@ impl Boot {
                 }
             }
             let run = |args: &[&str], log: &str| {
-                let Ok(out) = std::fs::File::create(st.join(log)) else { return };
+                let Ok(out) = std::fs::File::create(st.join(log)) else { return false };
                 let mut c = Command::new("nice");
                 c.args(["-n", "19", "ionice", "-c", "3"]).arg(&aot).arg("aot").arg("--jc").arg(&jc).arg("--device").arg(&dev).args(args);
                 // the upkeep is this boot's: `x86sim stop` ends the boot (SIGTERM), and with it the command (nice and
                 // ionice exec it: the same process), which then stops its builders and keeps what they finished for
                 // the next boot's upkeep to resume. Before, an update ran on after the stop (#592)
                 proc::end_with_us(&mut c);
-                let _ = c.env_clear().envs(&env).stdin(Stdio::null()).stdout(out.try_clone().expect("log")).stderr(out).status();
+                c.env_clear().envs(&env).stdin(Stdio::null()).stdout(out.try_clone().expect("log")).stderr(out).status().is_ok_and(|s| s.success())
             };
+            // both commands read the image, its index and every profile of the cache dir, which all phones of a runtime
+            // share: of phones booted together, one does it and the others take its answer. Not with apps in the image:
+            // each phone builds its own.
+            let turn = (crate::apps::app_aot_mode() == crate::apps::AppAot::Off).then(|| crate::aot::Lock::acquire(&jc.join("aot/upkeep.lock"), "another phone's upkeep").ok()).flatten();
+            let (note, noted) = (jc.join("aot/upkeep.txt"), st.join("aot-status.txt"));
+            let image = || {
+                let p = crate::aot::Paths::new(&jc);
+                let mut c = p.load_config();
+                c.runtime_root = crate::sim::device_runtime(&dev);
+                Some(jc.join(crate::appcache::image_for(&c, &p.placement()).ok()?))
+            };
+            if let Some(s) = turn.as_ref().and_then(|_| upkeep_shared(&note, &image()?, &au)) {
+                info!(component = "aot", "AOT upkeep: another phone's of the last {} min holds for this one", UPKEEP_SHARED.as_secs() / 60);
+                let _ = std::fs::write(&noted, s);
+                return;
+            }
             run(&["maintain"], "aot-maintain.log");
-            run(&["status"], "aot-status.txt");
-            let status = std::fs::read_to_string(st.join("aot-status.txt")).unwrap_or_default();
-            let update: &[&str] = match au.as_str() {
-                "1" if status.contains("need rebuilding") => &["update", "--workers", "2"],
-                "translator" if status.lines().any(|l| l.starts_with(crate::aot::REBUILD_DUE)) => &["update", "--if-due", "--workers", "2"],
-                _ => return,
-            };
+            if run(&["status"], "aot-status.txt") && turn.is_some() {
+                let tmp = note.with_extension(format!("txt.{}", std::process::id()));
+                let _ = std::fs::copy(&noted, &tmp).and_then(|_| std::fs::rename(&tmp, &note));
+            }
+            drop(turn);
+            let status = std::fs::read_to_string(&noted).unwrap_or_default();
+            let Some(update) = upkeep_update(&au, &status) else { return };
             if upkeep_wait(false, until, Instant::now, taken, usage, alive, wait).is_some() {
                 run(update, "aot-update.log");
             }
@@ -1807,6 +1845,28 @@ mod tests {
         let c = Boot::upkeep_command(&cfg, dev, st, prefix, jc);
         assert_eq!(c.get_envs().map(|(k, _)| k).collect::<Vec<_>>(), ["A64_DEVICE"]);
         assert_eq!(c.get_args().skip(2).collect::<Vec<_>>(), ["upkeep".as_ref(), dev.as_os_str(), st.as_os_str(), prefix.as_os_str(), jc.as_os_str()]);
+    }
+
+    /// One phone's upkeep stands for the others' only while it is fresh, about their image, and left nothing to build
+    #[test]
+    fn upkeep_is_shared_while_it_holds() {
+        let d = std::env::temp_dir().join(format!("x86sim-upkeep-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (note, image) = (d.join("upkeep.txt"), d.join("a.aot"));
+        let ok = "translator codegen 0x5e\nimage a.aot (present, not current)\n3 chunks need rebuilding\n";
+        std::fs::write(&note, ok).unwrap();
+        assert_eq!(upkeep_shared(&note, &image, "translator"), None, "no such image");
+        std::fs::write(&image, "x").unwrap();
+        assert_eq!(upkeep_shared(&note, &image, "translator").as_deref(), Some(ok));
+        // X86SIM_AOT_AUTOUPDATE=1 rebuilds partly stale images too
+        assert_eq!(upkeep_shared(&note, &image, "1"), None);
+        std::fs::write(d.join("b.aot"), "x").unwrap();
+        assert_eq!(upkeep_shared(&note, &d.join("b.aot"), "translator"), None, "another translator's or placement's");
+        std::fs::File::options().write(true).open(&note).unwrap().set_modified(std::time::SystemTime::now() - UPKEEP_SHARED).unwrap();
+        assert_eq!(upkeep_shared(&note, &image, "translator"), None, "old");
+        std::fs::write(&note, format!("{ok}{}no image\n", crate::aot::REBUILD_DUE)).unwrap();
+        assert_eq!(upkeep_shared(&note, &image, "translator"), None, "a rebuild is due");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
