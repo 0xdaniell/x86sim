@@ -178,13 +178,14 @@ pub fn logverbose_targets(arg: Option<&str>) -> Result<Vec<Instance>> {
     match arg {
         Some(a) => {
             let d = find(a, &scan).ok_or_else(|| invalid_device(a))?;
+            crate::caps::check_command("logverbose", &[], &d.dir)?;
             if scan.state(&d.dir) != State::Booted {
                 return Err(not_booted(format!("Device {} is not booted!", describe(&d))));
             }
             Ok(vec![d])
         }
         None => {
-            let v: Vec<Instance> = devices().into_iter().filter(|d| scan.state(&d.dir) == State::Booted).collect();
+            let v: Vec<Instance> = devices().into_iter().filter(|d| d.retail.is_none() && scan.state(&d.dir) == State::Booted).collect();
             if v.is_empty() {
                 return Err(not_booted("There are no booted devices!".into()));
             }

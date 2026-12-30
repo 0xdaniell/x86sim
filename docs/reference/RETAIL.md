@@ -70,7 +70,7 @@ In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS
 stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the
 first tap, which ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows
 the panels of the groups of commands it
-has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Simulate and Location, not yet Features or watch
+has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Features, Simulate and Location, not yet watch
 pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
 firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
 touchscreen without a Siri Remote). The page's controls follow it, as for a simulator of that platform: an Apple TV's
@@ -312,11 +312,42 @@ There is one cache per rendering mode, because ikernel patches the shared cache'
 - **Why this layout is stable:** ikernel is static and boots without ASLR (`ADDR_NO_RANDOMIZE`), so the layout is
   the same every boot and the image is reused as it is.
 - **The key:** the dyld cache's UUID, ikernel's GNU build ID, and the CPU's features.
+- **After an update** the ikernel is another, so the key is. The first process then makes the image from the list of
+  blocks in the one used last (`migrate_image`, kernel/jit.cpp), in a child of its own and before any guest code runs.
+- **Old files go:** at each boot, other keys' files that no boot loaded for a day.
 - **What is never saved:** blocks with host calls (dynarmic's rule), so ikernel's random PACGA key is never in the
   image.
 
 The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
 process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
+
+## Switching parts of iOS off
+
+A new retail iPhone or iPad runs all of iOS, as a real one does. Its switches are the simulator's: the hub's Features
+fold, `x86sim features preset full|lean|minimal`, `features set ID on|off`, MCP `features_*`, `pool up --preset`.
+They apply at the next start and can be switched back at any time; nothing in the device is deleted.
+
+- **What a switch does:** its services (`retail` in `cli/libexec/arm64/features-def.json`) go into launchd's own list of
+  disabled services before launchd starts (core `retail/services.rs`). A service that two features need stays until
+  both are off. It goes in after `fwprep job`, which puts services back on that iDroid's device runs. The boot notes what it added in `<device>/services-off.json` and takes back only that.
+- **Not a retail device's:** switches for what a simulator adds (camera, motion, Bluetooth and the like), and for
+  what a real iOS doesn't do without or has in another form (location, keyboard, wallpaper).
+- **Only a retail device's:** iCloud, App Store and push, Mail/Calendar/Contacts, Messages and FaceTime, AirDrop and
+  nearby devices, Screen Time and Family, News/Weather/Tips, device management, analytics and updates. A simulator's
+  iOS starts none of these by itself.
+
+An iPhone 14 (27.3.1) on a laptop (WSL, Intel GPU), 2026-12-29, one run of each, after a boot with saved translations:
+
+| Set | Ready after | Memory at rest | After opening five apps | Processes at rest |
+|---|---|---|---|---|
+| full | 35 s | 6.3 GB | 8.1 GB | 168 |
+| lean | 26 s | 4.7 GB | 6.3 GB | 128 |
+| minimal | 23 s | 4.3 GB | 6.0 GB | 122 |
+
+Two services stay on in every set, because iOS does not run well without them: `mobileassetd` (duetexpertd crashed every
+10 s) and `nanoregistryd` (Photos stayed white, and apps launched after it hung).
+
+The groups come from [simslim](https://github.com/MobAI-App/simslim) and vphone-launcher's list for real iOS.
 
 ## Memory overhead
 
@@ -451,7 +482,7 @@ work on it (core `retail/guest.rs`):
   entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
   ([LINUX-BUILD.md](../LINUX-BUILD.md)); no Apple file is.
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
-  network, web_inspector, features, clock, simulate, log, debug, tests, pairing). A simulator device has them all; a
+  network, web_inspector, switches, features, clock, simulate, log, debug, tests, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
   3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel or a toolbar button when the
   device has its group (`caps` in `GET /api/phones`: Rotate needs simulate). Its Logs panel shows a retail device's
@@ -479,7 +510,7 @@ device's are:
 ## Parity
 
 Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulator iPhone 14 (iOS 27.3), 2026-12-25
-(with LLDB debugging and memory warnings added right after).
+(with LLDB debugging and memory warnings added right after; most of what was not tried then: 2026-12-29).
 **works**: as on the simulator, the same text and JSON (what differs is said). **not yet**: the device refuses it at once
 (exit 3, `not on a retail device yet (...)`, core `caps.rs`) or, where marked, fails otherwise; what is missing. **cannot**:
 meaningless or impossible on real iOS, and why. Commands that act on no device (`runtime`, `dev`, `account`, `build`,
@@ -494,11 +525,11 @@ with exit 3.
 | Command | Retail | What, or what is missing |
 |---|---|---|
 | **Devices** | | |
-| `check` | not yet | exits 1 on a running retail device: its checks are a simulator's (which one fails is not looked at yet) |
+| `check` | works | without a simulator iOS on the host too (it asked for one) |
 | `wait home` | works | input counts as taken once the panel link to ikernel is open and its display has sent frames (the simulator's: SimulatorHID registered); then openurl's app list and simax's SpringBoard, as on a simulator |
-| `wait app` | not yet | not tried |
+| `wait app` | works | |
 | `wait still` | works | |
-| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says the firmware's system (`iOS (retail)`, `tvOS (retail)`, ...), `--json` `"kind": "retail"`; `prune` not tried |
+| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says the firmware's system (`iOS (retail)`, `tvOS (retail)`, ...), `--json` `"kind": "retail"` |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
 | `logs BUNDLEID` | works | its os_log and NSLog as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`) |
@@ -518,19 +549,20 @@ with exit 3.
 | `wait-for`, `expect` | works | |
 | `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
 | `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
-| `press BUTTON` | not yet | not tried (`home`, `button` work) |
+| `press BUTTON` | works | `home`, `volup` tried |
 | `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
-| `keyboard` | works | `keyboard [status]`, `keyboard hardware connect|disconnect|toggle` (connected from the boot on, kept across boots, as on a simulator), `keyboard software toggle` sends the consumer key a simulator's Cmd-K sends (not tried) |
+| `keyboard` | works | `keyboard [status]`, `keyboard hardware connect|disconnect|toggle` (connected from the boot on, kept across boots, as on a simulator), `keyboard software toggle` sends the consumer key a simulator's Cmd-K sends: the software keyboard comes up and goes |
 | `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure. A crash during a step is seen as on a simulator: the crash mark is the pid and place of the app's newest crash line in ikernel's log |
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
 | `screenshot` (`--fresh`, `--populated`, `--json`, `--scale`, `--marks`, `--target`) | works | |
 | `tap X Y`, `swipe X1 Y1 X2 Y2`, `type`, `key`, `home`, `lock`, `button` | works | device pixels, over iDroid's panel link |
-| `pinch`, `pan2`, `dismiss`, `raw` | not yet | answer 0; what they do in the device not checked |
+| `pinch`, `pan2`, `dismiss` | works | in Maps: zoomed in and out, tilted with two fingers; `dismiss` answers the location prompt |
+| `raw` | works | the lines retail/panel.rs takes (`"button home down"`), one an argument |
 | `openurl URL` | works | |
 | `app BUNDLEID` | works | |
-| `crown` | not yet | a retail Watch: not looked at |
+| `crown` | works | a retail Watch: sends what the hub's crown control sends, which is where it was tried |
 | `rotate`, `orientation`, `appswitcher` | works | as on a simulator, the same answers: `orientation` prints the device orientation, `rotate left|right` turns it from the current one by the simulator's tables, through the panel link's orientation sensor (the phone held that way; a simulator's goes through BackBoardServices); `appswitcher` is the home button pressed twice. The hub's Rotate button and its Simulate panel are there too |
 | `shake` | not yet | a real iOS finds a shake in the accelerometer's samples; it did not ask the panel link for them here (accelerometer samples sent anyway went unseen), and the simulator's UIKit takes a notification of its own, which a real iOS has not |
 | `memwarn` | works | as on a simulator (`x86sim memwarn`, MCP `sim_memory_warning`, hub Simulate panel): the panel link sends `IDMW` to ikernel, which broadcasts `EVFILT_MEMORYSTATUS` (`NOTE_MEMORYSTATUS_PRESSURE_WARN`) to every watching process |
@@ -561,10 +593,11 @@ with exit 3.
 | `net` | works | as on a simulator: `capture --relaunch`, `log`, `show`, `mock`, `clear` (the same records of the same app's URLSession requests on both); MCP `net_capture`, `net_log`, `net_request`, `net_mock` |
 | `xcresulttool` | not yet | group tests |
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
-| `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |
-| `getenv` | not yet | answers "not found": it reads launchd_sim's environment, which a retail device has not |
+| `diagnose`, `monitor`, `icloud_sync` | works | `icloud_sync` answers the simulator's own error (BRCloudDocsErrorDomain 153). `monitor` starts and ends as on a simulator; no change was made while it ran |
+| `install_app_data`, `darwinup` | not yet | not tried |
+| `getenv`, `logverbose` | cannot | launchd_sim's environment, CoreSimulator's logging: refused (exit 3) |
 | `upgrade` | cannot | a retail device's system is the firmware its overlay lies on, and what it wrote is only valid over that firmware: refused (exit 3) with the way there is, a new device on another firmware (`device create --retail --model ...`) |
-| `io screenshot` | works | `io recordVideo` not tried |
+| `io screenshot` | works | `io recordVideo` too |
 | **Tests** | | |
 | `test` | not yet | group tests: XCTest runs in the simulator runtime |
 | **Limits** | | |
@@ -574,6 +607,7 @@ with exit 3.
 | `pool` | works | `pool up --model "iPhone 14 (retail)"`: its template a retail device booted once, its members copies of it (3.2 s), each a phone of its own; take, release (`--reset erase` copies it again), down. Until a member has run, it counts 9.5 GB a member |
 | **Tools** | | |
 | `mcp` | works | each tool of a group the device has not answers the same refusal |
+| `features` | works | the same switches and presets as on a simulator, over the services a real iOS has ("Switching parts of iOS off") |
 | `aot` | cannot | the simulator's pre-translated image; a retail device keeps ikernel's own saved translations ("Saved translations") |
 
 ## A program's logs

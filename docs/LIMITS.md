@@ -66,7 +66,8 @@ x86sim pool down --delete
 - **Resets** remove the apps that were installed. `--reset erase` starts from scratch, `--reset none` leaves everything.
 - **Start from your own state:** `x86sim pool up 3 --from logged-in` copies a
   [saved device](TESTING.md#start-from-a-known-device).
-- **Lighter devices:** `--preset lean` turns off parts of iOS most tests never touch, such as Siri and widgets.
+- **Lighter devices:** `--preset lean` turns off parts of iOS most tests never touch, such as Siri and widgets, on
+  retail iPhones and iPads too.
 
 [Everything about pools](reference/USAGE.md#device-pool)
 

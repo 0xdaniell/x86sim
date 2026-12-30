@@ -10,7 +10,7 @@ What a device's system does for an app in the background, which Apple's simulato
 
 An app that is not running is launched in the background first, as dasd or a push launches it on a device. It is the
 device feature `bgtask`, off by default: without it apps get Apple's simulator behaviour. `x86sim bgtask BUNDLEID
-IDENTIFIER` turns it on, from the device's next start (`x86sim aot features set bgtask on|off`, the hub's features).
+IDENTIFIER` turns it on, from the device's next start (`x86sim features set bgtask on|off`, the hub's features).
 Guest side `host/simbg/simbg.m` (`libsimbg.dylib`) and its loader in `host/simshim/compat/simshim.c`
 (`shim_applibs`); host side `tools/launcher/core/src/bgtask.rs` (`x86sim bgtask`, `bin/ax_parts/bgtask.rs`; and
 `simctl.rs`'s `push`).

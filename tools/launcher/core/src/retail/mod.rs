@@ -25,6 +25,7 @@ pub(crate) mod libav;
 pub mod net;
 pub mod panel;
 pub mod run;
+pub mod services;
 pub mod video;
 
 use crate::aot::repo_root;
@@ -356,14 +357,18 @@ pub fn gpu_dir() -> PathBuf {
 }
 
 /// The host GPU a retail device draws on, None for software rendering: X86SIM_RETAIL_GPU=0 (never) or 1 (whatever
-/// the device's setting finds), else the device's GPU setting (`x86sim gpu`, as its simulator phones'), where the
-/// GPU build is there and the setting finds a GPU (not `cpu`: ikernel's own software rendering is meant for it)
+/// the device's setting finds), else the device's settings (graphics on the CPU; `x86sim gpu`, as its simulator phones'),
+/// where the GPU build is there and the setting finds a GPU (not `cpu`: ikernel's own software rendering is meant for it)
 pub fn gpu_for(inst: &crate::instance::Instance) -> Option<crate::gpu::Gpu> {
     let env = std::env::var("X86SIM_RETAIL_GPU").unwrap_or_default();
     if env == "0" || !gpu_dir().join("bin/gpu-host").is_file() || !of_dir(&inst.dir).is_some_and(|f| gpu_dir().join(f.driver.folder()).is_dir()) {
         return None;
     }
-    let want = crate::instance::load_settings(&inst.dir).gpu;
+    let set = crate::instance::load_settings(&inst.dir);
+    if set.metal == "0" && env != "1" {
+        return None;
+    }
+    let want = set.gpu;
     // (no list, e.g. no mtlvk to ask: said, as the boot then draws on the CPU)
     let list = crate::gpu::list().map_err(|e| eprintln!("retail: no GPU list ({e:#}): software rendering")).ok()?;
     let g = crate::gpu::resolve(&want, &list)?.clone();

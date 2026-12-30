@@ -109,7 +109,7 @@ x86sim memwarn                                  # a memory warning
 `x86sim env` sets many of these at once, from a file if you like: [Testing](TESTING.md#start-from-a-known-device).
 
 **Slow motion.** `x86sim clock 0.5` runs a simulated device at half speed: animations, timers and scrolling together,
-so a recording shows every frame. Turn it on first with `x86sim aot features set clock on` and a restart.
+so a recording shows every frame. Turn it on first with `x86sim features set clock on` and a restart.
 
 ## Hardware the simulator lacks
 

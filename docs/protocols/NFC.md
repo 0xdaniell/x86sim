@@ -3,7 +3,7 @@
 Apple's simulators have no NFC: `NFCNDEFReaderSession.readingAvailable` is false and a session can't begin. x86Sim can
 give a device NFC reading with virtual tags, so an app's CoreNFC code (begin, didBecomeActive, didDetectNDEFs, or a tag
 it connects to, asks the NDEF status of, reads and writes, invalidation) runs as on an iPhone. It is the device feature
-`nfc`, off by default (`x86sim nfc on`, the hub's features or `x86sim aot features set nfc on`; from the device's next
+`nfc`, off by default (`x86sim nfc on`, the hub's features or `x86sim features set nfc on`; from the device's next
 start). Guest side `host/simshim/compat/simshim_nfc.c` (part of libsimshim); host side `x86sim nfc`
 (`tools/launcher/core/src/nfc.rs`, the CLI in `bin/ctl_parts/nfc.rs`). iOS only (CoreNFC is iOS's).
 
