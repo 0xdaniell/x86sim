@@ -333,6 +333,7 @@ static void xct_app_output(void)
 		unsetenv("OS_ACTIVITY_MODE");
 }
 
+#ifndef SIMSHIM_RETAIL   // (on a real iOS this library is in every process, whose exit it leaves alone)
 // A test process that ends with exit(): its status in <dir>/exit-<pid>. Xcode learns a test runner's exit status from
 // its launch ("The test runner exited with code 3 before establishing connection."); an app launched through the
 // phone's launchd ends unseen here otherwise (a crash: the host sees the process gone, with no status).
@@ -355,6 +356,7 @@ static void xct_exit(int code)
 	__builtin_unreachable();
 }
 XCT_INTERPOSE(xct_exit, exit)
+#endif
 
 __attribute__((constructor)) static void xct_init(void)
 {

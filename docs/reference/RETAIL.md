@@ -336,8 +336,9 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   tests, their frameworks and Xcode's `xctest` agent into the device's `tmp`, and takes the results out.
 - **Differs from a simulator, as a real iPhone does:** the UI-test runner is in the background, where iOS gives no access to
   the general pasteboard (`PBErrorDomain` 10).
-- **Not there yet:** `--coverage`, parallel workers, listing tests (`-enumerate-tests`) and `--capture-on-failure` have not
-  been tried on a retail device.
+- **Also as on a simulator:** `--coverage`, parallel workers, `--capture-on-failure`, listing tests (`--enumerate-tests`) and
+  the output of the app under test. libsimshim is in the test processes for it (simshim_xct.c), beside Xcode's libraries.
+- **Not there yet:** Swift Testing's tests run, but are not in the listing (host/simswt is a simulator's).
 
 ## Switching parts of iOS off
 
@@ -565,7 +566,7 @@ parts refuses with exit 3.
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
 | `env` | works | each step at once on a running device, as on a simulator (`show` too) |
 | `saved` | works | save (12 s), list, restore (8 s; the restored device is a new phone with its own UDID and hardware identity, as a simulator's restore has its own UDID), delete. `saved test` runs XCTest: not tried since `test` works |
-| `fidelity` | not yet | reads `high (... 3x)`; `fast` (drawn at 2x) is the simulator's screen scale, not tried |
+| `fidelity` | in part | `fast` turns on Reduce Transparency and Reduce Motion at once; the screen stays at the device's own scale, 2x is a simulator's |
 | **Agents** | | |
 | `snapshot` (`--diff`, `--all`, `--json`, `--compact`, `--ocr`) | works | the same lines and JSON; `--json` and `--compact` checked |
 | `find` | works | |
@@ -625,7 +626,8 @@ parts refuses with exit 3.
 | `xcresulttool` | needs a simulator | Apple's tool is a simulator's program: `test --result-bundle` works here, and a booted simulator reads the bundle |
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
 | `diagnose`, `monitor`, `icloud_sync` | works | `icloud_sync` answers the simulator's own error (BRCloudDocsErrorDomain 153). `monitor` starts and ends as on a simulator; no change was made while it ran |
-| `install_app_data`, `darwinup` | not yet | not tried |
+| `install_app_data` | works | the same package, the app's data container replaced |
+| `darwinup` | not yet | not tried |
 | `getenv`, `logverbose` | cannot | launchd_sim's environment, CoreSimulator's logging: refused (exit 3) |
 | `upgrade` | cannot | a retail device's system is the firmware its overlay lies on, and what it wrote is only valid over that firmware: refused (exit 3) with the way there is, a new device on another firmware (`device create --retail --model ...`) |
 | `io screenshot` | works | `io recordVideo` too |

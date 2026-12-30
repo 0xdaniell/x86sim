@@ -238,6 +238,11 @@ pub fn note_app_env(root: &Path, dev: &Path) -> Result<()> {
     Ok(())
 }
 
+/// libsimshim as the device has it, which ikernel inserts into every program that names no libraries of its own
+pub fn loader(dev: &Path) -> Option<String> {
+    at_root(dev, PARTS[1].1).is_file().then(|| PARTS[1].1.to_string())
+}
+
 /// A path in the device's root as the host reaches it: through the running device's root, or in its overlay's upper
 /// folder while it is off (what is written there is in the device at its next boot)
 pub fn at_root(dir: &Path, guest: &str) -> PathBuf {
