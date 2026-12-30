@@ -146,7 +146,7 @@ sources = ["host/xcrt/*.c"]
 
 [[group]]
 name = "simswt"
-build = "build/mac-build-arm64-shims.sh simswt (each X86SIM_PLATFORM)"
+build = "build/mac-build-arm64-shims.sh simswt (each X86SIM_PLATFORM); arm64-iphoneos: build/mac-build-simswt.sh on a Mac"
 binaries = ["host/simswt/arm64*/libsimswt.dylib"]
 sources = ["host/simswt/*.swift", "host/simswt/*.c", "host/simswt/*.swiftinterface", "host/simswt/build.sh"]
 

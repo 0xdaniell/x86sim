@@ -1215,8 +1215,8 @@ impl<'c> Runner<'c> {
             let products = self.staged.clone().unwrap_or(self.root.clone());
             let base_env = |env: &mut Env| {
                 env.insert("X86SIM_XCTEST_ATTACHMENTS".into(), dv(&records));
-                if self.staged.is_none() {
-                    env.insert("X86SIM_SWT_EVENTS".into(), dv(&swt_events)); // (libsimswt's: a simulator's)
+                if self.swt.is_some() {
+                    env.insert("X86SIM_SWT_EVENTS".into(), dv(&swt_events));
                     env.insert("X86SIM_SWT_ISSUES".into(), dv(&swt_issues));
                 }
                 env.extend(r.extra_env.iter().cloned());
@@ -2191,6 +2191,13 @@ impl<'c> Runner<'c> {
             self.pdev = crate::retail::guest::at_root(&self.dev, crate::retail::devimage::AT);
             anyhow::ensure!(self.exists_in_device(&format!("{}/usr/libexec/testmanagerd", crate::retail::devimage::AT)), "{} was started without Apple's developer image: restart it", self.phone);
             self.stage(&targets)?;
+            if std::env::var_os("X86SIM_XCTEST_NO_SWT").is_none() {
+                if let Some(from) = super::targets::simswt_device(&self.pdev.join("Library/Frameworks/Testing.framework/Testing")) {
+                    let to = self.work.join("libsimswt.dylib");
+                    std::fs::copy(&from, &to).with_context(|| to.display().to_string())?;
+                    self.swt = Some(to);
+                }
+            }
             return self.run_targets(targets);
         }
         let src = super::targets::find_platform(self.p.name, self.a.platform.as_deref())?;

@@ -367,6 +367,28 @@ pub(super) fn sha_files(files: &[PathBuf], extra: &[u8]) -> Option<String> {
     Some(crate::hex(&h.finalize())[..16].to_string())
 }
 
+/// Whether the prebuilt libsimswt in `pre` is of the sources with this hash and `testing` (a Testing.framework's program)
+/// exports every symbol it imports
+fn simswt_fits(pre: &Path, srchash: &str, testing: &Path) -> bool {
+    let need: Option<std::collections::HashSet<String>> = std::fs::read_to_string(pre.join("libsimswt.imports")).ok().map(|s| s.split_whitespace().map(String::from).collect());
+    std::fs::read_to_string(pre.join("libsimswt.src")).is_ok_and(|s| s.trim() == srchash)
+        && pre.join("libsimswt.dylib").is_file()
+        && matches!((need, macho_exports(testing)), (Some(need), Some(have)) if need.is_subset(&have))
+}
+
+fn simswt_sources() -> Vec<PathBuf> {
+    let mut srcs: Vec<PathBuf> = std::fs::read_dir(crate::aot::repo_root().join("host/simswt")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    srcs.sort();
+    srcs
+}
+
+/// A retail iPhone's or iPad's (built with Xcode: build/mac-build-simswt.sh), for the Testing.framework of its developer
+/// image; None: Swift Testing's results then come from the console
+pub fn simswt_device(testing: &Path) -> Option<PathBuf> {
+    let pre = crate::aot::repo_root().join("host/simswt/arm64-iphoneos");
+    simswt_fits(&pre, &sha_files(&simswt_sources(), b"")?, testing).then(|| pre.join("libsimswt.dylib"))
+}
+
 /// libsimswt.dylib for this platform and its Testing.framework (inserted into the test process: Swift Testing's events
 /// as JSON lines, which the console does not tell): the prebuilt one (host/simswt/arm64*/, a release's) when it was built
 /// from these sources and the platform's Testing exports every symbol it imports, else built here once (scratch).
@@ -374,17 +396,11 @@ pub(super) fn sha_files(files: &[PathBuf], extra: &[u8]) -> Option<String> {
 pub fn simswt(src: &Path, p: &Platform) -> Option<PathBuf> {
     let here = crate::aot::repo_root().join("host/simswt");
     let tface = src.join("Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftmodule").join(format!("{}.swiftinterface", p.triple));
-    let mut srcs: Vec<PathBuf> = std::fs::read_dir(&here).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-    srcs.sort();
+    let srcs = simswt_sources();
     let srchash = sha_files(&srcs, b"")?;
     let pre = here.join(if p.id == "ios" { "arm64".to_string() } else { format!("arm64-{}", p.id) });
-    let lib = pre.join("libsimswt.dylib");
-    let current = std::fs::read_to_string(pre.join("libsimswt.src")).is_ok_and(|s| s.trim() == srchash);
-    let need: Option<std::collections::HashSet<String>> = std::fs::read_to_string(pre.join("libsimswt.imports")).ok().map(|s| s.split_whitespace().map(String::from).collect());
-    if let (true, Some(need), Some(have)) = (current, need, macho_exports(&src.join("Developer/Library/Frameworks/Testing.framework/Testing"))) {
-        if lib.is_file() && need.is_subset(&have) {
-            return Some(lib);
-        }
+    if simswt_fits(&pre, &srchash, &src.join("Developer/Library/Frameworks/Testing.framework/Testing")) {
+        return Some(pre.join("libsimswt.dylib"));
     }
     let all: Vec<PathBuf> = srcs.into_iter().chain([tface]).collect();
     let h = sha_files(&all, p.id.as_bytes())?;
