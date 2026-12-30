@@ -31,10 +31,16 @@ sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_lo
 
 [[group]]
 name = "simfeatures"
-# haptics, NFC and ARKit in a retail device's third-party apps: the parts a simulator's libsimshim has in itself
+# haptics, NFC and ARKit in a retail device's third-party apps, which a simulator's libsimshim has in itself, and Face ID
 build = "build/mac-build-arm64-shims.sh simfeatures (X86SIM_PLATFORM=iphoneos)"
 binaries = ["host/simshim/arm64-iphoneos/libsimfeatures.dylib"]
-sources = ["host/simshim/compat/simshim_haptics.c", "host/simshim/compat/simshim_nfc.c", "host/simshim/compat/simshim_arkit.c", "host/simshim/compat/simshim_log.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h"]
+sources = ["host/simshim/compat/simshim_haptics.c", "host/simshim/compat/simshim_nfc.c", "host/simshim/compat/simshim_arkit.c", "host/simshim/compat/simshim_biometric.m", "host/simshim/compat/simshim_log.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h"]
+
+[[group]]
+name = "oslog"
+build = "build/mac-build-arm64-shims.sh oslog (X86SIM_PLATFORM=iphoneos)"
+binaries = ["host/oslog/arm64-iphoneos/log"]
+sources = ["host/oslog/log.m", "host/oslog/log.entitlements"]
 
 [[group]]
 name = "idroid-installd"
@@ -43,6 +49,13 @@ name = "idroid-installd"
 build = "build/mac-build-arm64-shims.sh idroid-installd (X86SIM_PLATFORM=iphoneos)"
 binaries = ["host/idroid/arm64-iphoneos/idroid-installd"]
 sources = ["external/idroid:guest/installer"]
+
+[[group]]
+name = "idroid-camera"
+# iDroid's capture provider for a retail device's cameras, from x86Sim's fork, as idroid-installd
+build = "build/mac-build-arm64-shims.sh idroid-camera (X86SIM_PLATFORM=iphoneos)"
+binaries = ["host/idroid/arm64-iphoneos/ISP.mediacapture"]
+sources = ["external/idroid:guest/camera"]
 
 [[group]]
 name = "simax"

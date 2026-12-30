@@ -434,6 +434,16 @@ pub fn run(dir: &Path) -> Result<i32> {
         eprintln!("retail: the firmware's shared cache: {e:#}");
     }
     let developer = super::devimage::layer().filter(|_| fw.driver == super::Driver::Phone);
+    // (into the firmware, before it is a layer of this boot; a log without its texts is no reason not to start)
+    if fw.driver == super::Driver::Phone {
+        if let Err(e) = super::uuidtext::ensure(&fw.root()) {
+            eprintln!("retail: the system log's texts: {e:#}");
+        }
+    }
+    let camera = fw.driver == super::Driver::Phone && super::camera::wanted(dir);
+    if !camera {
+        super::camera::remove(&p.upper);
+    }
     enter(&fw.root(), developer.as_deref(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
     // its first boot: a device identity of its own (ikernel makes one where there is none; the firmware's root has the
@@ -444,6 +454,21 @@ pub fn run(dir: &Path) -> Result<i32> {
             let _ = std::fs::remove_file(p.root.join(f));
         }
         std::fs::write(&reset, "new\n")?;
+    }
+    if camera {
+        let sock = crate::camera::socket(&inst.state_dir);
+        let _ = std::fs::create_dir_all(sock.parent().unwrap_or(Path::new("/")));
+        match super::camera::install(&p.root, &sock, &inst.state_dir) {
+            Ok(()) => {
+                let dir = dir.to_path_buf();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::services::simcam::run(&sock, &dir) {
+                        eprintln!("retail: the camera's frames: {e:#}");
+                    }
+                });
+            }
+            Err(e) => eprintln!("retail: the camera: {e:#}"),
+        }
     }
     if let Err(e) = install_guest(&p.root, fw.driver) {
         eprintln!("retail: the guest's daemons: {e:#}");
@@ -524,7 +549,11 @@ pub fn run(dir: &Path) -> Result<i32> {
     let mut env: Vec<&str> = Vec::new();
     if host.is_some() {
         // no GPU for cameracaptured (its video pipelines)
-        args.extend(["--gpu".into(), gpu_sock.display().to_string(), "--gpu-not".into(), "cameracaptured".into()]);
+        args.extend(["--gpu".into(), gpu_sock.display().to_string()]);
+        // (the virtual camera draws its preview with Metal; ikernel publishes no camera without)
+        if !camera {
+            args.extend(["--gpu-not".into(), "cameracaptured".into()]);
+        }
         env.extend(gpu_env(fw.driver));
         if let Some((gpu, probe)) = video {
             let started = probe.join().unwrap_or_else(|_| Err(anyhow::anyhow!("panicked"))).and_then(|mask| {

@@ -83,7 +83,8 @@ Nearly everything a simulator does works here, on the system your customers have
 - **Apps:** install an `.ipa` or `.app` that isn't encrypted, launch it, read its logs and crash reports.
 - **Settings:** dark mode, text size, language, status bar, location, permissions, push notifications.
 - **Debugging:** LLDB, network capture with mock answers, Web Inspector, memory warnings.
-- **Hardware:** motion, haptics, NFC tags, ARKit sessions and background tasks for your app.
+- **Hardware:** Face ID and Touch ID, shake, motion, haptics, NFC tags, ARKit sessions and background tasks for your app.
+- **Finding problems:** the CPU profiler and the whole system log.
 - **Testing:** XCTest and UI tests, accessibility audits, screen comparison, recorded flows.
 - **AI agents:** the screen as text, and every action on it.
 - **Copies:** clone, erase, saved states and pools.
@@ -101,7 +102,7 @@ erase them. Commands that work inside the device, like installing an app, are no
 - **The App Store and protected video.** They need keys that only Apple's hardware has. For the same reason the Weather
   widget stays empty.
 - **App commands, screen as text, network capture, Web Inspector and LLDB** work on the iPhone and iPad only.
-- **The CPU profiler, slow motion, Face ID, watch pairing and the virtual camera and Bluetooth**
+- **Slow motion, watch pairing and virtual Bluetooth**
   work on simulators only.
 - **Apple Vision Pro** firmware doesn't reach its home screen. Use the Vision Pro simulator.
 

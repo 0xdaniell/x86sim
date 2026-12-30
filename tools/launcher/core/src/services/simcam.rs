@@ -7,6 +7,9 @@
 //! request: `info`, or `stream` and then frames with the QR reader's results) is docs/protocols/CAMERA.md.
 //! `simcam.status` beside the socket (JSON, crate::camera::Status) says what streams and why a source failed. At most
 //! MAX_STREAMS streams run at once, so a guest cannot start any number of ffmpegs.
+//!
+//! A retail device's cameras are those of iOS's own cameracaptured, through iDroid's capture provider (external/idroid
+//! guest/camera; crate::retail::camera sets it up). It speaks iDroid's camera link to the same socket ([`retail`]).
 use crate::camera::{config_path, is_image, load, Config, Status, StreamStatus};
 use anyhow::{Context, Result};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -59,7 +62,13 @@ pub fn run(socket: &Path, dev: &Path) -> Result<()> {
 
 fn handle(srv: &Arc<Server>, s: UnixStream) -> Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let mut line = String::new();
+    let mut first = [0u8];
+    (&s).read_exact(&mut first)?;
+    if first[0] < b' ' {
+        s.set_read_timeout(None)?;
+        return retail(srv, s, first[0]);
+    }
+    let mut line = String::from(char::from(first[0]));
     BufReader::new(&s).read_line(&mut line)?;
     s.set_read_timeout(None)?;
     let w: Vec<&str> = line.split_whitespace().collect();
@@ -81,7 +90,7 @@ fn handle(srv: &Arc<Server>, s: UnixStream) -> Result<()> {
             }
             // (a guest gone already: its stream ends at the first frame, which frees the place)
             let _ = reply(&s, &format!("ok {w} {h} {fcc} {fps}"));
-            stream(srv, s, Shape { w, h, fmt: fcc.to_string(), fps, rot, mirror }, cfg, id)
+            stream(srv, Shape { w, h, fmt: fcc.to_string(), fps, rot, mirror }, &cfg.describe(), id, simulator_frames(s))
         }
         _ => reply(&s, "err unknown request"),
     }
@@ -136,8 +145,11 @@ struct Shared {
     child: Mutex<Option<Child>>,
 }
 
-fn stream(srv: &Arc<Server>, s: UnixStream, shape: Shape, cfg: Config, id: u64) -> Result<()> {
-    info!(id, w = shape.w, h = shape.h, fmt = %shape.fmt, fps = shape.fps, rot = shape.rot, mirror = shape.mirror, "stream from {}", cfg.describe());
+/// A frame as it goes to the guest: its number, its bytes, the QR reader's result when it changed. An error ends the stream
+type Frame<'a> = (u64, &'a [u8], Option<&'a [u8]>);
+
+fn stream(srv: &Arc<Server>, shape: Shape, source: &str, id: u64, write: impl FnMut(Frame) -> std::io::Result<()>) -> Result<()> {
+    info!(id, w = shape.w, h = shape.h, fmt = %shape.fmt, fps = shape.fps, rot = shape.rot, mirror = shape.mirror, "stream from {source}");
     let sh = Arc::new(Shared { slot: Mutex::new(Slot::default()), cv: Condvar::new(), stop: AtomicBool::new(false), child: Mutex::new(None) });
     let prod = {
         let (sh, srv, shape) = (sh.clone(), srv.clone(), shape.clone());
@@ -147,7 +159,7 @@ fn stream(srv: &Arc<Server>, s: UnixStream, shape: Shape, cfg: Config, id: u64) 
         let (sh, srv, shape) = (sh.clone(), srv.clone(), shape.clone());
         std::thread::spawn(move || read_codes(&srv, &sh, &shape))
     };
-    let r = send(srv, &sh, s, id);
+    let r = send(srv, &sh, id, write);
     sh.stop.store(true, Ordering::Relaxed);
     if let Some(c) = sh.child.lock().unwrap().as_mut() {
         let _ = c.kill();
@@ -166,7 +178,69 @@ fn stream(srv: &Arc<Server>, s: UnixStream, shape: Shape, cfg: Config, id: u64) 
     r
 }
 
-fn send(srv: &Server, sh: &Shared, mut s: UnixStream, id: u64) -> Result<()> {
+/// The frames as libsimcam reads them (docs/protocols/CAMERA.md)
+fn simulator_frames(mut s: UnixStream) -> impl FnMut(Frame) -> std::io::Result<()> {
+    move |(seq, frame, meta)| {
+        let ml = meta.map_or(0, <[u8]>::len);
+        let mut hdr = Vec::with_capacity(24 + ml);
+        hdr.extend_from_slice(b"x86F");
+        hdr.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(ml as u32).to_le_bytes());
+        hdr.extend_from_slice(&0u32.to_le_bytes());
+        hdr.extend_from_slice(&seq.to_le_bytes());
+        hdr.extend_from_slice(meta.unwrap_or_default());
+        s.write_all(&hdr)?;
+        s.write_all(frame)
+    }
+}
+
+/// iDroid's camera link. `mode` is what ikernel sends when cameracaptured opens a lens: 5 back, 7 front (there is no ultra
+/// wide, 6), or 10 for the zoom a lens has of its own (1.0: none). Others (a hardware video encoder) are not served, and
+/// iOS uses its own. A lens is answered with the sizes of its preview and its still frames, then each frame comes as its
+/// kind (0 preview, 1 still), its time in ns and its NV12 bytes. The guest asks for a still with one byte (1, or 3 and 4 for
+/// the flash), and says its frame rate with 6 and two more.
+fn retail(srv: &Arc<Server>, mut s: UnixStream, mode: u8) -> Result<()> {
+    if mode == 10 {
+        return Ok(s.write_all(&1f32.to_le_bytes())?);
+    }
+    if mode != 5 && mode != 7 {
+        return Ok(());
+    }
+    let (w, h) = crate::retail::camera::SIZE;
+    let id = srv.next.fetch_add(1, Ordering::Relaxed);
+    let source = load(&srv.dev).map_or("nothing".into(), |c| c.describe());
+    let st = StreamStatus { id, width: w, height: h, format: "420f".into(), fps: 30, facing: if mode == 7 { "front" } else { "back" }.into(), source: source.clone(), started: crate::now(), ..Default::default() };
+    if srv.update(|x| x.streams.len() >= MAX_STREAMS || { x.streams.push(st); false }) {
+        return Ok(());
+    }
+    let sizes: Vec<u8> = [w, h, w, h].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let _ = s.write_all(&sizes);
+    let stills = Arc::new(AtomicU64::new(0));
+    let (mut commands, asked) = (s.try_clone()?, stills.clone());
+    std::thread::spawn(move || {
+        let mut c = [0u8];
+        while commands.read_exact(&mut c).is_ok() {
+            match c[0] {
+                1 | 3 | 4 => drop(asked.fetch_add(1, Ordering::Relaxed)),
+                6 if commands.read_exact(&mut [0u8; 2]).is_err() => return,
+                _ => {}
+            }
+        }
+    });
+    let t0 = Instant::now();
+    stream(srv, Shape { w, h, fmt: "420f".into(), fps: 30, rot: 0, mirror: false }, &source, id, move |(_, frame, _)| {
+        let time = (t0.elapsed().as_nanos() as u64 + 1).to_le_bytes();
+        let shots = stills.swap(0, Ordering::Relaxed);
+        for kind in std::iter::once(0u8).chain((0..shots).map(|_| 1)) {
+            s.write_all(&[kind])?;
+            s.write_all(&time)?;
+            s.write_all(frame)?;
+        }
+        Ok(())
+    })
+}
+
+fn send(srv: &Server, sh: &Shared, id: u64, mut write: impl FnMut(Frame) -> std::io::Result<()>) -> Result<()> {
     let (mut last, mut last_meta, mut frames) = (0u64, 0u64, 0u64);
     let mut noted = Instant::now();
     loop {
@@ -187,17 +261,7 @@ fn send(srv: &Server, sh: &Shared, mut s: UnixStream, id: u64) -> Result<()> {
             last_meta = *n;
             j.as_bytes()
         });
-        let ml = m.map_or(0, |m| m.len());
-        let mut hdr = Vec::with_capacity(24 + ml);
-        hdr.extend_from_slice(b"x86F");
-        hdr.extend_from_slice(&(frame.len() as u32).to_le_bytes());
-        hdr.extend_from_slice(&(ml as u32).to_le_bytes());
-        hdr.extend_from_slice(&0u32.to_le_bytes());
-        hdr.extend_from_slice(&seq.to_le_bytes());
-        if let Some(m) = m {
-            hdr.extend_from_slice(m);
-        }
-        if s.write_all(&hdr).and_then(|_| s.write_all(&frame)).is_err() {
+        if write((seq, &frame, m)).is_err() {
             return Ok(());
         }
         frames += 1;

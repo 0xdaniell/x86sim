@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub const CACHE_NAME: &str = "dyld_sim_shared_cache_arm64";
 /// a real device's (a retail firmware's: dev setup sdks --firmware)
 pub const DEVICE_CACHE_NAME: &str = "dyld_shared_cache_arm64e";
+/// where the caches of every arm64e device start
+pub const DEVICE_BASE: u64 = 0x1_8000_0000;
 
 struct Mapping {
     addr: u64,
@@ -52,7 +54,12 @@ impl Cache {
         runtime_root.join("System/Library/Caches/com.apple.dyld")
     }
 
+    /// A simulator runtime's cache, or a retail firmware's
     pub fn open(runtime_root: &Path) -> Result<Cache> {
+        let device = Self::cache_dir(&runtime_root.join("System/Cryptexes/OS"));
+        if device.join(DEVICE_CACHE_NAME).exists() {
+            return Self::open_named(&device, DEVICE_CACHE_NAME);
+        }
         Self::open_dir(&Self::cache_dir(runtime_root))
     }
 

@@ -77,8 +77,7 @@ impl Cap {
             Cap::WebInspector if built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
             Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
-            Cap::Switches | Cap::Features | Cap::Simulate => None,
-            Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
+            Cap::Switches | Cap::Features | Cap::Simulate | Cap::Log => None,
             Cap::Debug => None,
             Cap::Tests if crate::retail::devimage::layer().is_some() => None,
             Cap::Tests => Some("XCTest needs Apple's developer image, which x86Sim takes from your Xcode (x86sim account download-xcode, or x86sim ctl xip applesim Xcode.xip)"),
@@ -90,15 +89,11 @@ impl Cap {
 /// Why a retail device cannot do this command or MCP tool of a group it has: None when it can
 fn retail_lacks_command(c: &str) -> Option<&'static str> {
     match c {
-        "shake" | "sim_shake" => Some("a real iOS finds a shake in the accelerometer's samples, which it does not ask the panel link for here (the simulator's UIKit takes a notification of its own)"),
-        "biometric" | "sim_biometric" => Some("Face ID and Touch ID are the Secure Enclave's; the simulator's are SimulatorHID's, which a retail device has not"),
-        "gamepad" | "sim_gamepad" => Some("the panel link's game controller (IDGD/IDGP) is not wired up yet"),
         "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
-        "camera" | "bluetooth" => Some("a real iOS has these from its own daemons, which nothing here feeds yet"),
+        "bluetooth" => Some("a real iOS runs bluetoothd itself, which nothing here feeds yet"),
         "xcresulttool" => Some("Apple's xcresulttool is a simulator's program: a booted simulator reads a retail device's result bundles too"),
-        "profile" => Some("the sampler works through libarm64jit, not ikernel"),
         _ => None,
     }
 }
@@ -109,7 +104,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     match cap {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
-        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Features | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Features | Cap::Log | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
         Cap::Switches if !crate::retail::guest::serves(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
         // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
         Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
@@ -212,10 +207,10 @@ mod tests {
     /// A retail device has the simulate group, but refuses its commands the panel link cannot do yet, CLI and MCP alike
     #[test]
     fn a_retail_device_refuses_some_of_the_simulate_group() {
-        for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "sim_orientation", "sim_keyboard", "sim_memory_warning"] {
+        for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "shake", "biometric", "gamepad", "sim_orientation", "sim_keyboard", "sim_memory_warning", "sim_shake", "sim_biometric"] {
             assert_eq!(retail_lacks_command(c), None, "{c}");
         }
-        for c in ["getenv", "logverbose", "shake", "biometric", "sim_shake", "sim_biometric"] {
+        for c in ["getenv", "logverbose", "standby", "trackpad"] {
             assert!(retail_lacks_command(c).is_some(), "{c}");
         }
     }
@@ -225,10 +220,9 @@ mod tests {
         let t = crate::dev::testutil::tmp("caps-retail-mac");
         std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
         let mac = crate::instance::load(&t);
-        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Switches] {
+        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Switches, Cap::Log] {
             assert!(lacks(&mac, c).is_some_and(|why| why.contains("iPhone")), "{c:?}");
         }
-        assert_eq!(lacks(&mac, Cap::Log), Cap::Log.retail_lacks());
         assert!(lacks(&mac, Cap::Simulate).is_some());
         std::fs::remove_dir_all(t).unwrap();
     }

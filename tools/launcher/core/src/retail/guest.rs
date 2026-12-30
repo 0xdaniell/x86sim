@@ -31,7 +31,7 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
 /// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 7] = [
+const PARTS: [(&str, &str); 8] = [
     ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
@@ -39,7 +39,11 @@ const PARTS: [(&str, &str); 7] = [
     ("host/simmotion/arm64-iphoneos/libsimmotion.dylib", "/usr/lib/x86sim/libsimmotion.dylib"),
     ("host/simbg/arm64-iphoneos/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
     ("host/simshim/arm64-iphoneos/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
+    ("host/oslog/arm64-iphoneos/log", LOG),
 ];
+
+/// The system log's reader (crate::simctl, `x86sim log`)
+pub const LOG: &str = "/usr/bin/log";
 
 /// The parts libsimshim loads into third-party apps for a device feature: the feature, its part, and the environment that
 /// names the part and what it works with (~: [`HOME`]), as crate::mksimdevice's for a simulator
@@ -150,8 +154,14 @@ pub fn ikernel_args(root: &Path, dev: &Path, driver: super::Driver) -> Vec<Strin
 /// The environment of the parts whose device feature is on
 fn app_env(root: &Path, dev: &Path) -> std::collections::BTreeMap<&'static str, String> {
     let on = crate::features::load(dev);
+    let mut env = std::collections::BTreeMap::new();
+    let (features, face) = (PARTS[6].1, "X86SIM_FEATURES_DYLIB"); // (its Face ID has no switch, as a simulator's)
+    if at(root, features).is_file() {
+        env.insert(face, features.to_string());
+    }
     let here = APP_PARTS.iter().filter(|p| on.enabled(p.0) && at(root, PARTS[p.1].1).is_file());
-    here.flat_map(|(_, part, lib, var, value)| [(*lib, PARTS[*part].1.to_string()), (*var, value.replace('~', HOME))]).collect()
+    env.extend(here.flat_map(|(_, part, lib, var, value)| [(*lib, PARTS[*part].1.to_string()), (*var, value.replace('~', HOME))]));
+    env
 }
 
 /// Notes them in the device's sim.env, as a simulator's boot does: what the commands ask whether this boot has a part

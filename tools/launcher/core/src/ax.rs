@@ -3016,6 +3016,8 @@ pub fn wait_for(inst: &Instance, target: &str, gone: bool, timeout: Duration) ->
 
 /// The view service that draws LocalAuthentication's prompt (the "Face ID" / "Touch ID" HUD)
 const LA_UI: &str = "com.apple.LocalAuthenticationUIService";
+/// Its stand-in in a retail device's apps, by identifier (host/simshim/compat/simshim_biometric.m)
+const LA_UI_RETAIL: &str = "x86sim.biometric";
 
 /// Face ID / Touch ID / Optic ID as Apple's simulator's Features menu: enroll, unenroll, match, nomatch (kind face,
 /// touch, optic, or "": the device's). A match / nomatch is a notification only an evaluation in progress hears, so
@@ -3027,7 +3029,7 @@ pub fn biometric(inst: &Instance, action: &str, kind: &str, wait_s: f64) -> Resu
     let mut h = Hid::new(&inst.sock);
     h.connect().with_context(|| format!("cannot connect to {} (is the device running?)", inst.sock.display()))?;
     let wait = Duration::try_from_secs_f64(wait_s).unwrap_or_default();
-    let up = (action.ends_with("match") && !wait.is_zero()).then(|| wait_screen(inst, wait, |s| s.elements.iter().any(|e| e.app == LA_UI)));
+    let up = (action.ends_with("match") && !wait.is_zero()).then(|| wait_screen(inst, wait, |s| s.elements.iter().any(|e| e.app == LA_UI || e.id.as_deref() == Some(LA_UI_RETAIL))));
     h.biometric(action, kind);
     Ok(up)
 }

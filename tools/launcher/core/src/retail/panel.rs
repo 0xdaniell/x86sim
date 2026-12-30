@@ -35,6 +35,8 @@ const TRACKPAD: u32 = magic(b"IDTP");
 const BUTTON: u32 = magic(b"IDKY");
 const KEYBOARD: u32 = magic(b"IDKB");
 const KEY: u32 = magic(b"IDKK");
+const GAMEPAD: u32 = magic(b"IDGD");
+const GAMEPAD_STATE: u32 = magic(b"IDGP");
 const WHEEL: u32 = magic(b"IDCR");
 const POINTER: u32 = magic(b"IDPT");
 const SENSOR: u32 = magic(b"IDSN");
@@ -131,6 +133,9 @@ pub struct Link {
     /// a Mac: its screen in points
     mouse: Option<(f32, f32)>,
     pointer: Arc<Mutex<Pointer>>,
+    /// the game controller's values once a command attached it, in the order of host/indigohid's ([`PAD`]) and its sticks:
+    /// left x y, right x y
+    pad: Arc<Mutex<Option<[f32; 16]>>>,
     /// the input socket's client this clone is for (1..)
     client: u64,
     pub frames: Arc<AtomicU64>,
@@ -486,6 +491,78 @@ fn mouse_button(name: Option<&str>) -> Result<u32, String> {
     })
 }
 
+/// A darwin notification in the device, posted by host/openurl
+fn notify(link: &Link, name: &str, state: Option<u64>) -> Result<(), String> {
+    // (kb_state is <device>/data/hwkeyboard; openurl's requests are in the device's own data)
+    let data = crate::devlife::data(link.kb_state.ancestors().nth(2).unwrap_or(Path::new("")));
+    let mut q = serde_json::json!({"name": name});
+    if let Some(s) = state {
+        q["state"] = s.into();
+    }
+    match crate::openurl::request(&data, "notify", &q, Duration::from_secs(10)) {
+        Ok(Some(r)) if r["ok"] == true => Ok(()),
+        Ok(r) => Err(format!("{name}: {}", r.as_ref().and_then(|r| r["error"].as_str()).unwrap_or("no answer"))),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}
+
+/// The controller's buttons as `x86sim gamepad` names them, each with its bit in the link's record (the triggers: axes)
+const PAD: [(&str, u32); 12] =
+    [("up", 12), ("down", 13), ("left", 14), ("right", 15), ("a", 0), ("b", 1), ("x", 2), ("y", 3), ("l1", 4), ("r1", 5), ("l2", 32), ("r2", 32)];
+
+/// A game controller, attached at its first command as the simulator's is (host/indigohid): press B | B down|up |
+/// stick left|right X Y | state V...
+fn gamepad_command(link: &Link, w: &[&str]) -> Result<(), String> {
+    let usage = || "gamepad: press BUTTON | BUTTON down|up | stick left|right X Y | state 16 VALUES".to_string();
+    let index = |n: &str| PAD.iter().position(|p| p.0.eq_ignore_ascii_case(n)).ok_or_else(|| format!("gamepad: no button {n}"));
+    let value = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(-1.0, 1.0)).ok_or_else(usage);
+    let mut g = link.pad.lock().unwrap();
+    let mut pad = g.unwrap_or_default();
+    let mut released = None;
+    match w {
+        ["stick", side @ ("left" | "right"), x, y] => {
+            let i = if *side == "left" { 12 } else { 14 };
+            (pad[i], pad[i + 1]) = (value(x)?, value(y)?);
+        }
+        ["state", v @ ..] if v.len() == pad.len() => {
+            for (p, v) in pad.iter_mut().zip(v) {
+                *p = value(v)?;
+            }
+        }
+        ["press", b] => {
+            pad[index(b)?] = 1.0;
+            released = Some(index(b)?);
+        }
+        [b, d @ ("down" | "up")] => pad[index(b)?] = f32::from(*d == "down"),
+        _ => return Err(usage()),
+    }
+    if g.is_none() {
+        // (an Xbox Wireless Controller, which every iOS knows; flag 1: present)
+        let mut rec = vec![0u8; 188];
+        for (i, v) in [GAMEPAD, 0, 0x045e, 0x0b13, 1].into_iter().enumerate() {
+            rec[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (at, s) in [(20, "78365349-4d00-4000-8000-000000000001"), (60, "x86Sim Controller")] {
+            rec[at..at + s.len()].copy_from_slice(s.as_bytes());
+        }
+        link.send(&rec);
+        // (an app hears of it first, then of its buttons)
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    let state = |pad: &[f32; 16]| {
+        let buttons = PAD.iter().zip(pad).filter(|(b, v)| b.1 < 32 && **v > 0.0).fold(0u32, |m, (b, _)| m | 1 << b.1);
+        link.words(&[GAMEPAD_STATE, buttons, pad[12].to_bits(), pad[13].to_bits(), pad[14].to_bits(), pad[15].to_bits(), pad[10].to_bits(), pad[11].to_bits()]);
+    };
+    state(&pad);
+    if let Some(i) = released {
+        std::thread::sleep(Duration::from_millis(100));
+        pad[i] = 0.0;
+        state(&pad);
+    }
+    *g = Some(pad);
+    Ok(())
+}
+
 /// A Mac's "pointer ..." and "wheel ..." (docs/protocols/SIMHID.md), on a screen of `points`
 fn mouse_command(link: &Link, points: (f32, f32), line: &str) -> Result<(), String> {
     let w: Vec<&str> = line.split_whitespace().collect();
@@ -618,7 +695,25 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
                 }
             }
         }
-        // the rest of simhid's (shake, biometric, gamepad, hinge, ...): not on this link yet (caps.rs refuses those commands)
+        // the notifications host/indigohid posts in a simulator (docs/protocols/SIMHID.md): simax makes a shake of the first,
+        // libsimfeatures (host/simshim/compat/simshim_biometric.m) is an app's Face ID or Touch ID
+        "shake" => notify(link, "com.apple.UIKit.SimulatorShake", None)?,
+        "biometric" => {
+            let (action, kind) = (w.next().unwrap_or(""), w.next());
+            let sensors: &[&str] = match kind {
+                None => &["pearl", "fingerTouch"],
+                Some("face") => &["pearl"],
+                Some("touch") => &["fingerTouch"],
+                Some(k) => return Err(format!("biometric: an iPhone or iPad has no {k}")),
+            };
+            match action {
+                "enroll" | "unenroll" => notify(link, "com.apple.BiometricKit.enrollmentChanged", Some(u64::from(action == "enroll")))?,
+                "match" | "nomatch" => sensors.iter().try_for_each(|s| notify(link, &format!("com.apple.BiometricKit_Sim.{s}.{action}"), None))?,
+                _ => return Err("biometric: enroll|unenroll|match|nomatch [face|touch]".into()),
+            }
+        }
+        "gamepad" => gamepad_command(link, &w.collect::<Vec<_>>())?,
+        // the rest of simhid's (hinge, gestures, ...): not on this link (caps.rs refuses those commands)
         "" => {}
         c => return Err(format!("{c}: not supported on a retail device")),
     }
@@ -655,6 +750,7 @@ pub fn serve_input(sock: PathBuf, link: Link, alive: Arc<AtomicBool>, touched: O
                             let _ = std::fs::write(t, b"");
                         }
                         if let Err(e) = command(&link, line.trim()) {
+                            eprintln!("retail: input: {e}");
                             if let Some(o) = out.as_mut() {
                                 let _ = writeln!(o, "error {e}");
                             }
@@ -709,7 +805,7 @@ mod tests {
         command(&link, "touch down 0.25 0.5 bottom").unwrap();
         command(&link, "button side down").unwrap();
         assert!(command(&link, "button action down").is_err());
-        assert!(command(&link, "biometric match").is_err());
+        assert!(command(&link, "gamepad press z").is_err() && command(&link, "biometric match optic").is_err());
         let mut buf = [0u8; 40];
         b.read_exact(&mut buf).unwrap();
         let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
@@ -723,6 +819,13 @@ mod tests {
         assert_eq!(&kb[..4], b"IDKB");
         assert_eq!(&kb[188..192], b"IDKK");
         assert_eq!(u32::from_le_bytes(kb[200..204].try_into().unwrap()), 4);
+        // the controller attaches at its first command, then its state: A held, the left stick up
+        command(&link, "gamepad a down").unwrap();
+        command(&link, "gamepad stick left 0 1").unwrap();
+        let mut pad = [0u8; 188 + 32 + 32];
+        b.read_exact(&mut pad).unwrap();
+        assert_eq!((&pad[..4], &pad[188..192], pad[192]), (&b"IDGD"[..], &b"IDGP"[..], 1));
+        assert_eq!((pad[224], f32::from_le_bytes(pad[232..236].try_into().unwrap())), (1, 1.0));
         // a TV's: the remote's, no keyboard
         let tv = Link { builtin: true, ..link };
         command(&tv, "key down 0x4f").unwrap();

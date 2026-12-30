@@ -384,8 +384,17 @@ static NSDictionary* dispatchRequest(NSDictionary* q) {
 	else if ([c isEqual:@"spawn"]) r = spawnProgram(q);
 	else if ([c isEqual:@"bridge"]) r = bridgeCall(q);
 	else if ([c isEqual:@"canopen"]) r = ownCanOpen(q[@"bundle"], [q[@"wait"] doubleValue]);
-	else if ([c isEqual:@"notify"]) {   // x86Sim: {name}: a darwin notification (real iOS has no notifyutil)
-		uint32_t st = notify_post([q[@"name"] description].UTF8String ?: "");
+	else if ([c isEqual:@"notify"]) {   // x86Sim: {name, state?}: a darwin notification (real iOS has no notifyutil)
+		NSString* name = [q[@"name"] description] ?: @"";
+		uint32_t st = 0;
+		if (q[@"state"]) {
+			static NSMutableDictionary* held;   // (a state goes with the last token of its name)
+			held = held ?: [NSMutableDictionary dictionary];
+			int t = [held[name] intValue];
+			if (!held[name] && !(st = notify_register_check(name.UTF8String, &t))) held[name] = @(t);
+			st = st ?: notify_set_state(t, [q[@"state"] unsignedLongLongValue]);
+		}
+		st = st ?: notify_post(name.UTF8String);
 		r = st ? @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"notify_post: %u", st] } : @{ @"ok": @YES };
 	}
 	else if ([c isEqual:@"kill"]) {   // x86Sim: {pid, signal}: a test process past its time allowance (x86sim test)

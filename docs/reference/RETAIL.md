@@ -8,11 +8,10 @@ launcher, the hub and the CLI list, start, stop, show and delete it as they do a
 through the same frame ring and input socket.
 
 **It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
-simulator device, and some simulator features — virtual hardware features (camera, motion, Bluetooth, NFC,
-ARKit, haptics, background tasks), CPU profiling, slowed clock, watch pairing, biometrics and shake — are not here
+simulator device, and some simulator features — virtual Bluetooth, slowed clock and watch pairing — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
-accessibility/agent tools, settings, network capture, Web Inspector and LLDB debugging (plus erase, clone, saved
-states and pools); retail Mac, Apple Watch, Apple TV and HomeView do not have those guest parts yet ([Parity](#parity)).
+accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
+log and virtual hardware (plus erase, clone, saved states and pools); retail Mac, Apple Watch, Apple TV and HomeView do not have those guest parts yet ([Parity](#parity)).
 Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
@@ -584,10 +583,11 @@ with exit 3.
 | `app BUNDLEID` | works | |
 | `crown` | works | a retail Watch: sends what the hub's crown control sends, which is where it was tried |
 | `rotate`, `orientation`, `appswitcher` | works | as on a simulator, the same answers: `orientation` prints the device orientation, `rotate left|right` turns it from the current one by the simulator's tables, through the panel link's orientation sensor (the phone held that way; a simulator's goes through BackBoardServices); `appswitcher` is the home button pressed twice. The hub's Rotate button and its Simulate panel are there too |
-| `shake` | not yet | a real iOS finds a shake in the accelerometer's samples; it did not ask the panel link for them here (accelerometer samples sent anyway went unseen), and the simulator's UIKit takes a notification of its own, which a real iOS has not |
+| `shake` | works | the app on screen gets a shaken accelerometer's samples, in which UIKit finds the shake itself (host/simax) |
 | `memwarn` | works | as on a simulator (`x86sim memwarn`, MCP `sim_memory_warning`, hub Simulate panel): the panel link sends `IDMW` to ikernel, which broadcasts `EVFILT_MEMORYSTATUS` (`NOTE_MEMORYSTATUS_PRESSURE_WARN`) to every watching process |
-| `biometric` | not yet | Face ID and Touch ID go through the Secure Enclave; a simulator's are SimulatorHID's, which a retail device has not |
-| `gamepad`, `standby`, `gesture`, `trackpad` | not yet | the panel link's game controller (IDGD/IDGP) is not wired up yet; the rest are not on the link |
+| `biometric` | works in your apps | `LAContext` in third-party apps, with a prompt of x86Sim's own (simshim_biometric.m): there is no Secure Enclave. Not covered: keychain items behind Face ID, `evaluateAccessControl`, the question at an app's first use, Apple's own apps |
+| `gamepad` | works | as on a simulator; an Xbox Wireless Controller to apps, attached at the first command (which waits 1.5 s: iOS tells apps of it first) |
+| `standby`, `gesture`, `trackpad` | not yet | not on iDroid's panel link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
@@ -600,15 +600,16 @@ with exit 3.
 | `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` (`set`, `start` a route, `run` a scenario, `clear`) is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
 | `motion` | works | as on a simulator: accelerometer, gyro, magnetometer and device motion in third-party apps (host/simmotion, loaded by libsimshim) |
 | `bgtask` | works | as on a simulator: an app's BGTaskScheduler tasks, run now or expired (host/simbg; openurl wakes the app, as real iOS has no `notifyutil`) |
-| `camera` | not yet | a simulator's replaces parts of CMCapture that only the simulator has; a real iOS's cameras are cameracaptured's |
+| `camera` | works | the same pictures, but iOS's own cameracaptured takes them, through iDroid's capture provider: Apple's Camera app and every other app has them, not third-party apps alone. A back and a front lens from the device's next start; `off` leaves them there, black, until the feature is off too (`features set camera off`) |
 | `haptics`, `nfc`, `arkit` | works | as on a simulator: what an app plays in `haptics log`, tags held up with `nfc tap`, ARKit world tracking whose camera turns with `motion` (simshim_haptics.c, simshim_nfc.c and simshim_arkit.c, in libsimfeatures, which `X86SIM_FEATURES_DYLIB` names to the loader in an app) |
 | `bluetooth` | not yet | a simulator's stands in for bluetoothd's service; a real iOS runs bluetoothd itself |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
-| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device composes a program's own messages since ikernel answers `p_uuid` (iDroid#9), but not those from the shared cache's images, two thirds of them (`<compose failure [shared UUID]>`): its format strings, `/private/var/db/uuidtext/dsc/<UUID>`, are never made; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
+| `log show` | works | logd's store, read by a program of x86Sim's (host/oslog), as the firmware has no `log` |
+| `log stream` | works | the same store read twice a second ("A program's logs") |
 | `pidof` | works | |
 | `debug` | works | LLDB and `lldb-dap` (`x86sim debug`, MCP `debug_*`) connect to ikernel's Darwin `gdb-remote` stub (`kernel/gdbstub.cpp`), launched with `X86SIM_A64_DEBUG=wait` or attached at run time via hostlink `'IDDB'` |
-| `profile` | not yet | the sampler works through libarm64jit, not ikernel |
+| `profile` | works | ikernel takes the samples (its kernel/prof.cpp); Apple's libraries show their exported functions and Objective-C methods, other functions as an offset: a device's cache has no local symbols |
 | `audio` | works | |
 | `gpu` | works | ("GPU"); in this survey's lab it failed for want of a linux/mtlvk build |
 | `translator` | cannot | its settings are libarm64jit's; a retail device runs dynarmic under ikernel (`X86SIM_RETAIL_ARGS`) |
@@ -652,18 +653,12 @@ environment variable; its writes to fd 1 and 2 are copied all the same. launchd'
 `volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
 launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
 
-What `log stream` / `log show` need, as found with a LoggingSupport client in the device (OSLogEventStore /
-OSLogEventLiveStream, the classes Apple's `log` uses; entitlements com.apple.private.logging.diagnostic and .stream):
-logd stores every process's messages with the sender's process image, which it takes from `proc_pidinfo`'s `p_uuid`
-(flavors `PROC_PIDUNIQIDENTIFIERINFO` 17 and `PROC_PIDT_BSDINFOWITHUNIQID` 18: the main executable's LC_UUID, which
-ikernel answers since iDroid#9; before, zeros, and no message composed, nor had a process name). A program's own
-messages compose now, with their process names (one minute of `show`: 21430 such lines, an app's every message).
-Still missing are the shared cache's format strings, `/private/var/db/uuidtext/dsc/<cache UUID>`: two thirds of the
-lines read `<compose failure [shared UUID]>`. logd writes the uuidtext of a program's own image (the folders 00 to FF)
-but no `dsc/`, on the firmware nor in the device; logd and logd_helper walk the installed caches for it
-(`_dyld_for_each_installed_shared_cache`, `_dyld_shared_cache_for_each_file`), and why that makes nothing under
-ikernel is not found yet. A live stream brings up diagnosticd, which passes on nothing in 10 s while an app logs
-every 2 s.
+`x86sim log show` and `log stream` read logd's store, with every program's messages, through /usr/bin/log of x86Sim's
+(host/oslog, a client of LoggingSupport as Apple's is). The texts of the system libraries' messages are in
+`/private/var/db/uuidtext/dsc/<cache UUID>`, which logd makes of the shared cache on a real device and does not make under
+ikernel; without it two thirds of the lines read `<compose failure [shared UUID]>`. The first boot of a firmware makes it
+(core `retail/uuidtext.rs`, a second; 194 MB beside the firmware, one for all its devices). A live stream from diagnosticd
+passes on nothing under ikernel, so `log stream` reads the store twice a second.
 
 ## A Mac in use
 
