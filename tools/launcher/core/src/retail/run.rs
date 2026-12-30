@@ -566,9 +566,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
         // the image of what every process ran, not the trainer alone (ikernel's union image, made anew on a boot that finds
         // enough new code). An iPhone starts with a third less CPU and 0.7 GB less memory, a Watch with half and
-        // 1 GB. An Apple TV and a Vision Pro stop before their home screen: not measured
-        let measured = fw.driver != super::Driver::Vision && !fw.model_id.starts_with("AppleTV");
-        if measured && std::env::var_os("IDROID_JIT_UNION").is_none() {
+        // 1 GB. A Vision Pro stops before its home screen: not measured
+        if fw.driver != super::Driver::Vision && std::env::var_os("IDROID_JIT_UNION").is_none() {
             std::env::set_var("IDROID_JIT_UNION", "1");
         }
         if let Err(e) = huge_code(dir) {

@@ -722,5 +722,8 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 - **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1. A Vision Pro boots as far as RealityKit's
   render server, then waits for headset hardware (cvcalibrationd for the IPD motor and its factory calibration,
   realitycamerad for the cameras), so it is not offered.
-- **The guest's own programs** (Metal driver, daemons, sound driver) are iDroid's v0.12.0 release builds while ikernel and
-  fwprep follow iDroid's main branch; a new iDroid release with other guest parts is a new pin in build/retail.sh.
+- **The guest's own programs** are iDroid's release builds while ikernel and fwprep follow iDroid's main branch: two pins
+  in build/retail.sh. The Metal drivers are v0.14.1's, and move with the reims-vgpu commit of iDroid's
+  `gpu/sources.lock`: gpu-host tells a driver only of the calls of its own version. (With v0.12.0's drivers no process
+  could share a Metal event with another, and an Apple TV stayed at its logo.) The daemons and the sound driver are
+  v0.12.0's: later releases have one daemon for all, with a package manager's parts.
