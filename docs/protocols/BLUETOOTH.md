@@ -18,6 +18,14 @@ The job runs only on a device with the `bluetooth` feature (off by default; `x86
 from the next start). Without it the service does not exist and every `CBManager` is `.unsupported`, as in Apple's
 simulators. With it the job runs from the boot on: rapportd, sharingd and locationd connect to it at boot (34 MB RSS).
 
+On a retail iPhone or iPad iOS's own bluetoothd has that service. The job has one of its own there, `com.x86sim.bluetoothsim`
+(`X86SIM_BT_SERVICE`, which both sides get),
+and x86Sim's part in third-party apps (`host/simshim/compat/simshim_bluetooth.m`) gives CoreBluetooth's
+`-[CBXpcConnection connect]` a connection to it before the first message. It answers CheckIn with
+`kCBMsgArgRequiresTCC: true`: an app whose access is undecided sends CheckAppTCC 8, for which bluetoothd would ask the
+person. Here the app asks iOS itself and gives itself the answer, AppTCCCheckComplete 9. No inotify there: it looks every 0.5 s. Its files
+are in the mobile user's home, `/private/var/mobile/x86sim-bluetooth`.
+
 ## Files
 
 Everything is in the device's data folder, `<device>/data/x86sim-bluetooth/` (the job's

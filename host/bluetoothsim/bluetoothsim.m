@@ -37,6 +37,8 @@
 //   commands/*.json   one-shot requests from x86sim bluetooth notify: {peripheral, characteristic, value (hex)}
 //   log.jsonl         what apps did (scan, connect, read, write, subscribe, notify, disconnect), one JSON line each
 //   status.json       clients, connections and subscriptions now
+// On a retail device (iOS's own bluetoothd has the service above) this has a service of its own, X86SIM_BT_SERVICE, which
+// host/simshim/compat/simshim_bluetooth.m turns third-party apps to; its files are in HOME there.
 // A Linux inotify watch on the directory (Darling processes make Linux syscalls directly: openurl's "svc #0xfffe")
 // picks up changes at once; a peripheral file removed while connected disconnects it (313), one added while a client
 // scans is discovered, a pending connection to it completes.
@@ -72,6 +74,7 @@ enum { ResultOK = 0, ResultDisconnected = 313, ResultInvalidHandle = 1001, Resul
 	ResultWriteNotPermitted = 1003 };
 
 static dispatch_queue_t q;
+static BOOL asks;
 static NSString* dir;
 
 // MARK: values
@@ -887,7 +890,7 @@ static void message(Client* c, xpc_object_t m)
 	switch (msg) {
 	case MsgCheckIn:
 		c.name = [a[@"kCBMsgArgName"] isKindOfClass:NSString.class] ? a[@"kCBMsgArgName"] : @"?";
-		send(c, MsgReadyForTCC, @{ @"kCBMsgArgRequiresTCC": @NO });
+		send(c, MsgReadyForTCC, @{ @"kCBMsgArgRequiresTCC": @(asks) });
 		event(@"checkin", c, @{ @"type": a[@"kCBMsgArgType"] ?: @0 });
 		return;
 	case MsgTCCDone:
@@ -1329,7 +1332,10 @@ int main(void)
 		peripherals = [NSMutableDictionary dictionary];
 		transactions = [NSMutableDictionary dictionary];
 		dispatch_sync(q, ^{ reload(); });
-		long ifd = linux_syscall3(294 /* inotify_init1 */, 02000000 /* IN_CLOEXEC */, 0, 0);
+		const char* own = getenv("X86SIM_BT_SERVICE");
+		asks = own != NULL;   // (iOS asks the person: the app's CoreBluetooth does, as bluetoothd tells it to)
+		const char* service = own ?: SERVICE;
+		long ifd = own ? -1 : linux_syscall3(294 /* inotify_init1 */, 02000000 /* IN_CLOEXEC */, 0, 0);   // (a real iOS has no such call)
 		BOOL watched = ifd >= 0 && addWatch(ifd, dir) && addWatch(ifd, [dir stringByAppendingPathComponent:@"peripherals"]) &&
 			addWatch(ifd, [dir stringByAppendingPathComponent:@"commands"]);
 		if (watched) {
@@ -1344,7 +1350,7 @@ int main(void)
 			dispatch_source_set_event_handler(poll, ^{ reload(); });
 			dispatch_resume(poll);
 		}
-		xpc_connection_t l = bt_create_mach_service(SERVICE, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+		xpc_connection_t l = bt_create_mach_service(service, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
 		xpc_connection_set_event_handler(l, ^(xpc_object_t e) {
 			if (xpc_get_type(e) == XPC_TYPE_CONNECTION)
 				newClient((xpc_connection_t) e);
@@ -1352,7 +1358,7 @@ int main(void)
 				LOG("listener event %p", (__bridge void*) e);
 		});
 		xpc_connection_activate(l);
-		LOG("serving %s from %s (%lu peripheral(s), state %d)", SERVICE, dir.UTF8String, (unsigned long) peripherals.count, state);
+		LOG("serving %s from %s (%lu peripheral(s), state %d)", service, dir.UTF8String, (unsigned long) peripherals.count, state);
 	}
 	dispatch_main();
 }

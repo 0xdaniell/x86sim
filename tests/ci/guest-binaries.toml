@@ -31,10 +31,10 @@ sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_lo
 
 [[group]]
 name = "simfeatures"
-# haptics, NFC and ARKit in a retail device's third-party apps, which a simulator's libsimshim has in itself, and Face ID
+# haptics, NFC, ARKit and Bluetooth in a retail device's third-party apps, which a simulator's libsimshim has in itself, and Face ID
 build = "build/mac-build-arm64-shims.sh simfeatures (X86SIM_PLATFORM=iphoneos)"
 binaries = ["host/simshim/arm64-iphoneos/libsimfeatures.dylib"]
-sources = ["host/simshim/compat/simshim_haptics.c", "host/simshim/compat/simshim_nfc.c", "host/simshim/compat/simshim_arkit.c", "host/simshim/compat/simshim_biometric.m", "host/simshim/compat/simshim_log.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h"]
+sources = ["host/simshim/compat/simshim_haptics.c", "host/simshim/compat/simshim_nfc.c", "host/simshim/compat/simshim_arkit.c", "host/simshim/compat/simshim_biometric.m", "host/simshim/compat/simshim_bluetooth.m", "host/simshim/compat/simshim_log.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h"]
 
 [[group]]
 name = "oslog"
