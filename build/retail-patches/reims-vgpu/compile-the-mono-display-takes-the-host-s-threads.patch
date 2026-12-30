@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: designgears <bobby@designgears.com>
+Date: Wed, 30 Dec 2026 05:00:00 -0800
+Subject: [PATCH] compile: the mono display takes the host's threads
+
+iDroid compiles a Vision Pro's shaders with two threads, as compilers side
+by side ran an Android phone out of memory mappings. A PC has room for
+as many as every other device gets. The first use of each look waits for
+its shaders, so two threads kept the picture still for up to 20 s.
+
+Upstream-Status: Inappropriate [an Android limit]
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/reims-vgpu/src/graphics/compile.rs | 7 +------
+ 1 file changed, 1 insertion(+), 6 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
+index c6eec9e..565280a 100644
+--- a/crates/reims-vgpu/src/graphics/compile.rs
++++ b/crates/reims-vgpu/src/graphics/compile.rs
+@@ -855,12 +855,7 @@ impl CompilePool {
+     pub(crate) fn new(now: Now) -> CompilePool {
+         let cores = std::thread::available_parallelism().map_or(MIN_THREADS, |n| n.get());
+         let room = reims_vgpu_vulkan::os::free_memory_beside_guest;
+-        let workers = if reims_vgpu_vulkan::gpu::mono_display() {
+-            MIN_THREADS
+-        } else {
+-            compile_pool_threads(cores)
+-        };
+-        CompilePool::with_threads(workers.saturating_add(1), now, room)
++        CompilePool::with_threads(compile_pool_threads(cores).saturating_add(1), now, room)
+     }
+ 
+     /// The platform's monotonic clock, as the pool reads it.

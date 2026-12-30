@@ -40,7 +40,7 @@
           "type": "string"
         },
         "offered": {
-          "description": "offered for new devices (a Vision Pro is not: it does not reach its home screen)",
+          "description": "offered for new devices",
           "type": "boolean"
         },
         "os": {

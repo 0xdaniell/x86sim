@@ -10,7 +10,8 @@
 //!   hardware keyboard ('IDKB' attach, 'IDKK' keys) and the orientation sensor's samples ('IDSN');
 //! - a Mac has a mouse instead of a touchscreen: "pointer" and "wheel" become its pointer ('IDPT', absolute) and wheel
 //!   ('IDCR'), a finger presses its left button. macOS draws the cursor on a layer of its own, which the frames leave
-//!   out: its picture ('IDCB') and place ('IDCP') become `cursor_file`, for the viewer's own pointer to look like it.
+//!   out: its picture ('IDCB') and place ('IDCP') become `cursor_file`, for the viewer's own pointer to look like it;
+//! - a Vision Pro has eyes and hands: a finger is a look at that place, then a pinch ([`gaze`]).
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Read, Write};
@@ -18,7 +19,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const fn magic(s: &[u8; 4]) -> u32 {
@@ -136,10 +137,15 @@ pub struct Link {
     /// the game controller's values once a command attached it, in the order of host/indigohid's ([`PAD`]) and its sticks:
     /// left x y, right x y
     pad: Arc<Mutex<Option<[f32; 16]>>>,
+    /// a Vision Pro: where its finger goes, for [`gaze`]
+    gaze: Option<mpsc::Sender<Touch>>,
     /// the input socket's client this clone is for (1..)
     client: u64,
     pub frames: Arc<AtomicU64>,
 }
+
+/// A finger's phase and place (0..1 of the screen), and when it was there
+type Touch = (Instant, u32, f32, f32);
 
 /// A Mac's pointer as last sent, one for every client
 #[derive(Clone, Copy)]
@@ -177,6 +183,15 @@ impl Link {
         Link { builtin, mouse, kb_state, ..Default::default() }
     }
 
+    /// A Vision Pro's: its finger looks before it pinches, on a thread of its own
+    pub fn with_gaze(mut self) -> Link {
+        let (tx, rx) = mpsc::channel();
+        let link = self.clone();
+        std::thread::spawn(move || gaze(&link, &rx));
+        self.gaze = Some(tx);
+        self
+    }
+
     /// Connect Hardware Keyboard (`hwkb`): attached or not now, and kept for the next boot
     fn hw_keyboard(&self, on: bool) {
         let _ = std::fs::write(&self.kb_state, if on { "connected\n" } else { "disconnected\n" });
@@ -205,6 +220,13 @@ impl Link {
 
     /// A finger on the screen; on a Mac, on its trackpad
     pub fn touch(&self, finger: u32, phase: u32, x: f32, y: f32) {
+        match &self.gaze {
+            Some(g) if finger == 0 => drop(g.send((Instant::now(), phase, x, y))),
+            _ => self.contact(finger, phase, x, y),
+        }
+    }
+
+    fn contact(&self, finger: u32, phase: u32, x: f32, y: f32) {
         self.words(&[if self.mouse.is_some() { TRACKPAD } else { TOUCH }, finger, phase, x.clamp(0.0, 1.0).to_bits(), y.clamp(0.0, 1.0).to_bits()]);
     }
 
@@ -604,6 +626,36 @@ fn mouse_command(link: &Link, points: (f32, f32), line: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// ikernel's phase of a finger over the screen: where a Vision Pro's wearer looks
+const HOVER: u32 = 4;
+
+/// visionOS takes a pinch for what was looked at before it, so a press is three looks and then the pinch, and one
+/// shorter than it recognizes is held longer (iDroid's VisionPointer.java measured both), but not by much: half a second
+/// is a long press. The rest of the press follows as late as the pinch was, so a drag keeps its speed.
+fn gaze(link: &Link, touches: &mpsc::Receiver<Touch>) {
+    const LOOK: Duration = Duration::from_millis(50);
+    const PINCH: Duration = Duration::from_millis(235);
+    const APART: Duration = Duration::from_millis(200);
+    let until = |t: Instant| std::thread::sleep(t.saturating_duration_since(Instant::now()));
+    let (mut late, mut earliest) = (Duration::ZERO, Instant::now());
+    for (at, phase, x, y) in touches {
+        if phase == 0 {
+            until(earliest);
+            for _ in 0..3 {
+                link.contact(0, HOVER, x, y);
+                std::thread::sleep(LOOK);
+            }
+            (late, earliest) = (at.elapsed(), Instant::now() + PINCH);
+        } else {
+            until(if phase == 1 { at + late } else { earliest.max(at + late) });
+        }
+        link.contact(0, phase, x, y);
+        if phase > 1 {
+            earliest = Instant::now() + APART;
+        }
+    }
+}
+
 /// One simhid command line, sent on `link`; Err: what it could not do (answered on the socket, as indigohid answers)
 pub fn command(link: &Link, line: &str) -> Result<(), String> {
     let mut w = line.split_whitespace();
@@ -837,6 +889,30 @@ mod tests {
         // neither has a mouse
         assert!(command(&tv, "wheel notch 0 1 0.5 0.5").is_err());
         assert!(command(&tv, "pointer at 0.5 0.5").is_err());
+    }
+
+    /// A Vision Pro's tap: looks at the place, then a pinch long enough to be one
+    #[test]
+    fn a_look_before_a_pinch() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let link = Link::default().with_gaze();
+        *link.w.lock().unwrap() = Some(a);
+        command(&link, "touch down 0.25 0.5").unwrap();
+        command(&link, "touch up 0.25 0.5").unwrap();
+        let mut phases = vec![];
+        let mut pinched = Instant::now();
+        for _ in 0..5 {
+            let mut buf = [0u8; 20];
+            b.read_exact(&mut buf).unwrap();
+            let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+            assert_eq!((w(0), w(1), f32::from_bits(w(3)), f32::from_bits(w(4))), (TOUCH, 0, 0.25, 0.5));
+            phases.push(w(2));
+            if w(2) == 0 {
+                pinched = Instant::now();
+            }
+        }
+        assert_eq!(phases, [HOVER, HOVER, HOVER, 0, 2]);
+        assert!(pinched.elapsed() > Duration::from_millis(200), "held for {:?}", pinched.elapsed());
     }
 
     /// The device orientation as the orientation sensor's samples, Rotate Left / Right from the one written last, as
