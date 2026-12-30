@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use x86sim_core::{aot, features, instance, sim};
+use x86sim_core::{aot, instance, sim};
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
@@ -305,48 +305,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "features" => {
             let dev = cfg.device.clone().ok_or_else(|| anyhow::anyhow!("no device (--device DIR)"))?;
-            let sub = if args.is_empty() { "list".to_string() } else { args.remove(0) };
-            match sub.as_str() {
-                "list" => {
-                    let l = features::list(&dev);
-                    if json {
-                        let inst = instance::load(&dev);
-                        x86sim_core::json::print(&features::Features::of(&inst))?;
-                    } else {
-                        let prof = features::load(&dev);
-                        println!("device {} (preset: {}); changes apply at the next boot", dev.display(), features::preset_of(&prof).unwrap_or("custom".into()));
-                        for f in l {
-                            println!(
-                                "  [{}] {:10} ~{:4} MB ({})  {}{}",
-                                if f.enabled { "x" } else { " " },
-                                f.id,
-                                f.cost_mb,
-                                if f.when == "boot" { "every boot" } else { "when used" },
-                                f.title,
-                                if f.enabled != f.default { " (changed)" } else { "" }
-                            );
-                        }
-                    }
-                }
-                "get" => {
-                    let id = args.first().ok_or_else(|| anyhow::anyhow!("features get ID"))?;
-                    println!("{}", if features::load(&dev).enabled(id) { "on" } else { "off" });
-                }
-                "set" => {
-                    if args.len() < 2 {
-                        bail!("features set ID on|off");
-                    }
-                    let on = matches!(args[1].as_str(), "on" | "true" | "1" | "yes");
-                    features::set(&dev, &args[0], on)?;
-                    println!("{} {} (restart the sim to apply)", args[0], if on { "on" } else { "off" });
-                }
-                "preset" => {
-                    let name = args.first().ok_or_else(|| anyhow::anyhow!("features preset full|lean|minimal"))?;
-                    features::apply_preset(&dev, name)?;
-                    println!("preset {name} (restart the sim to apply)");
-                }
-                _ => bail!("features [list] | get ID | set ID on|off | preset full|lean|minimal"),
-            }
+            super::features::run(&dev, args, json)?;
         }
         "translator" => {
             // cheap (the library's symbol table only, no plan): the boot logs this line before the phone starts

@@ -1,5 +1,5 @@
 //! Per-device feature toggles (`<device>/features.json`), defined in cli/libexec/arm64/features-def.json (shared with
-//! the boot, crate::boot::jobs, which applies them at the next boot).
+//! the boot, which applies them at the next one: crate::boot::jobs, and for a retail device crate::retail::services).
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,7 +10,7 @@ pub struct Feature {
     pub id: String,
     pub title: String,
     pub desc: String,
-    /// what runs behind it (daemons, extensions), for tooltips and the MCP server
+    /// what runs behind it (daemons, extensions), for tooltips and the MCP server (a retail device's: its services)
     #[serde(default)]
     pub tech: String,
     #[serde(default)]
@@ -31,12 +31,43 @@ pub struct Feature {
     pub cost_mb: u64,
     #[serde(default)]
     pub when: String,
+    /// its services in a retail device's iOS (launchd's labels); empty: a retail device has no such switch
+    #[serde(default)]
+    pub retail: Vec<String>,
+    /// what it is on a retail device, where that is something else
+    #[serde(default)]
+    pub retail_desc: Option<String>,
+    /// what its services take on a retail device
+    #[serde(default)]
+    pub retail_mb: u64,
+    /// only a retail device runs these
+    #[serde(default)]
+    pub retail_only: bool,
+}
+
+impl Feature {
+    /// Whether that kind of device has this switch
+    fn offered(&self, retail: bool) -> bool {
+        if retail { !self.retail.is_empty() } else { !self.retail_only }
+    }
+
+    /// Everything is on in a retail device until it is switched off, as on a real one
+    fn on_by_default(&self, retail: bool) -> bool {
+        if retail { self.offered(true) } else { self.default }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Defs {
     pub features: Vec<Feature>,
     pub presets: BTreeMap<String, BTreeMap<String, bool>>,
+}
+
+impl Defs {
+    /// The features that kind of device has
+    pub fn of(&self, retail: bool) -> impl Iterator<Item = &Feature> {
+        self.features.iter().filter(move |f| f.offered(retail))
+    }
 }
 
 pub fn defs_path() -> PathBuf {
@@ -57,11 +88,14 @@ pub fn defs() -> &'static Defs {
 pub struct Profile {
     #[serde(default)]
     pub features: BTreeMap<String, bool>,
+    /// a retail device's: its own switches and defaults
+    #[serde(skip)]
+    pub retail: bool,
 }
 
 impl Profile {
     pub fn enabled(&self, id: &str) -> bool {
-        self.features.get(id).copied().unwrap_or_else(|| defs().features.iter().find(|f| f.id == id).is_some_and(|f| f.default))
+        self.features.get(id).copied().unwrap_or_else(|| defs().features.iter().find(|f| f.id == id).is_some_and(|f| f.on_by_default(self.retail)))
     }
 }
 
@@ -70,7 +104,8 @@ pub fn profile_path(device: &Path) -> PathBuf {
 }
 
 pub fn load(device: &Path) -> Profile {
-    std::fs::read(profile_path(device)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let p: Profile = std::fs::read(profile_path(device)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Profile { retail: crate::retail::is_retail(device), ..p }
 }
 
 pub fn save(device: &Path, p: &Profile) -> Result<()> {
@@ -78,11 +113,11 @@ pub fn save(device: &Path, p: &Profile) -> Result<()> {
 }
 
 pub fn set(device: &Path, id: &str, on: bool) -> Result<Profile> {
-    let d = defs();
-    if !d.features.iter().any(|f| f.id == id) {
-        bail!("unknown feature {id} (known: {})", d.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "));
-    }
     let mut p = load(device);
+    let known: Vec<&str> = defs().of(p.retail).map(|f| f.id.as_str()).collect();
+    if !known.contains(&id) {
+        bail!("unknown feature {id} (known: {})", known.join(", "));
+    }
     p.features.insert(id.to_string(), on);
     save(device, &p)?;
     Ok(p)
@@ -122,9 +157,9 @@ pub fn turn_on(device: &Path, ids: &[String]) -> Result<bool> {
 pub fn apply_preset(device: &Path, name: &str) -> Result<Profile> {
     let d = defs();
     let Some(ps) = d.presets.get(name) else { bail!("unknown preset {name} (full, lean, minimal)") };
-    let mut p = Profile::default();
-    for f in &d.features {
-        p.features.insert(f.id.clone(), ps.get(&f.id).copied().unwrap_or(f.default));
+    let mut p = Profile { retail: load(device).retail, ..Default::default() };
+    for f in d.of(p.retail) {
+        p.features.insert(f.id.clone(), ps.get(&f.id).copied().unwrap_or(f.on_by_default(p.retail)));
     }
     save(device, &p)?;
     Ok(p)
@@ -133,7 +168,7 @@ pub fn apply_preset(device: &Path, name: &str) -> Result<Profile> {
 /// Which preset the profile matches, if any.
 pub fn preset_of(p: &Profile) -> Option<String> {
     let d = defs();
-    d.presets.iter().find(|(_, ps)| d.features.iter().all(|f| p.enabled(&f.id) == ps.get(&f.id).copied().unwrap_or(f.default))).map(|(n, _)| n.clone())
+    d.presets.iter().find(|(_, ps)| d.of(p.retail).all(|f| p.enabled(&f.id) == ps.get(&f.id).copied().unwrap_or(f.on_by_default(p.retail)))).map(|(n, _)| n.clone())
 }
 
 /// The feature whose code a chunk belongs to (placed executables / extensions only; shared frameworks stay).
@@ -144,7 +179,7 @@ pub fn feature_of_chunk(name: &str) -> Option<String> {
     defs().features.iter().find(|f| f.chunks.iter().any(|c| name.contains(c.as_str()))).map(|f| f.id.clone())
 }
 
-/// `x86sim aot features list --json`, MCP features_list: a device's features
+/// `x86sim features list --json`, MCP features_list: a device's features
 #[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct Features {
     pub schema: crate::json::Schema<1>,
@@ -174,18 +209,45 @@ pub struct FeatureState {
 
 pub fn list(device: &Path) -> Vec<FeatureState> {
     let p = load(device);
+    let retail = p.retail;
     defs()
-        .features
-        .iter()
+        .of(retail)
         .map(|f| FeatureState {
             enabled: p.enabled(&f.id),
             id: f.id.clone(),
             title: f.title.clone(),
-            desc: f.desc.clone(),
-            tech: f.tech.clone(),
-            default: f.default,
-            cost_mb: f.cost_mb,
-            when: f.when.clone(),
+            desc: f.retail_desc.clone().filter(|_| retail).unwrap_or_else(|| f.desc.clone()),
+            tech: if retail { f.retail.iter().map(|l| l.trim_start_matches("com.apple.")).collect::<Vec<_>>().join(", ") } else { f.tech.clone() },
+            default: f.on_by_default(retail),
+            cost_mb: if retail { f.retail_mb } else { f.cost_mb },
+            when: if retail { "boot".into() } else { f.when.clone() },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A retail device has the switches with services of its iOS, all on; a simulator none of the retail-only ones
+    #[test]
+    fn each_kind_of_device_has_its_own_switches() {
+        let sim = crate::dev::testutil::tmp("features-sim");
+        let retail = crate::dev::testutil::tmp("features-retail");
+        std::fs::write(retail.join(crate::retail::MARKER), r#"{"firmware": "iPhone14-7_27.3.1_24C101"}"#).unwrap();
+        let ids = |d: &Path| list(d).into_iter().map(|f| f.id).collect::<Vec<_>>();
+        assert!(ids(&retail).contains(&"icloud".into()) && !ids(&retail).contains(&"camera".into()));
+        assert!(ids(&sim).contains(&"camera".into()) && !ids(&sim).contains(&"icloud".into()));
+        assert!(list(&retail).iter().all(|f| f.enabled && f.default));
+        assert!(set(&retail, "camera", false).is_err() && set(&sim, "icloud", false).is_err());
+        for (d, off) in [(&sim, "widgets"), (&retail, "icloud")] {
+            assert_eq!(preset_of(&load(d)).as_deref(), Some("full"));
+            apply_preset(d, "lean").unwrap();
+            assert!(!load(d).enabled(off));
+            assert_eq!(preset_of(&load(d)).as_deref(), Some("lean"));
+        }
+        for d in [sim, retail] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
 }

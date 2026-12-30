@@ -178,7 +178,7 @@ impl Devices {
             features::apply_preset(&inst.dir, p)
         } else {
             let id = b["id"].as_str().ok_or_else(|| bad(400, "id: a feature"))?;
-            if !features::defs().features.iter().any(|f| f.id == id) {
+            if !features::list(&inst.dir).iter().any(|f| f.id == id) {
                 return Err(bad(404, "no such feature"));
             }
             features::set(&inst.dir, id, b["on"].as_bool().unwrap_or(true))

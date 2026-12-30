@@ -22,7 +22,9 @@ pub enum Cap {
     Network,
     /// Web Inspector (webinspectord's socket, which libsimshim moves to the host)
     WebInspector,
-    /// the device features and their commands: motion, camera, bgtask, nfc, haptics, arkit, bluetooth (libsimshim's
+    /// what of iOS it runs: its switches and presets (crate::features)
+    Switches,
+    /// the added features and their commands: motion, camera, bgtask, nfc, haptics, arkit, bluetooth (libsimshim's
     /// per-feature libraries, host stand-ins of the simulator's)
     Features,
     /// the device's clock at another speed (clock, catchup: the simulator's translator slows every clock in it)
@@ -40,7 +42,7 @@ pub enum Cap {
     Pairing,
 }
 
-pub const ALL: [Cap; 13] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Pairing];
+pub const ALL: [Cap; 14] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Switches, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Pairing];
 
 impl Cap {
     pub fn name(self) -> &'static str {
@@ -51,6 +53,7 @@ impl Cap {
             Cap::Ax => "ax",
             Cap::Network => "network",
             Cap::WebInspector => "web_inspector",
+            Cap::Switches => "switches",
             Cap::Features => "features",
             Cap::Clock => "clock",
             Cap::Simulate => "simulate",
@@ -75,7 +78,7 @@ impl Cap {
             Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
-            Cap::Simulate => None,
+            Cap::Switches | Cap::Simulate => None,
             Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
             Cap::Debug => None,
             Cap::Tests => Some("XCTest runs in the simulator runtime; a retail device has none"),
@@ -91,6 +94,8 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
         "biometric" | "sim_biometric" => Some("Face ID and Touch ID are the Secure Enclave's; the simulator's are SimulatorHID's, which a retail device has not"),
         "gamepad" | "sim_gamepad" => Some("the panel link's game controller (IDGD/IDGP) is not wired up yet"),
         "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
+        "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
+        "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
         "profile" => Some("the sampler works through libarm64jit, not ikernel"),
         _ => None,
     }
@@ -103,6 +108,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
         Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Debug if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        Cap::Switches if !crate::retail::guest::serves(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
         // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
         Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
         _ => cap.retail_lacks(),
@@ -114,8 +120,8 @@ pub fn of(inst: &Instance) -> Vec<&'static str> {
     ALL.iter().filter(|&&c| lacks(inst, c).is_none()).map(|c| c.name()).collect()
 }
 
-fn refuse(inst: &Instance, what: &str, name: &str, cap: Cap) -> anyhow::Result<()> {
-    match lacks(inst, cap).or_else(|| inst.retail.as_ref().and_then(|_| retail_lacks_command(name))) {
+fn refuse(inst: &Instance, what: &str, name: &str, cap: Option<Cap>) -> anyhow::Result<()> {
+    match cap.and_then(|c| lacks(inst, c)).or_else(|| inst.retail.as_ref().and_then(|_| retail_lacks_command(name))) {
         None => Ok(()),
         Some(why) => Err(crate::exit::fail(3, format!("{what}: not on a retail device yet ({}: {why}; docs/RETAIL.md \"Parity\")", inst.name))),
     }
@@ -137,6 +143,7 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "net" => Cap::Network,
         "inspect" => Cap::WebInspector,
         "motion" | "camera" | "bgtask" | "nfc" | "haptics" | "arkit" | "bluetooth" => Cap::Features,
+        "features" => Cap::Switches,
         "clock" | "catchup" => Cap::Clock,
         "shake" | "rotate" | "orientation" | "memwarn" | "biometric" | "gamepad" | "keyboard" | "appswitcher" | "standby" | "gesture" | "trackpad" => Cap::Simulate,
         // (--app: the app's os_log through libsimshim's formatter, as on a simulator)
@@ -150,8 +157,8 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
 
 /// A command the configured device cannot do: its error
 pub fn check_command(c: &str, a: &[String], dev: &std::path::Path) -> anyhow::Result<()> {
-    let Some(cap) = of_command(c, a) else { return Ok(()) };
-    if !crate::retail::is_retail(dev) {
+    let cap = of_command(c, a);
+    if (cap.is_none() && retail_lacks_command(c).is_none()) || !crate::retail::is_retail(dev) {
         return Ok(());
     }
     refuse(&crate::instance::load(dev), &format!("x86sim {c}"), c, cap)
@@ -165,7 +172,7 @@ pub fn of_tool(name: &str) -> Option<Cap> {
         "snapshot" | "tap" | "long_press" | "type" | "fill" | "drag" | "set_value" | "scroll" | "scroll_to" | "wait_for" | "expect" | "app_state" | "ax_inspect" | "ax_audit" | "ax_action" | "flow_run" | "flow_record" | "flow_shrink" => Cap::Ax,
         "net_capture" | "net_log" | "net_mock" | "net_request" => Cap::Network,
         "web_console" | "web_dom" | "web_eval" | "web_network" | "web_targets" => Cap::WebInspector,
-        "features_list" | "feature_get" | "feature_set" | "features_preset" => Cap::Features,
+        "features_list" | "feature_get" | "feature_set" | "features_preset" => Cap::Switches,
         "sim_shake" | "sim_orientation" | "sim_memory_warning" | "sim_biometric" | "sim_gamepad" | "sim_keyboard" => Cap::Simulate,
         "debug_start" | "debug_command" | "debug_stop" | "profile_start" | "profile_stop" => Cap::Debug,
         "xctest_run" => Cap::Tests,
@@ -177,7 +184,7 @@ pub fn of_tool(name: &str) -> Option<Cap> {
 /// An MCP tool the device cannot do: its error
 pub fn check_tool(name: &str, inst: &Instance) -> anyhow::Result<()> {
     match of_tool(name) {
-        Some(cap) => refuse(inst, name, name, cap),
+        Some(cap) => refuse(inst, name, name, Some(cap)),
         None => Ok(()),
     }
 }
@@ -206,7 +213,7 @@ mod tests {
         for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "sim_orientation", "sim_keyboard", "sim_memory_warning"] {
             assert_eq!(retail_lacks_command(c), None, "{c}");
         }
-        for c in ["shake", "biometric", "sim_shake", "sim_biometric"] {
+        for c in ["getenv", "logverbose", "shake", "biometric", "sim_shake", "sim_biometric"] {
             assert!(retail_lacks_command(c).is_some(), "{c}");
         }
     }
@@ -216,7 +223,7 @@ mod tests {
         let t = crate::dev::testutil::tmp("caps-retail-mac");
         std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
         let mac = crate::instance::load(&t);
-        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax] {
+        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Switches] {
             assert!(lacks(&mac, c).is_some_and(|why| why.contains("iPhone")), "{c:?}");
         }
         assert_eq!(lacks(&mac, Cap::Log), Cap::Log.retail_lacks());

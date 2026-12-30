@@ -104,7 +104,7 @@ pub fn SidePanels() -> Element {
         }
         if control {
             Group { title: "Device",
-                if platform == "ios" && has("features") { Features {} }
+                if platform == "ios" && has("switches") { Features {} }
                 Gpu {}
                 if has("simulate") { Simulate {} }
                 if (platform == "ios" || platform == "watchos") && has("settings") { Location {} }
@@ -1129,6 +1129,8 @@ fn Advanced(phone: Option<Phone>) -> Element {
     }); };
     let running = phone.as_ref().is_some_and(|p| p.state == "running");
     let pname = phone.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+    // real firmware: its services are the Features fold's, and its GPU helper is its own
+    let retail = phone.as_ref().is_some_and(|p| p.retail);
     let install_path = move |p: String| { spawn(async move {
         match api::post(&api::phone_path(&v.id.peek(), "install"), json!({"path": p})).await { Ok(r) => toast_kind(r["message"].as_str().unwrap_or("Installed").to_string(), "success"), Err(e) => toast_err(e) }
     }); };
@@ -1149,15 +1151,19 @@ fn Advanced(phone: Option<Phone>) -> Element {
     rsx! {
         Fold { id: "adv", title: "Advanced", onopen: move |o| open.set(o),
             if dv.is_null() { Busy { text: "Reading…" } } else {
-                Field { label: "Graphics", tip: "X86SIM_METAL · Applies at next start", Seg { items: seg_items(&[("all", "GPU"), ("backboardd", "System only"), ("0", "Software")]), value: s["metal"].as_str().unwrap_or("").to_string(), label: "Graphics", onchange: move |m: String| save(json!({"metal": m})) } }
-                Field { label: "Background services", tip: "A64_JOBS · Full adds widgets; Slim and Minimal are for tests · Applies at next start", Seg { items: seg_items(&[("std", "Standard"), ("full", "Full"), ("slim", "Slim"), ("min", "Minimal")]), value: s["jobs"].as_str().unwrap_or("").to_string(), label: "Background services", onchange: move |j: String| save(json!({"jobs": j})) } }
+                Field { label: "Graphics", tip: "X86SIM_METAL · Applies at next start", Seg { items: seg_items(if retail { &[("all", "GPU"), ("0", "Software")] } else { &[("all", "GPU"), ("backboardd", "System only"), ("0", "Software")] }), value: s["metal"].as_str().unwrap_or("").to_string(), label: "Graphics", onchange: move |m: String| save(json!({"metal": m})) } }
+                if !retail {
+                    Field { label: "Background services", tip: "A64_JOBS · Full adds widgets; Slim and Minimal are for tests · Applies at next start", Seg { items: seg_items(&[("std", "Standard"), ("full", "Full"), ("slim", "Slim"), ("min", "Minimal")]), value: s["jobs"].as_str().unwrap_or("").to_string(), label: "Background services", onchange: move |j: String| save(json!({"jobs": j})) } }
+                }
                 Field { label: "Memory cap", for_id: mem_id.clone(), tip: "X86SIM_MEM_MAX (systemd MemoryMax), e.g. 6G · Applies at next start",
                     input { id: "{mem_id}", class: "input sm w-32", placeholder: "No cap", value: "{mem().unwrap_or(s[\"mem_max\"].as_str().unwrap_or(\"\").to_string())}", oninput: move |e| mem.set(Some(e.value())),
                         onblur: move |_| { if let Some(m) = mem() { if m != s["mem_max"].as_str().unwrap_or("") { save(json!({"mem_max": m.trim()})); } } mem.set(None); },
                         onkeydown: move |e| if e.key() == Key::Enter { if let Some(m) = mem() { save(json!({"mem_max": m.trim()})); mem.set(None); } } }
                 }
-                SwRow { label: "Share the GPU helper", for_id: "adv-share-mtlvk", tip: "A64_MTLVK_SOCKET: one mtlvk for all running devices · Applies at next start", Switch { id: "adv-share-mtlvk", checked: dv["settings"]["share_mtlvk"] == true, onchange: move |b: bool| save(json!({"share_mtlvk": b})) } }
-                Field { label: "Extra environment", for_id: env_id.clone(), tip: "A64_ENV for launchd_sim · Applies at next start",
+                if !retail {
+                    SwRow { label: "Share the GPU helper", for_id: "adv-share-mtlvk", tip: "A64_MTLVK_SOCKET: one mtlvk for all running devices · Applies at next start", Switch { id: "adv-share-mtlvk", checked: dv["settings"]["share_mtlvk"] == true, onchange: move |b: bool| save(json!({"share_mtlvk": b})) } }
+                }
+                Field { label: "Extra environment", for_id: env_id.clone(), tip: if retail { "Every program of the device gets it · Applies at next start" } else { "A64_ENV for launchd_sim · Applies at next start" },
                     input { id: "{env_id}", class: "input sm font-mono", placeholder: "KEY=value …", value: "{env().unwrap_or(dv[\"settings\"][\"extra_env\"].as_str().unwrap_or(\"\").to_string())}", oninput: move |e| env.set(Some(e.value())),
                         onblur: move |_| { if let Some(x) = env() { save(json!({"extra_env": x})); } env.set(None); },
                         onkeydown: move |e| if e.key() == Key::Enter { if let Some(x) = env() { save(json!({"extra_env": x})); env.set(None); } } }
@@ -1186,9 +1192,11 @@ fn Advanced(phone: Option<Phone>) -> Element {
                     if let Some(x) = up() { Bar { value: Some(x), label: "Installing" } }
                 }
                 Facts { class: "gap-1", for (k, val) in facts { KV { key: "{k}", k: k.clone(), v: val.as_str().map(String::from).unwrap_or(val.to_string()), tip: val.as_str().map(String::from).unwrap_or(val.to_string()), mono: true } } }
-                div { class: "flex flex-wrap gap-1.5",
-                    Tip { text: "Open Pre-translate for this device's version and apps",
-                        button { class: "btn outline xs", r#type: "button", onclick: move |_| { let (r, d) = (root.clone(), dir.clone()); spawn(async move { match api::post("/api/hub/aot/select", json!({"root": r, "device": d})).await { Ok(_) => go(crate::Route::Pretranslate {}), Err(e) => toast_err(e) } }); }, Icon { name: "zap" } "Pre-translate this version" }
+                if !retail {
+                    div { class: "flex flex-wrap gap-1.5",
+                        Tip { text: "Open Pre-translate for this device's version and apps",
+                            button { class: "btn outline xs", r#type: "button", onclick: move |_| { let (r, d) = (root.clone(), dir.clone()); spawn(async move { match api::post("/api/hub/aot/select", json!({"root": r, "device": d})).await { Ok(_) => go(crate::Route::Pretranslate {}), Err(e) => toast_err(e) } }); }, Icon { name: "zap" } "Pre-translate this version" }
+                        }
                     }
                 }
             }
