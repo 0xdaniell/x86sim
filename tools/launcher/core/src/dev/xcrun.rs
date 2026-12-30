@@ -309,13 +309,14 @@ fn build(args: &[String], root: &Path, l: &dyn Look) -> Do {
         }
     };
     let rest: Vec<String> = it.cloned().collect();
-    const SDKS: [(&str, &str, &str, &str, &str); 8] = [
+    const SDKS: [(&str, &str, &str, &str, &str); 9] = [
         ("iphonesimulator", "SDK_IOS", "iPhoneSimulator", "ios", "17.0"),
         // real iOS: a retail device's guest parts (x86sim dev setup sdks --firmware)
         ("iphoneos", "SDK_IPHONEOS", "iPhoneOS", "ios", "17.0"),
-        // (and an Apple TV and Watch)
+        // (and an Apple TV, Watch and Vision Pro)
         ("appletvos", "SDK_APPLETVOS", "AppleTVOS", "tvos", "17.0"),
         ("watchos", "SDK_WATCHDEVICE", "WatchOS", "watchos", "10.0"),
+        ("xros", "SDK_XRDEVICE", "XROS", "xros", "1.0"),
         ("appletvsimulator", "SDK_TVOS", "AppleTVSimulator", "tvos", "17.0"),
         ("watchsimulator", "SDK_WATCHOS", "WatchSimulator", "watchos", "10.0"),
         ("xrsimulator", "SDK_XROS", "XRSimulator", "xros", "1.0"),
@@ -350,7 +351,7 @@ fn build(args: &[String], root: &Path, l: &dyn Look) -> Do {
                         _ => kept.push(x.clone()),
                     }
                 }
-                let env = if matches!(name, "macosx" | "iphoneos" | "appletvos" | "watchos") { "" } else { "-simulator" };
+                let env = if matches!(name, "macosx" | "iphoneos" | "appletvos" | "watchos" | "xros") { "" } else { "-simulator" };
                 a.extend(["-target".into(), format!("{arch}-apple-{os}{ver}{env}")]);
                 a.extend(kept);
             } else {

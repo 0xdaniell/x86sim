@@ -183,6 +183,7 @@ pub fn at_home(inst: &Instance) -> bool {
     let shows: fn(&crate::ax::Snapshot) -> bool = match inst.platform.as_str() {
         "ios" => shows_home,
         "watchos" => |s| s.front.first().is_some_and(|b| b == "com.apple.clockface"),
+        "xros" => |s| s.front.first().is_some_and(|b| b == "com.apple.RealityLauncher"),
         _ => return false,
     };
     crate::ax::snapshot(inst, crate::ax::SnapOpts { timeout_ms: 2000, probe: true, ..Default::default() }).is_ok_and(|s| shows(&s))
