@@ -340,8 +340,8 @@ powered by iDroid's `ikernel`, dynarmic and `reims-vgpu` on `metal2vulkan`. Six 
   touchscreen), GPU graphics, sound, screenshots/recordings, and erase/clone/saved states.
 
 Retail devices are experimental and use more disk and RAM (~5 GB at boot, ~3 GB after jetsam reclaim) than
-simulators. Commands in groups a retail device lacks (`test`, `camera` and the other added hardware, `profile`, `clock`, `pair`, `biometric`,
-`shake`, plus guest-part groups on Mac/Watch/TV/HomeView) refuse immediately with exit 3 and explain why, and the
+simulators. Commands in groups a retail device lacks (`pair`; the hardware, tests and profiler on others than an iPhone and iPad; all
+that needs x86Sim's guest parts on a Mac) refuse immediately with exit 3 and explain why, and the
 hub shows only the panels each device supports. See [RETAIL.md](RETAIL.md) for the full guide, benchmarks and
 command-by-command parity table.
 

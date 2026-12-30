@@ -67,7 +67,6 @@ impl Cap {
     /// Why a retail device has it not: None, it has it
     fn retail_lacks(self) -> Option<&'static str> {
         match self {
-            Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
             Cap::Tests if crate::retail::devimage::layer().is_some() => None,
             Cap::Tests => Some("XCTest needs Apple's developer image, which x86Sim takes from your Xcode (x86sim account download-xcode, or x86sim ctl xip applesim Xcode.xip)"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
