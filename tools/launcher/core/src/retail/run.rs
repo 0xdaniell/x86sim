@@ -565,8 +565,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         }
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
         // the image of what every process ran, not the trainer alone (ikernel's union image, made anew on a boot that finds
-        // enough new code). An iPhone starts with a third less CPU and 0.7 GB less memory; not measured on the others
-        if matches!(fw.driver, super::Driver::Mac | super::Driver::Phone) && std::env::var_os("IDROID_JIT_UNION").is_none() {
+        // enough new code). An iPhone starts with a third less CPU and 0.7 GB less memory, a Watch with half and 1 GB
+        if matches!(fw.driver, super::Driver::Mac | super::Driver::Phone | super::Driver::Watch) && std::env::var_os("IDROID_JIT_UNION").is_none() {
             std::env::set_var("IDROID_JIT_UNION", "1");
         }
         if let Err(e) = huge_code(dir) {
