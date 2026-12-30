@@ -11,7 +11,7 @@ through the same frame ring and input socket.
 simulator device, and some simulator features — slowed clock and watch pairing — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
-log and virtual hardware (plus erase, clone, saved states and pools); retail Mac, Apple Watch, Apple TV and HomeView do not have those guest parts yet ([Parity](#parity)).
+log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac and Vision Pro have none of these parts yet ([Parity](#parity)).
 Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
@@ -535,11 +535,17 @@ Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulat
 meaningless or impossible on real iOS, and why. Commands that act on no device (`runtime`, `dev`, `account`, `build`,
 `repos`, `version`, `update`, `ctl`) are left out.
 
-On retail Mac, Apple Watch, Apple TV and HomeView, x86Sim's guest parts are not installed yet (`caps.rs`), so the
-device lifecycle, display, screenshots, recordings, audio, GPU, platform input (Mac mouse/keyboard, TV remote, Watch
-crown/touch, HomeView touch), copies (`erase`, `clone`, `saved`, `pool`) and limits commands work, while the groups
-served by guest parts (`Apps`, `Spawn`, `Settings`, `Ax`, `Network`, `WebInspector`, `Debug`, `Simulate`) refuse
-with exit 3.
+A retail Apple TV and Apple Watch have x86Sim's guest parts for `Apps`, `Spawn`, `Settings`, `Ax`, `Network` and `Log`; the
+other groups refuse with exit 3 (`caps.rs`). iDroid's app installer and its network service, built by x86Sim for tvOS and
+watchOS, go in with them: `install` works, and so does the internet, which these two devices had not before.
+watchOS 27's welcome tour ("hello", Start), which lets no app open while it is up, is switched off at each start
+(`TMTourModeShouldBeSuppressed`).
+
+HomeView gets an Apple TV's parts; that was not tried.
+
+On a retail Mac and Vision Pro, x86Sim's guest parts are not installed yet: the device lifecycle, display, screenshots, recordings,
+audio, GPU, input, copies (`erase`, `clone`, `saved`, `pool`) and limits commands work, and every group served by guest
+parts refuses with exit 3.
 
 | Command | Retail | What, or what is missing |
 |---|---|---|

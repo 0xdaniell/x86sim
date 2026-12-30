@@ -66,22 +66,12 @@ impl Cap {
 
     /// Why a retail device has it not: None, it has it
     fn retail_lacks(self) -> Option<&'static str> {
-        let built = |p: &str| crate::aot::repo_root().join(p).is_file();
         match self {
-            Cap::Apps | Cap::Spawn | Cap::Settings if built("host/openurl/arm64-iphoneos/openurl") => None,
-            Cap::Apps | Cap::Spawn | Cap::Settings => Some("host/openurl is not built for real iOS (host/openurl/arm64-iphoneos)"),
-            Cap::Ax if built("host/simax/arm64-iphoneos/libsimax.dylib") && built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
-            Cap::Ax => Some("host/simax is not built for real iOS (host/simax/arm64-iphoneos)"),
-            Cap::Network if built("host/simnet/arm64-iphoneos/libsimnet.dylib") && built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
-            Cap::Network => Some("host/simnet is not built for real iOS (host/simnet/arm64-iphoneos)"),
-            Cap::WebInspector if built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
-            Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
-            Cap::Switches | Cap::Features | Cap::Simulate | Cap::Log => None,
-            Cap::Debug => None,
             Cap::Tests if crate::retail::devimage::layer().is_some() => None,
             Cap::Tests => Some("XCTest needs Apple's developer image, which x86Sim takes from your Xcode (x86sim account download-xcode, or x86sim ctl xip applesim Xcode.xip)"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
+            _ => None,
         }
     }
 }
@@ -100,13 +90,19 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
 /// Why `inst` cannot do `cap`: None when it can
 pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     inst.retail.as_ref()?;
+    let built = |part: &str| crate::retail::guest::built(&inst.dir, part);
     match cap {
-        // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
-        // HomeView has none of them, built or not
-        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Features | Cap::Log | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
-        Cap::Switches if !crate::retail::guest::serves(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
-        // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
-        Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
+        // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, an Apple TV's and Watch's some, a Mac
+        // or Vision Pro none
+        Cap::Apps | Cap::Spawn | Cap::Settings if !built("openurl") => Some("x86Sim's part for the app commands (host/openurl) is not built for this system"),
+        Cap::Ax if !built("libsimax.dylib") => Some("x86Sim's screen reader (host/simax) is not built for this system"),
+        Cap::Network if !built("libsimnet.dylib") => Some("x86Sim's network capture (host/simnet) is not built for this system"),
+        Cap::Debug if !crate::retail::guest::serves(&inst.dir) => Some("the debugger was not tried with this system"),
+        Cap::Log if !built("log") => Some("x86Sim's reader of the system log (host/oslog) is not built for this system"),
+        Cap::WebInspector | Cap::Features | Cap::Tests if !crate::retail::guest::phone(&inst.dir) => Some("x86Sim's part for it is built for an iPhone and iPad only"),
+        Cap::Switches if !crate::retail::guest::phone(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
+        // turning, the App Switcher and the on-screen keyboard: an iPhone's or iPad's
+        Cap::Simulate if !crate::retail::guest::phone(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
         _ => cap.retail_lacks(),
     }
 }
@@ -219,10 +215,9 @@ mod tests {
         let t = crate::dev::testutil::tmp("caps-retail-mac");
         std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
         let mac = crate::instance::load(&t);
-        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Switches, Cap::Log] {
-            assert!(lacks(&mac, c).is_some_and(|why| why.contains("iPhone")), "{c:?}");
+        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::Debug, Cap::Switches, Cap::Log, Cap::Simulate] {
+            assert!(lacks(&mac, c).is_some(), "{c:?}");
         }
-        assert!(lacks(&mac, Cap::Simulate).is_some());
         std::fs::remove_dir_all(t).unwrap();
     }
 }

@@ -172,12 +172,17 @@ pub fn icons_answer(inst: &Instance, max: Duration) -> bool {
     }
 }
 
-/// Whether an iPhone's or iPad's home screen is what is on screen, as a snapshot tells it: unlocked, no app in front
+/// Whether a Watch's face, or an iPhone's or iPad's home screen, is what is on screen, as a snapshot tells it: unlocked, no app in front
 /// (nor one too busy to say so, nor in an iPad's window), an icon with a name that nothing covers. SpringBoard's tree
 /// alone does not say: it lists the icons under an app too. Up to 2 s for each process's answer. Turns accessibility on,
 /// as icons_answer does.
 pub fn at_home(inst: &Instance) -> bool {
-    inst.platform == "ios" && crate::ax::snapshot(inst, crate::ax::SnapOpts { timeout_ms: 2000, probe: true, ..Default::default() }).is_ok_and(|s| shows_home(&s))
+    let shows: fn(&crate::ax::Snapshot) -> bool = match inst.platform.as_str() {
+        "ios" => shows_home,
+        "watchos" => |s| s.front.first().is_some_and(|b| b == "com.apple.clockface"),
+        _ => return false,
+    };
+    crate::ax::snapshot(inst, crate::ax::SnapOpts { timeout_ms: 2000, probe: true, ..Default::default() }).is_ok_and(|s| shows(&s))
 }
 
 fn shows_home(s: &crate::ax::Snapshot) -> bool {

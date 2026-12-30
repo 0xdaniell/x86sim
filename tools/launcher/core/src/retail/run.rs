@@ -435,7 +435,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     }
     let developer = super::devimage::layer().filter(|_| fw.driver == super::Driver::Phone);
     // (into the firmware, before it is a layer of this boot; a log without its texts is no reason not to start)
-    if fw.driver == super::Driver::Phone {
+    if super::guest::takes(fw.driver) {
         if let Err(e) = super::uuidtext::ensure(&fw.root()) {
             eprintln!("retail: the system log's texts: {e:#}");
         }

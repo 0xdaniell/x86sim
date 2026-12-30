@@ -25,8 +25,8 @@ sources = ["host/simshim/diag/{n}.[cm]"]
 name = "simshim-retail"
 # a retail device's libsimshim: the part of the simulator's that loads x86Sim's libraries (core retail/guest.rs), its
 # os_log formatter, network capture's part, and webinspectord's listener (simshim_rwi.c, a retail device's alone)
-build = "build/mac-build-arm64-shims.sh simshim (X86SIM_PLATFORM=iphoneos)"
-binaries = ["host/simshim/arm64-iphoneos/libsimshim.dylib"]
+build = "build/mac-build-arm64-shims.sh simshim (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)"
+binaries = ["host/simshim/arm64-iphoneos/libsimshim.dylib", "host/simshim/arm64-appletvos/libsimshim.dylib", "host/simshim/arm64-watchdevice/libsimshim.dylib"]
 sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_log.c", "host/simshim/compat/simshim_net.c", "host/simshim/compat/simshim_rwi.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h", "host/simshim/diag/oslogdiag.m", "host/simshim/diag/diagpath.h"]
 
 [[group]]
@@ -38,17 +38,24 @@ sources = ["host/simshim/compat/simshim_haptics.c", "host/simshim/compat/simshim
 
 [[group]]
 name = "oslog"
-build = "build/mac-build-arm64-shims.sh oslog (X86SIM_PLATFORM=iphoneos)"
-binaries = ["host/oslog/arm64-iphoneos/log"]
+build = "build/mac-build-arm64-shims.sh oslog (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)"
+binaries = ["host/oslog/arm64*/log"]
 sources = ["host/oslog/log.m", "host/oslog/log.entitlements"]
 
 [[group]]
 name = "idroid-installd"
 # iDroid's app installer for a retail device, from x86Sim's fork: a pin of external/idroid whose guest/installer
 # changed rebuilds it
-build = "build/mac-build-arm64-shims.sh idroid-installd (X86SIM_PLATFORM=iphoneos)"
-binaries = ["host/idroid/arm64-iphoneos/idroid-installd"]
+build = "build/mac-build-arm64-shims.sh idroid-installd (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)"
+binaries = ["host/idroid/arm64*/idroid-installd"]
 sources = ["external/idroid:guest/installer"]
+
+[[group]]
+name = "idroid-dns"
+# iDroid's network service for a retail Apple TV and Watch, from x86Sim's fork, as idroid-installd
+build = "build/mac-build-arm64-shims.sh idroid-dns (X86SIM_PLATFORM=appletvos|watchdevice)"
+binaries = ["host/idroid/arm64*/idroid-dns"]
+sources = ["external/idroid:guest/dns"]
 
 [[group]]
 name = "idroid-camera"

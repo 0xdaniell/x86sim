@@ -54,11 +54,12 @@ impl Cache {
         runtime_root.join("System/Library/Caches/com.apple.dyld")
     }
 
-    /// A simulator runtime's cache, or a retail firmware's
+    /// A simulator runtime's cache, or a retail firmware's (an iPhone's is in a cryptex, a Watch's and an Apple TV's is not)
     pub fn open(runtime_root: &Path) -> Result<Cache> {
-        let device = Self::cache_dir(&runtime_root.join("System/Cryptexes/OS"));
-        if device.join(DEVICE_CACHE_NAME).exists() {
-            return Self::open_named(&device, DEVICE_CACHE_NAME);
+        for device in ["System/Cryptexes/OS", ""].map(|d| Self::cache_dir(&runtime_root.join(d))) {
+            if device.join(DEVICE_CACHE_NAME).exists() {
+                return Self::open_named(&device, DEVICE_CACHE_NAME);
+            }
         }
         Self::open_dir(&Self::cache_dir(runtime_root))
     }

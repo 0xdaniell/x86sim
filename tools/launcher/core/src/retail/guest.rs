@@ -30,17 +30,25 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 /// processes read: on, as a simulator has it (Apple's simulator WebKit is always inspectable)
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
-/// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 9] = [
-    ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
-    ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
-    ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
-    ("host/simnet/arm64-iphoneos/libsimnet.dylib", "/usr/lib/x86sim/libsimnet.dylib"),
-    ("host/simmotion/arm64-iphoneos/libsimmotion.dylib", "/usr/lib/x86sim/libsimmotion.dylib"),
-    ("host/simbg/arm64-iphoneos/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
-    ("host/simshim/arm64-iphoneos/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
-    ("host/oslog/arm64-iphoneos/log", LOG),
-    ("host/bluetoothsim/arm64-iphoneos/bluetoothsim", "/usr/libexec/x86sim/bluetoothsim"),
+/// Carousel's settings (the Watch's home screen): without its welcome tour ("hello", Start), which watchOS 27 begins at the
+/// first start after the setup, and which lets no app open while it is up
+const CAROUSEL: &str = "/private/var/mobile/Library/Preferences/com.apple.Carousel.plist";
+
+/// (the build, relative to the checkout, OS being the system's ([`os`]); where it goes in the guest)
+const PARTS: [(&str, &str); 11] = [
+    ("host/openurl/arm64-OS/openurl", "/usr/libexec/x86sim/openurl"),
+    ("host/simshim/arm64-OS/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
+    ("host/simax/arm64-OS/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
+    ("host/simnet/arm64-OS/libsimnet.dylib", "/usr/lib/x86sim/libsimnet.dylib"),
+    ("host/simmotion/arm64-OS/libsimmotion.dylib", "/usr/lib/x86sim/libsimmotion.dylib"),
+    ("host/simbg/arm64-OS/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
+    ("host/simshim/arm64-OS/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
+    ("host/oslog/arm64-OS/log", LOG),
+    ("host/bluetoothsim/arm64-OS/bluetoothsim", "/usr/libexec/x86sim/bluetoothsim"),
+    // (iDroid's app installer and its network service, whose jobs `fwprep job` registers: super::install; an iPhone's
+    // network service comes with build/retail.sh's guest folder)
+    ("host/idroid/arm64-OS/idroid-installd", "/usr/libexec/idroid-installd"),
+    ("host/idroid/arm64-OS/idroid-dns", "/usr/libexec/idroid-dns"),
 ];
 
 /// The system log's reader (crate::simctl, `x86sim log`)
@@ -91,9 +99,30 @@ fn at(root: &Path, guest: &str) -> PathBuf {
     root.join(guest.trim_start_matches('/'))
 }
 
-/// The parts this system takes: an iPhone's or iPad's (the others' are not built yet)
-fn takes(driver: super::Driver) -> bool {
-    driver == super::Driver::Phone
+/// The system a device's parts are built for, as X86SIM_PLATFORM of build/mac-build-arm64-shims.sh names it; None: none are
+/// (a Mac, a Vision Pro). An Apple TV and a Watch have the first four, the log's reader, the installer and the network service: the rest are an iPhone's and iPad's.
+fn os(driver: super::Driver) -> Option<&'static str> {
+    match driver {
+        super::Driver::Phone => Some("iphoneos"),
+        super::Driver::Tv => Some("appletvos"),
+        super::Driver::Watch => Some("watchdevice"),
+        super::Driver::Mac | super::Driver::Vision => None,
+    }
+}
+
+pub(super) fn takes(driver: super::Driver) -> bool {
+    os(driver).is_some()
+}
+
+/// Whether the part named so is built for the device's system
+pub fn built(dir: &Path, name: &str) -> bool {
+    let os = super::of_dir(dir).and_then(|f| os(f.driver));
+    os.is_some_and(|os| PARTS.iter().any(|(b, _)| b.ends_with(&format!("/{name}")) && crate::aot::repo_root().join(b.replace("OS", os)).is_file()))
+}
+
+/// An iPhone or iPad, which has all of them
+pub fn phone(dir: &Path) -> bool {
+    super::of_dir(dir).is_some_and(|f| f.driver == super::Driver::Phone)
 }
 
 /// The retail device `dir` gets x86Sim's guest parts (crate::caps): its firmware's system takes them
@@ -104,15 +133,20 @@ pub fn serves(dir: &Path) -> bool {
 /// Ours into the device's root `root` (mounted: the boot's own), before `fwprep job`: the parts that are built, openurl's
 /// job and folders; without a build of openurl none of ours stays in the root
 pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
-    let built = takes(driver) && crate::aot::repo_root().join(PARTS[0].0).is_file();
-    if !built {
-        for p in PARTS.map(|p| at(root, p.1)).into_iter().chain([job(root, OPENURL), job(root, BLUETOOTH)]) {
+    let of = |part: &str| crate::aot::repo_root().join(part.replace("OS", os(driver).unwrap_or_default()));
+    if !takes(driver) {
+        return Ok(());
+    }
+    if !of(PARTS[0].0).is_file() {
+        // (iDroid's own are not only from here)
+        let ours = PARTS.iter().filter(|p| !p.1.contains("idroid")).map(|p| at(root, p.1));
+        for p in ours.chain([job(root, OPENURL), job(root, BLUETOOTH)]) {
             let _ = std::fs::remove_file(p);
         }
         return Ok(());
     }
     for (src, dst) in PARTS {
-        let src = crate::aot::repo_root().join(src);
+        let src = of(src);
         if src.is_file() {
             let dst = at(root, dst);
             std::fs::create_dir_all(dst.parent().unwrap_or(root))?;
@@ -125,8 +159,13 @@ pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     for d in ["tmp", "var/log"] {
         std::fs::create_dir_all(at(root, HOME).join(d))?;
     }
-    web_inspector_on(&at(root, WEB_INSPECTOR))?;
-    super::devimage::install_job(root)?;
+    if driver == super::Driver::Watch {
+        prefs(&at(root, CAROUSEL), &[("TMTourModeShouldBeSuppressed", true.into())])?;
+    }
+    if driver == super::Driver::Phone {
+        prefs(&at(root, WEB_INSPECTOR), &[("RemoteInspectorEnabled", true.into())])?;
+        super::devimage::install_job(root)?;
+    }
     // x86Sim's own app commands (own.m): Apple's CoreSimulatorBridge is a simulator's
     let always = [("RunAtLoad", true.into()), ("KeepAlive", true.into()), ("ProcessType", "Interactive".into())];
     put_job(root, OPENURL, PARTS[0].1, &[("HOME", HOME), ("X86SIM_BRIDGE", "own")], &always)?;
@@ -140,16 +179,15 @@ pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     Ok(())
 }
 
-/// RemoteInspectorEnabled in webinspectord's preferences, the others kept
-fn web_inspector_on(prefs: &Path) -> Result<()> {
-    let mut d = plist::Value::from_file(prefs).ok().and_then(plist::Value::into_dictionary).unwrap_or_default();
-    if d.get("RemoteInspectorEnabled").and_then(plist::Value::as_boolean) == Some(true) {
+/// Settings into a preferences file, the others kept
+fn prefs(file: &Path, set: &[(&str, plist::Value)]) -> Result<()> {
+    let mut d = plist::Value::from_file(file).ok().and_then(plist::Value::into_dictionary).unwrap_or_default();
+    if set.iter().all(|(k, v)| d.get(k) == Some(v)) {
         return Ok(());
     }
-    d.insert("RemoteInspectorEnabled".into(), true.into());
-    std::fs::create_dir_all(prefs.parent().unwrap_or(prefs))?;
-    plist::Value::Dictionary(d).to_file_binary(prefs)?;
-    Ok(())
+    d.extend(set.iter().map(|(k, v)| (k.to_string(), v.clone())));
+    std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+    Ok(plist::Value::Dictionary(d).to_file_binary(file)?)
 }
 
 /// ikernel's options for ours: the loader into every program, where to find simax and put its sockets, where to find

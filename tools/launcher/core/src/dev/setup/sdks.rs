@@ -15,9 +15,10 @@
 //!
 //!   Against the 27.2 runtime and macOS 27.2 SDK, simhid, simfb, simshim and simaudio come out byte-identical to the
 //!   Xcode SDK's builds. Not covered: UIKit / SwiftUI / Swift (tests/apps and the Swift probes need Xcode's SDK).
-//! - sdks/iPhoneOS.sdk (`--firmware MODEL`): the same for real iOS, from a prepared retail firmware's shared cache
-//!   (x86sim firmware fetch): what a retail device's guest parts build against (host/<part>/arm64-iphoneos,
-//!   build/mac-build-arm64-shims.sh with X86SIM_PLATFORM=iphoneos; docs/RETAIL.md).
+//! - sdks/iPhoneOS.sdk, AppleTVOS.sdk, WatchOS.sdk (`--firmware MODEL`): the same for a real iPhone or iPad, Apple TV
+//!   and Watch, from a prepared retail firmware's shared cache (x86sim firmware fetch): what a retail device's guest
+//!   parts build against (host/<part>/arm64-iphoneos, -appletvos, -watchdevice; build/mac-build-arm64-shims.sh with
+//!   X86SIM_PLATFORM of that name; docs/RETAIL.md).
 //!
 //! Using them means accepting Apple's macOS SDK and Xcode agreement: nothing downloaded is committed or redistributed.
 use super::super::stream;
@@ -186,24 +187,36 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
     assemble(sdk, mac, say)
 }
 
-/// sdks/iPhoneOS.sdk from a prepared retail firmware (`--firmware`): its shared cache's stubs (arm64: what our guest
-/// parts link as; core retail/guest.rs), the macOS SDK's headers
+/// sdks/iPhoneOS.sdk (AppleTVOS, WatchOS) from a prepared retail firmware (`--firmware`): its shared cache's stubs (arm64:
+/// what our guest parts link as; core retail/guest.rs), the macOS SDK's headers
 fn device(o: &Opts, mac: &Path, key: &str, say: Say) -> Result<()> {
     let fw = crate::retail::firmware(key).with_context(|| format!("no retail firmware {key:?} (x86sim firmware list)"))?;
     ensure!(fw.ready(), "{} is not prepared: x86sim firmware fetch {}", fw.id(), fw.model_id);
-    // (a phone's or an iPad's: the other systems' guest parts are not built yet)
-    ensure!(fw.driver == crate::retail::Driver::Phone, "{}: only an iPhone's or iPad's firmware makes iPhoneOS.sdk", fw.model);
-    let out = std::path::absolute(o.out.clone().unwrap_or_else(|| repo_root().join("sdks/iPhoneOS.sdk")))?;
+    use crate::retail::Driver;
+    // (HomeView's system is the Apple TV's with a shell of its own)
+    let (canon, plat, platid, display) = match fw.driver {
+        Driver::Phone => ("iphoneos", "ios", 2, "iOS"),
+        Driver::Tv => ("appletvos", "tvos", 3, "tvOS"),
+        Driver::Watch => ("watchos", "watchos", 4, "watchOS"),
+        _ => anyhow::bail!("{}: an SDK is made of an iPhone's, iPad's, Apple TV's or Watch's firmware", fw.model),
+    };
+    let folder = match canon {
+        "iphoneos" => "iPhoneOS",
+        "appletvos" => "AppleTVOS",
+        _ => "WatchOS",
+    };
+    let out = std::path::absolute(o.out.clone().unwrap_or_else(|| repo_root().join(format!("sdks/{folder}.sdk"))))?;
     if lexists(&out) && !o.force {
         say(&format!("== sdks: {} exists (--force replaces it)", out.display()));
         return Ok(());
     }
     // the OS cryptex's shared cache, where fwprep puts the System volume's (its PACGA patches change no export)
-    let system = fw.root().join("private/preboot/Cryptexes/OS");
+    let cryptex = fw.root().join("private/preboot/Cryptexes/OS");
+    let system = if crate::dyldcache::Cache::cache_dir(&cryptex).join(crate::dyldcache::DEVICE_CACHE_NAME).exists() { cryptex } else { fw.root() };
     let dir = crate::dyldcache::Cache::cache_dir(&system);
     let cache = crate::dyldcache::Cache::open_named(&dir, crate::dyldcache::DEVICE_CACHE_NAME).with_context(|| format!("no {} in {}", crate::dyldcache::DEVICE_CACHE_NAME, dir.display()))?;
     let ver = fw.version.split('.').take(2).collect::<Vec<_>>().join(".");
-    let sdk = Sdk { out, cache, from: fw.id(), system, ver, plat: "ios".into(), platid: 2, canon: "iphoneos", environment: "", display: "iOS".into() };
+    let sdk = Sdk { out, cache, from: fw.id(), system, ver, plat: plat.into(), platid, canon, environment: "", display: display.into() };
     assemble(sdk, mac, say)
 }
 
