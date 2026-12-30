@@ -340,7 +340,8 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   the general pasteboard (`PBErrorDomain` 10).
 - **Also as on a simulator:** `--coverage`, parallel workers, `--capture-on-failure`, listing tests (`--enumerate-tests`) and
   the output of the app under test. libsimshim is in the test processes for it (simshim_xct.c), beside Xcode's libraries.
-- **Not there yet:** Swift Testing's tests run, but are not in the listing (host/simswt is a simulator's).
+- **Swift Testing:** its tests are listed and reported as on a simulator, by `libsimswt` for real iOS (`host/simswt/arm64-iphoneos`,
+  built on a Mac with Xcode: `build/mac-build-simswt.sh`).
 
 ## Switching parts of iOS off
 
