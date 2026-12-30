@@ -298,6 +298,12 @@ fn live_on(end: std::thread::JoinHandle<End>, others: Vec<std::thread::JoinHandl
 const PARKED_RENDERERS: &str =
     "WidgetRenderer_Default,WidgetRenderer_Snapshots,WidgetRenderer_StandBy,WidgetRenderer_CarPlay,WidgetRenderer_WatchFaces";
 
+/// The host's time zone by name ("Europe/Paris"), which its devices start with
+pub fn host_time_zone() -> Option<String> {
+    let p = std::fs::canonicalize("/etc/localtime").ok()?;
+    p.to_str()?.split_once("/zoneinfo/").map(|(_, z)| z.to_string())
+}
+
 /// cli/lib/config.sh's settings: `all` as the shell sees them (x86sim.env's plain assignments too), `env` what it
 /// exports (the environment of the boot's programs and of the container)
 struct Cfg {
@@ -1244,9 +1250,8 @@ impl Boot {
             pre += &format!("ln -sf '{DV}{}/fmrelay.sock' /var/run/x86sim-fmrelay.sock; ", crate::rundir::sockets(st).display());
         }
         // the phone's own time zone (x86sim timezone ZONE: <device>/timezone), else the host's (as a Mac's simulator)
-        let host_tz = std::fs::canonicalize("/etc/localtime").ok().and_then(|p| p.to_string_lossy().split_once("/zoneinfo/").map(|(_, z)| z.to_string()));
         let own = std::fs::read_to_string(dev.join("timezone")).ok().map(|s| s.trim().to_string()).filter(|z| !z.is_empty() && Path::new("/usr/share/zoneinfo").join(z).exists());
-        if let Some(tz) = own.or(host_tz).filter(|z| Path::new("/usr/share/zoneinfo").join(z).is_file()) {
+        if let Some(tz) = own.or_else(host_time_zone).filter(|z| Path::new("/usr/share/zoneinfo").join(z).is_file()) {
             pre += &format!("ln -sf '/usr/share/zoneinfo/{tz}' /private/etc/localtime; ");
         }
         // os_log on in every process, as in Apple's simulator; X86SIM_OS_LOG=off: the quiet mode (libsimshim reads this

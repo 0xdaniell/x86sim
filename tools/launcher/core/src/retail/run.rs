@@ -376,6 +376,21 @@ fn install_guest(root: &Path, inst: &crate::instance::Instance, driver: super::D
     Ok(())
 }
 
+/// Once per device: the host's time zone in place of the firmware's UTC, as a simulator starts with it. One it has already
+/// (x86sim timezone, Settings, its location) stays, and so does UTC when somebody chooses that later.
+fn time_zone(root: &Path) -> Result<()> {
+    let done = root.join("private/var/db/.x86sim-timezone"); // (with the device's data: an erased one starts anew)
+    let link = root.join("private/var/db/timezone/localtime");
+    if done.exists() || !std::fs::read_link(&link).is_ok_and(|t| t.ends_with("zoneinfo/UTC")) {
+        return Ok(());
+    }
+    if let Some(zone) = crate::boot::host_time_zone().filter(|z| root.join("usr/share/zoneinfo.default").join(z).symlink_metadata().is_ok()) {
+        std::fs::remove_file(&link)?;
+        std::os::unix::fs::symlink(Path::new("/usr/share/zoneinfo").join(zone), &link)?;
+    }
+    Ok(std::fs::write(done, "")?)
+}
+
 pub fn run(dir: &Path) -> Result<i32> {
     let dir = &crate::devlife::realpath(dir);
     let inst = crate::instance::load(dir);
@@ -482,6 +497,9 @@ pub fn run(dir: &Path) -> Result<i32> {
             }
             Err(e) => eprintln!("retail: the camera: {e:#}"),
         }
+    }
+    if let Err(e) = time_zone(&p.root) {
+        eprintln!("retail: the time zone: {e:#}");
     }
     if let Err(e) = install_guest(&p.root, &inst, fw.driver) {
         eprintln!("retail: the guest's daemons: {e:#}");
