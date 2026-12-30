@@ -1176,7 +1176,7 @@ An angels folder of a runtime (crate::mksimdevice::angels_dir) and the device it
 | `installed` | boolean | always | downloaded and prepared |
 | `model` | string | always | the model's name ("iPhone 14") |
 | `model_id` | string | always | the model's identifier ("iPhone14,7") |
-| `offered` | boolean | always | offered for new devices (a Vision Pro is not: it does not reach its home screen) |
+| `offered` | boolean | always | offered for new devices |
 | `os` | string | always | "iOS 27.2.1" |
 | `size_bytes` | integer | always | bytes on disk (0 when not installed) |
 | `url` | string | always | Apple's restore IPSW it comes from |

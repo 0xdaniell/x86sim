@@ -30,7 +30,7 @@ is recorded as "differs" in [PARITY.md](../PARITY.md).
 | Apple TV 4K, 3rd generation (`AppleTV14,1`) | tvOS 27.3.1 (24K330) | 5.0 GB (the whole update: Apple publishes no restore IPSW for it) | about 13 GB | yes |
 | HomeView (`HomeAccessory17,1`) | 27.3.1 (24V690) | 7.4 GB | about 14 GB | yes |
 | MacBook Air, M1 (`MacBookAir10,1`) | macOS 27.3.1 (26C91) | 13.7 GB | about 30 GB | yes |
-| Apple Vision Pro, M2 (`RealityDevice14,1`) | visionOS 27.3.1 (24N340) | 12.3 GB | about 21 GB | no: it does not reach its home screen (it waits for the headset's motors and cameras); `x86sim firmware fetch` still takes it |
+| Apple Vision Pro, M2 (`RealityDevice14,1`) | visionOS 27.2.1 (24N124), the one build iDroid's fwprep patches | 12.3 GB | about 21 GB | yes |
 
 While a firmware is prepared its download and the prepared system are on disk together, so a fetch needs both free
 (the iPhone's: 33 GB); it says so and stops before it downloads when there is not that much room. The download goes
@@ -746,9 +746,15 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   built the same way, not tried.
 - **Commands not there yet:** [Parity](#parity).
 - **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
-- **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1. A Vision Pro boots as far as RealityKit's
-  render server, then waits for headset hardware (cvcalibrationd for the IPD motor and its factory calibration,
-  realitycamerad for the cameras), so it is not offered.
+- **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1, a Vision Pro's 27.2.1.
+- **Vision Pro:** iDroid's visionOS port, one flat 1920x1080 picture (`IDROID_VISION_MONO`, `fwprep job -vision`). It has
+  no network, installer or sound: iDroid builds its daemons for iOS and macOS only. visionOS takes a pinch for what was
+  looked at before it, so a press becomes three looks and a pinch (`gaze` in the launcher's retail/panel.rs). Two things of its compositor are refused by metal2vulkan, both only for what the headset's cameras
+  would show: people breaking through (`fsBreakthroughMesh*`, an imageblock) and the room's light (`fsMRLighting`). On
+  WSL 2 a Dozen without x86sim/mesa#14 (layers and stencil values from shaders) leaves out some shadows and masks more.
+  An Intel laptop GPU draws one window at ~30
+  frames a second and the Home View over a window at ~9: the compositor's 4-sample extended-range pictures are
+  blended in the shader, once per sample.
 - **The guest's own programs** are iDroid's release builds while ikernel and fwprep follow iDroid's main branch: two pins
   in build/retail.sh. The Metal drivers are v0.14.1's, and move with the reims-vgpu commit of iDroid's
   `gpu/sources.lock`: gpu-host tells a driver only of the calls of its own version. (With v0.12.0's drivers no process

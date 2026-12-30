@@ -185,12 +185,13 @@ pub const FIRMWARES: &[Firmware] = &[
         model_id: "RealityDevice14,1",
         model: "Apple Vision Pro (M2)",
         system: "visionOS",
-        version: "27.3.1",
-        build: "24N340",
-        url: "https://updates.cdn-apple.com/2026FallFCS/fe30979f-2cfd-4e84-be08-16a13cbae7a3/Apple_Vision_Pro_27.3.1_24N340_Restore.ipsw",
-        members: &[("Firmware/all_flash/DeviceTree.n301ap.im4p", 47100), ("141-78498-080.dmg.aea", 12348030976)],
+        // (fwprep's patches for a Vision Pro are for this build alone)
+        version: "27.2.1",
+        build: "24N124",
+        url: "https://updates.cdn-apple.com/2026FallFCS/6dde6100-c105-462d-81cc-99bdbd84de8b/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.n301ap.im4p", 47094), ("141-17569-169.dmg.aea", 12348030976)],
         disk_gb: 21,
-        screen: (2732, 2048),
+        screen: (1920, 1080),
         scale: 2.0,
         driver: Driver::Vision,
         trainer: "SurfBoard",
@@ -231,12 +232,6 @@ impl Firmware {
     /// Free space a fetch needs: the download and the prepared system side by side, until the download goes
     pub fn needs_bytes(&self) -> u64 {
         self.download_bytes() + u64::from(self.disk_gb) * 1_000_000_000
-    }
-
-    /// Offered for new devices where the whole retail build is ([`offered`]). A Vision Pro does not reach its home
-    /// screen yet (it waits for the headset's motors and cameras: docs/RETAIL.md), so it is kept, but not offered
-    pub fn offerable(&self) -> bool {
-        self.driver != Driver::Vision
     }
 
     /// What is said before a download starts (the hub's Add device, `x86sim firmware fetch`): experimental, and how much
@@ -342,9 +337,9 @@ fn has_helpers(ikernel: &Path) -> bool {
     ikernel.is_file() && ikernel.with_file_name("guest").is_dir()
 }
 
-/// The firmwares offered for new devices ([`Firmware::offerable`])
+/// The firmwares offered for new devices
 pub fn offered() -> impl Iterator<Item = &'static Firmware> {
-    FIRMWARES.iter().filter(|f| f.offerable() && complete())
+    FIRMWARES.iter().filter(|_| complete())
 }
 
 /// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
@@ -542,7 +537,7 @@ pub struct FirmwareRow {
     /// what a fetch downloads from Apple, and what it takes on disk once prepared (GB)
     pub download_bytes: u64,
     pub disk_gb: u32,
-    /// offered for new devices (a Vision Pro is not: it does not reach its home screen)
+    /// offered for new devices
     pub offered: bool,
 }
 
@@ -563,7 +558,7 @@ pub fn list() -> FirmwareList {
                 url: f.url.into(),
                 download_bytes: f.download_bytes(),
                 disk_gb: f.disk_gb,
-                offered: f.offerable() && complete(),
+                offered: complete(),
             })
             .collect(),
         ..Default::default()
@@ -774,7 +769,6 @@ mod tests {
             // fetch takes a full update as one file named as in its URL
             assert!(!f.whole_update() || matches!(f.members, [(name, _)] if f.url.ends_with(name)), "{}", f.id());
         }
-        assert!(!firmware("RealityDevice14,1").unwrap().offerable());
         assert!(firmware("iPhone14,7").unwrap().notice().contains("10.9 GB from Apple and takes about 22 GB on disk (33 GB free"));
     }
 

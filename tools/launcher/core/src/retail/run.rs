@@ -260,6 +260,10 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path, f
     if fw.driver == super::Driver::Mac && g.kind == "integrated" && g.driver.starts_with("radv") && std::env::var_os("RADV_DEBUG").is_none() {
         cmd.env("RADV_DEBUG", "nodcc");
     }
+    // a Vision Pro's one flat picture (iDroid's Gpu.java): linear ten-bit layers, textures shared between processes
+    if fw.driver == super::Driver::Vision {
+        cmd.envs([("IDROID_SHARED_TEXTURES", "1"), ("IDROID_VISION_MONO", "1")]);
+    }
     // gpu-host's Rust allocations are jemalloc's (reims-vgpu-c), which purges freed pages only as it allocates again,
     // so an idle gpu-host kept them: its own threads purge them after 1 s (docs/RETAIL.md "Memory overhead"), unless
     // _RJEM_MALLOC_CONF is set already
@@ -357,7 +361,8 @@ fn install_guest(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
     }
     for cmd in ["registry", "job"] {
-        let st = std::process::Command::new(super::bin("fwprep")).args([cmd, "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
+        let vision = (cmd == "job" && driver == super::Driver::Vision).then_some("-vision");
+        let st = std::process::Command::new(super::bin("fwprep")).args([cmd, "-root"]).arg(root).args(vision).stdout(std::process::Stdio::null()).status()?;
         anyhow::ensure!(st.success(), "fwprep {cmd}: {st}");
     }
     Ok(())
@@ -494,6 +499,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     }
     let mouse = fw.mouse().then(|| (fw.screen.0 as f32 / fw.scale as f32, fw.screen.1 as f32 / fw.scale as f32));
     let link = super::panel::Link::new(mouse.is_some() || fw.model_id.starts_with("AppleTV"), mouse, inst.sock.with_file_name("hwkeyboard"));
+    let link = if fw.driver == super::Driver::Vision { link.with_gaze() } else { link };
     {
         let (sock, ring, link, alive) = (p.panel.clone(), inst.ring.clone(), link.clone(), alive.clone());
         std::thread::spawn(move || super::panel::serve_frames(sock, ring, link, alive));
@@ -605,8 +611,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
         // the image of what every process ran, not the trainer alone (ikernel's union image, made anew on a boot that finds
         // enough new code). An iPhone starts with a third less CPU and 0.7 GB less memory, a Watch with half and
-        // 1 GB. A Vision Pro stops before its home screen: not measured
-        if fw.driver != super::Driver::Vision && std::env::var_os("IDROID_JIT_UNION").is_none() {
+        // 1 GB
+        if std::env::var_os("IDROID_JIT_UNION").is_none() {
             std::env::set_var("IDROID_JIT_UNION", "1");
         }
         if let Err(e) = huge_code(dir) {
@@ -617,6 +623,10 @@ pub fn run(dir: &Path) -> Result<i32> {
     // launches and a dragged window are as fast without, for 10-25 % less CPU
     if fw.driver == super::Driver::Mac {
         args.extend(["--rcv-spin".into(), "0".into()]);
+    }
+    // a Vision Pro's panel is not turned (iDroid's Kernel.java)
+    if fw.driver == super::Driver::Vision {
+        args.extend(["--touch-rotate".into(), "0".into()]);
     }
     // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces; "--log missing" logs what ikernel does
     // not know, at every call (a Mac in use: 200 MB an hour)

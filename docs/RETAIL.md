@@ -104,7 +104,10 @@ erase them. Commands that work inside the device, like installing an app, are no
 - **App commands, screen as text, network capture, Web Inspector and LLDB** work on the iPhone and iPad only.
 - **Slow motion, watch pairing and virtual Bluetooth**
   work on simulators only.
-- **Apple Vision Pro** firmware doesn't reach its home screen. Use the Vision Pro simulator.
+- **Apple Vision Pro** needs a GPU, shows one flat picture and has no network, sound or camera image. A click is a look
+  and a pinch, `button home` the crown. The first start takes some minutes. Whenever something is drawn for the first
+  time, the picture stands still for up to half a minute while its shaders are compiled, and clicks go nowhere until then.
+  It needs about 6 GB of memory.
 
 A command that isn't available says so at once.
 
