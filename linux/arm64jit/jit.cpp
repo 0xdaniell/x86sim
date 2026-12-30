@@ -936,7 +936,8 @@ static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmi
             c.optimizations &= ~Dynarmic::OptimizationFlag::FastDispatch;
         }
         // Speed 20: LDXR/STXR without the process-wide monitor: STXR is a lock cmpxchg against the value its LDXR
-        // read, with a reservation private to the thread (QEMU user-mode semantics; only ABA differs from real LL/SC).
+        // read, with a reservation private to the thread, and outside Apple's code against the version of that memory
+        // (exclusives_by_value below).
         // The global monitor took a spinlock and scanned all 64 slots on every STXR: objc retain/release were ~1/3 of
         // SpringBoard's CPU on a tap. X86SIM_A64_STRICT_MONITOR=1 restores it (a code-shaping flag: key bit 19).
         if (!strict_monitor()) {
@@ -1074,6 +1075,9 @@ GuestThread::GuestThread() {
     // A new runtime's cache and dyld_sim are checked by core/src/flagscan.rs.
     c.no_flags_returned[1] = {0x180000000ull, 0x2ac000000ull};
     if (const Placement *p = placement_find("/usr/lib/dyld_sim")) c.no_flags_returned[2] = {p->addr, p->addr + p->slot};
+    // Of the dyld cache only libobjc still has exclusives, for retain and release, which take the value for counts and flags. An app's or
+    // its frameworks' may be a list's, where a value that was changed and changed back is not the same (dynarmic's tests/A64/exclusive.cpp).
+    c.exclusives_by_value = {0x180000000ull, 0x2ac000000ull};
     // #676: pointer authentication as an arm64 (not arm64e) process has it on Apple silicon (tests/arm64/pauth.c on
     // an M1): the IA/IB/DA/DB keys are off, so PAC*/AUT* leave the pointer unchanged and RETAA, BRAA, BLRAA, LDRAA act
     // as their plain forms; XPAC* strip bits 47 and up (XPACD keeps the top byte: data addresses ignore it); PACGA
