@@ -499,7 +499,9 @@ impl<'c> Runner<'c> {
         let phone = super::device_name(dev);
         let out = PathBuf::from(a.out.clone().unwrap_or_else(|| super::scratch(&format!("{phone}-{}", super::strftime(crate::now(), "%Y%m%d-%H%M%S", false))).display().to_string()));
         std::fs::create_dir_all(&out)?;
-        let insert = std::fs::read_to_string(dev.join("sim.env")).unwrap_or_default().lines().find_map(|l| l.strip_prefix("DYLD_INSERT_LIBRARIES=").map(|v| v.trim().to_string())).unwrap_or_default();
+        // (a test process has libraries of Xcode's to load, in whose list ours has to be too)
+        let insert = std::fs::read_to_string(dev.join("sim.env")).unwrap_or_default().lines().find_map(|l| l.strip_prefix("DYLD_INSERT_LIBRARIES=").map(|v| v.trim().to_string()));
+        let insert = insert.or_else(|| retail.and_then(|_| crate::retail::guest::loader(dev))).unwrap_or_default();
         Ok(Runner {
             a: a.clone(),
             con,
@@ -1193,6 +1195,9 @@ impl<'c> Runner<'c> {
         let att = self.out.join("attachments").join(format!(".raw-{stem}"));
         let _ = std::fs::remove_dir_all(&att);
         let _ = std::fs::create_dir_all(&att);
+        // (a retail device sees its own files only: they come out when the process is done)
+        let records = if self.staged.is_some() { self.work.join(format!("{stem}.records")) } else { att.clone() };
+        let _ = std::fs::create_dir_all(&records);
         let outf = self.work.join(format!("{stem}.out"));
         let swt_events = self.work.join(format!("{stem}.swt.jsonl"));
         let swt_issues = self.work.join(format!("{stem}.issues.jsonl"));
@@ -1209,12 +1214,11 @@ impl<'c> Runner<'c> {
         let body = (|| -> Result<Option<()>> {
             let products = self.staged.clone().unwrap_or(self.root.clone());
             let base_env = |env: &mut Env| {
-                if self.staged.is_some() {
-                    return; // (libsimshim's and libsimswt's records: a simulator's)
+                env.insert("X86SIM_XCTEST_ATTACHMENTS".into(), dv(&records));
+                if self.staged.is_none() {
+                    env.insert("X86SIM_SWT_EVENTS".into(), dv(&swt_events)); // (libsimswt's: a simulator's)
+                    env.insert("X86SIM_SWT_ISSUES".into(), dv(&swt_issues));
                 }
-                env.insert("X86SIM_XCTEST_ATTACHMENTS".into(), dv(&att));
-                env.insert("X86SIM_SWT_EVENTS".into(), dv(&swt_events));
-                env.insert("X86SIM_SWT_ISSUES".into(), dv(&swt_issues));
                 env.extend(r.extra_env.iter().cloned());
             };
             let mut ide_apps: Option<IdeLaunches> = None;
@@ -1317,7 +1321,7 @@ impl<'c> Runner<'c> {
                     tenv.extend(pe.clone());
                     shown.extend(pe);
                     // libsimshim: the app's standard output and error (Xcode's StandardOutputAndStandardError-<bid>.txt)
-                    let appout = att.join("app-output");
+                    let appout = records.join("app-output");
                     let _ = std::fs::create_dir_all(&appout);
                     tenv.insert("X86SIM_XCTEST_APP_OUTPUT".into(), dv(&appout));
                     tenv.entry("OS_ACTIVITY_DT_MODE".into()).or_insert("YES".into());
@@ -1493,7 +1497,7 @@ impl<'c> Runner<'c> {
                         }
                         res.hung = hung;
                     }
-                    res.planned = read_lines(&att.join("planned.txt")).into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+                    res.planned = read_lines(&records.join("planned.txt")).into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
                 }
                 // stopped with a test that never ended: failed, not left "running"
                 _ => parser.finish("the test did not finish before the test process was stopped"),
@@ -1522,7 +1526,7 @@ impl<'c> Runner<'c> {
                     error: None,
                 };
                 // (it called exit(): libsimshim kept its status)
-                if let Some(code) = std::fs::read_to_string(att.join(format!("exit-{}", pid.map_or("None".into(), |p| p.to_string())))).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
+                if let Some(code) = std::fs::read_to_string(records.join(format!("exit-{}", pid.map_or("None".into(), |p| p.to_string())))).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
                     sf.message = format!("The test runner exited with code {code} before establishing connection.");
                     sf.error = Some(coordinator_error(&sf.message));
                 }
@@ -1571,6 +1575,9 @@ impl<'c> Runner<'c> {
             res.rewrites = Some(std::mem::take(&mut parser.rewrites));
         }
         // the UI tests' app, each launch (libsimshim): in launch order
+        if records != att {
+            let _ = crate::fsx::copy_tree(&records, &att, Default::default());
+        }
         let appout = att.join("app-output");
         if appout.is_dir() {
             let mut outs: Vec<PathBuf> = std::fs::read_dir(&appout).into_iter().flatten().flatten().map(|e| e.path()).collect();
