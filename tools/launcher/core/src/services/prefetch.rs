@@ -45,6 +45,75 @@ fn sources(boot: Option<&Instance>) -> Vec<u32> {
     }
 }
 
+/// linux/fs.h: struct pm_scan_arg
+#[repr(C)]
+#[derive(Default)]
+struct ScanArg {
+    size: u64,
+    flags: u64,
+    start: u64,
+    end: u64,
+    walk_end: u64,
+    vec: u64,
+    vec_len: u64,
+    max_pages: u64,
+    category_inverted: u64,
+    category_mask: u64,
+    category_anyof_mask: u64,
+    return_mask: u64,
+}
+
+/// linux/fs.h: struct page_region
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Region {
+    start: u64,
+    end: u64,
+    categories: u64,
+}
+
+/// Calls `f` with each run of present pages (addresses) in [lo, hi) of the process `pagemap` is of; false when this kernel can't say
+/// (Linux before 6.7). It passes over what isn't there, where reading the file gives 8 bytes for every page of a mapping.
+fn scan_present(pagemap: &File, lo: u64, hi: u64, mut f: impl FnMut(u64, u64)) -> bool {
+    const PAGEMAP_SCAN: libc::c_ulong = 0xC060_6610; // _IOWR('f', 16, struct pm_scan_arg)
+    const PAGE_IS_PRESENT: u64 = 1 << 3;
+    let mut runs = [Region::default(); 512];
+    let mut at = lo;
+    while at < hi {
+        let mut arg = ScanArg {
+            size: size_of::<ScanArg>() as u64,
+            start: at,
+            end: hi,
+            vec: runs.as_mut_ptr() as u64,
+            vec_len: runs.len() as u64,
+            category_mask: PAGE_IS_PRESENT,
+            return_mask: PAGE_IS_PRESENT,
+            ..Default::default()
+        };
+        // SAFETY: the kernel reads and writes `arg`, and writes at most vec_len regions to `runs`; both outlive the call
+        let n = unsafe { libc::ioctl(pagemap.as_raw_fd(), PAGEMAP_SCAN as _, &mut arg) };
+        if n < 0 || arg.walk_end <= at {
+            return false;
+        }
+        runs[..n as usize].iter().for_each(|r| f(r.start, r.end));
+        at = arg.walk_end;
+    }
+    true
+}
+
+/// As scan_present, from the file
+fn read_present(pagemap: &File, lo: u64, hi: u64, buf: &mut Vec<u8>, mut f: impl FnMut(u64, u64)) {
+    let pg = page();
+    buf.resize(((hi - lo) / pg * 8) as usize, 0);
+    if pagemap.read_exact_at(buf, lo / pg * 8).is_err() {
+        return;
+    }
+    // bit 63: present
+    for (j, _) in buf.as_chunks::<8>().0.iter().enumerate().filter(|(_, c)| c[7] >> 7 == 1) {
+        f(lo + j as u64 * pg, lo + (j as u64 + 1) * pg);
+    }
+}
+
 /// Each file (in the order first wanted) with one byte per page: 1 = present in a sampled process's mapping of it
 fn used_pages(paths: &[String], boot: Option<&Instance>) -> Vec<(String, Vec<u8>)> {
     let pg = page();
@@ -83,21 +152,16 @@ fn used_pages(paths: &[String], boot: Option<&Instance>) -> Vec<(String, Vec<u8>
             let hex = |s: &str| u64::from_str_radix(s, 16).ok();
             let (Some((lo, hi)), Some(off)) = (range.split_once('-').and_then(|(a, b)| Some((hex(a)?, hex(b)?))), hex(off)) else { continue };
             let Some(pmf) = pm.get_or_insert_with(|| File::open(format!("/proc/{pid}/pagemap")).ok()) else { break };
-            let len = ((hi - lo) / pg * 8) as usize;
-            if buf.len() < len {
-                buf.resize(len, 0);
-            }
-            let buf = &mut buf[..len];
-            if pmf.read_exact_at(buf, lo / pg * 8).is_err() {
-                continue;
-            }
-            let (o, mask) = ((off / pg) as usize, &mut used[i].1);
-            // bit 63: present
-            for (j, _) in buf.as_chunks::<8>().0.iter().enumerate().filter(|(_, c)| c[7] >> 7 == 1) {
-                if mask.len() <= o + j {
-                    mask.resize(o + j + 1, 0);
+            let mask = &mut used[i].1;
+            let mut present = |a: u64, b: u64| {
+                let (a, b) = (((a - lo + off) / pg) as usize, ((b - lo + off) / pg) as usize);
+                if mask.len() < b {
+                    mask.resize(b, 0);
                 }
-                mask[o + j] = 1;
+                mask[a..b].fill(1);
+            };
+            if !scan_present(pmf, lo, hi, &mut present) {
+                read_present(pmf, lo, hi, &mut buf, &mut present);
             }
         }
     }
@@ -343,6 +407,27 @@ mod tests {
         // cut at the file's size; a run past it is dropped
         assert_eq!(ranges_of(&m, 41 * pg - 100, pg), vec![[0, 6 * pg], [40 * pg, 41 * pg - 100]]);
         assert_eq!(ranges_of(&m, 2 * pg, pg), vec![[0, 2 * pg]]);
+    }
+
+    #[test]
+    fn a_scan_finds_the_pages_that_the_file_has() {
+        let (pg, pages) = (page(), 3000);
+        // SAFETY: a mapping of its own, whose pages are written within it; unmapped at the end
+        unsafe {
+            let map = libc::mmap(std::ptr::null_mut(), (pages * pg) as usize, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+            assert_ne!(map, libc::MAP_FAILED);
+            libc::madvise(map, (pages * pg) as usize, libc::MADV_NOHUGEPAGE);
+            // more runs than one call has room for
+            let touched: Vec<u64> = (0..1400).map(|i| i * 2).chain([2801, 2802]).collect();
+            touched.iter().for_each(|i| map.cast::<u8>().add((i * pg) as usize).write_volatile(1));
+            let (lo, pagemap) = (map as u64, File::open("/proc/self/pagemap").unwrap());
+            let (mut scanned, mut read) = (vec![], vec![]);
+            let scans = scan_present(&pagemap, lo, lo + pages * pg, |a, b| scanned.extend((a..b).step_by(pg as usize).map(|p| (p - lo) / pg)));
+            read_present(&pagemap, lo, lo + pages * pg, &mut vec![], |a, _| read.push((a - lo) / pg));
+            libc::munmap(map, (pages * pg) as usize);
+            assert_eq!(read, touched);
+            assert!(!scans || scanned == touched);
+        }
     }
 
     #[test]
