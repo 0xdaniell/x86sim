@@ -98,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x63 Perf 29: a jump to the block right behind is a nop, fused multiply-adds have no test for NaNs, vector operations are single
+//        instructions, values that are in memory too are not stored again to make room
 //   0x62 Perf 28: an operation that makes a NaN raises an exception (nan_traps), and no code looks for them; scalars are loaded to,
 //        and stay in, vector registers
 //   0x61 Perf 27: a sixth fewer instructions: x29 is the tenth pinned guest register, a loop without calls has a register map of its
@@ -165,7 +167,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000062ull;
+constexpr u64 kCodegenVersion = 0x00000063ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
