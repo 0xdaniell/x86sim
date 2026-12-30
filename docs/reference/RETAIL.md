@@ -8,7 +8,7 @@ launcher, the hub and the CLI list, start, stop, show and delete it as they do a
 through the same frame ring and input socket.
 
 **It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
-simulator device, and some simulator features — slowed clock and watch pairing — are not here
+simulator device, and some simulator features — watch pairing above all — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
 log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac and Vision Pro have none of these parts yet ([Parity](#parity)).
@@ -348,8 +348,8 @@ They apply at the next start and can be switched back at any time; nothing in th
 - **What a switch does:** its services (`retail` in `cli/libexec/arm64/features-def.json`) go into launchd's own list of
   disabled services before launchd starts (core `retail/services.rs`). A service that two features need stays until
   both are off. It goes in after `fwprep job`, which puts services back on that iDroid's device runs. The boot notes what it added in `<device>/services-off.json` and takes back only that.
-- **Off until asked for:** what x86Sim adds: camera, Bluetooth, motion, background tasks, haptics, NFC and ARKit.
-- **Not a retail device's:** the slowed clock, and switches for what a real iOS doesn't do without or has in another form
+- **Off until asked for:** what x86Sim adds: camera, Bluetooth, motion, background tasks, haptics, NFC, ARKit and the slowed clock.
+- **Not a retail device's:** switches for what a real iOS doesn't do without or has in another form
   (location, keyboard, wallpaper).
 - **Only a retail device's:** iCloud, App Store and push, Mail/Calendar/Contacts, Messages and FaceTime, AirDrop and
   nearby devices, Screen Time and Family, News/Weather/Tips, device management, analytics and updates. A simulator's
@@ -609,7 +609,7 @@ parts refuses with exit 3.
 | `camera` | works | the same pictures, but iOS's own cameracaptured takes them, through iDroid's capture provider: Apple's Camera app and every other app has them, not third-party apps alone. A back and a front lens from the device's next start; `off` leaves them there, black, until the feature is off too (`features set camera off`) |
 | `haptics`, `nfc`, `arkit` | works | as on a simulator: what an app plays in `haptics log`, tags held up with `nfc tap`, ARKit world tracking whose camera turns with `motion` (simshim_haptics.c, simshim_nfc.c and simshim_arkit.c, in libsimfeatures, which `X86SIM_FEATURES_DYLIB` names to the loader in an app) |
 | `bluetooth` | works in your apps | as on a simulator, the same files and log; iOS asks its question at an app's first use. The virtual radio is a service of its own to which third-party apps' CoreBluetooth is turned (simshim_bluetooth.m): iOS's own bluetoothd keeps running, without a radio, so Settings, Bluetooth and Apple's apps do not see the virtual peripherals |
-| `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
+| `clock`, `catchup` | works | with the feature `clock`, as on a simulator. ikernel itself runs on the slowed clock (its `kernel/slow_clock.h`): apps, timers, animations and the display's beat go together, the GPU, sound and the network stay on real time |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
 | `log show` | works | logd's store, read by a program of x86Sim's (host/oslog), as the firmware has no `log` |
 | `log stream` | works | the same store read twice a second ("A program's logs") |

@@ -150,7 +150,7 @@
     {"id": "clock", "title": "Slow clock", "default": false,
      "desc": "A clock that can be slowed (x86sim clock 0.5): every clock, timer and animation of the device together, for motion of an app whose frames take too long to show in real time. Off: real time, as in Apple's simulator.",
      "tech": "The arm64 translator (linux/arm64jit/clock.cpp) reads the speed from <device>/clock wherever the device's programs read a clock or wait for one. No process of its own. Off: no such file, and every call goes as before.",
-     "when": "use"},
+     "when": "use", "retail_part": true},
     {"id": "icloud", "title": "iCloud", "default": true, "retail_only": true,
      "desc": "iCloud and the Apple Account. Off: you can't sign in, and nothing syncs or is backed up.",
      "retail_mb": 195,

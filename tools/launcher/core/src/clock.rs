@@ -1,4 +1,5 @@
-//! A phone's clock at another speed (`x86sim clock`; linux/arm64jit/clock.cpp, which says how). With the
+//! A phone's clock at another speed (`x86sim clock`; linux/arm64jit/clock.cpp says how, a retail device's is ikernel's
+//! kernel/slow_clock.h). With the
 //! device feature "clock" (off by default) a boot makes <device>/clock, and every process of the phone reads its clocks
 //! and times its waits through it. The phone's clock is the real one minus a lag: slowed, it falls behind, and stays
 //! behind at speed 1 again until it caught up (or until the next start). The file is there exactly while the phone's boot

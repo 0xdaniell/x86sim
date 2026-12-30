@@ -586,6 +586,10 @@ pub fn run(dir: &Path) -> Result<i32> {
         args.extend(["--system-env".into(), kv.into()]);
     }
     args.extend(super::guest::ikernel_args(&p.root, dir, fw.driver));
+    // a clock that can be slowed (x86sim clock), with the device feature "clock"
+    if let Some(clock) = crate::clock::boot(dir)? {
+        args.extend(["--clock-file".into(), clock.display().to_string()]);
+    }
     if let Err(e) = super::guest::note_app_env(&p.root, dir) {
         eprintln!("retail: the features' parts in sim.env: {e:#}");
     }
