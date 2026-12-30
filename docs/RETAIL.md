@@ -95,16 +95,18 @@ Nearly everything a simulator does works here, on the system your customers have
 
 They start to their real home screens, with graphics and sound, and with their own controls: the Watch's Digital Crown
 and side button, the TV's Siri Remote, HomeView's touchscreen. You can take screenshots and videos, and copy, save and
-erase them. Commands that work inside the device, like installing an app, are not there yet.
+erase them, install and start your apps, and read the screen as text.
+
+**A Watch pairs with an iPhone**, as on a simulator: `x86sim pair my-watch my-iphone`, then start both (`x86sim device
+create --retail` makes one of each). Install an app on the iPhone and its Watch app follows by itself. The two can talk to
+each other with WatchConnectivity.
 
 ## What doesn't work yet
 
 - **The App Store and protected video.** They need keys that only Apple's hardware has. For the same reason the Weather
   widget stays empty.
-- **App commands, screen as text, network capture, Web Inspector and LLDB** work on the iPhone and iPad only.
-- **Slow motion, watch pairing and virtual Bluetooth**
-  work on simulators only.
-- **Apple Vision Pro** needs a GPU, shows one flat picture and has no network, sound or camera image. A click is a look
+- **Tests, Web Inspector and virtual hardware** (camera, Bluetooth, motion and so on) work on the iPhone and iPad only.
+- **Apple Vision Pro** needs a GPU, shows one flat picture and has no sound or camera image. A click is a look
   and a pinch, `button home` the crown. The first start takes some minutes. Whenever something is drawn for the first
   time, the picture stands still for up to half a minute while its shaders are compiled, and clicks go nowhere until then.
   Press the crown once and wait: three quick presses turn VoiceOver on, as on the real one, and then a click only

@@ -187,6 +187,12 @@ openurl)
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -framework Foundation $([ "$SUF" != -macos ] || echo -framework AppKit -framework CoreServices) -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m"
 	devsign exe "$X/host/openurl/arm64$SUF/openurl" "$X/host/openurl/openurl.entitlements" ;;
+simpair)
+	# a paired retail iPhone's and Watch's daemons (core retail/pair.rs): what they say to the other device, and the pairing
+	[ -n "$RETAIL" ] || { echo "simpair: a retail iPhone's or Watch's (X86SIM_PLATFORM=iphoneos|watchdevice)" >&2; exit 1; }
+	tar cf - -C "$X/host/simpair" simpair.m | build a64pair "$X/host/simpair/arm64$SUF/libsimpair.dylib" "$CC \
+		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -install_name @rpath/libsimpair.dylib -o libsimpair.dylib simpair.m"
+	devsign lib "$X/host/simpair/arm64$SUF/libsimpair.dylib" ;;
 macax)
 	[ "$SUF" = -macos ] || { echo "macax: a Mac's (X86SIM_PLATFORM=macos)" >&2; exit 1; }
 	tar cf - -C "$X/host/macax" macax.m macax.entitlements | build_exe a64macax "$X/host/macax/arm64$SUF/macax" "$CC \

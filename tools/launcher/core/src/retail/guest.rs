@@ -13,6 +13,7 @@
 //!   third-party app whose capture is on, as on a simulator; their folder is [`HOME`]/x86sim-net (crate::net::dir).
 //!   In webinspectord it listens at [`RWI`] for Web Inspector's debuggers (simshim_rwi.c; crate::rwi), which the boot
 //!   turns on ([`WEB_INSPECTOR`]), as a simulator has it.
+//! - libsimpair, in the daemons that talk to a paired device, while the device is in a pair ([`super::pair`]).
 //! A Mac has openurl (its app commands: host/openurl/mac.m) and macax, which answers for simax ([`install_mac`]).
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,7 @@ const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.w
 const CAROUSEL: &str = "/private/var/mobile/Library/Preferences/com.apple.Carousel.plist";
 
 /// (the build, relative to the checkout, OS being the system's ([`os`]); where it goes in the guest)
-const PARTS: [(&str, &str); 12] = [
+const PARTS: [(&str, &str); 13] = [
     ("host/openurl/arm64-OS/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-OS/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-OS/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
@@ -54,6 +55,7 @@ const PARTS: [(&str, &str); 12] = [
     ("host/idroid/arm64-OS/idroid-installd", "/usr/libexec/idroid-installd"),
     ("host/idroid/arm64-OS/idroid-dns", "/usr/libexec/idroid-dns"),
     ("host/macax/arm64-OS/macax", "/usr/libexec/x86sim/macax"),
+    ("host/simpair/arm64-OS/libsimpair.dylib", "/usr/lib/x86sim/libsimpair.dylib"),
 ];
 
 /// The system log's reader (crate::simctl, `x86sim log`)
@@ -228,7 +230,7 @@ fn prefs(file: &Path, set: &[(&str, plist::Value)]) -> Result<()> {
 }
 
 /// ikernel's options for ours: the loader into every program, where to find simax and put its sockets, where to find
-/// simnet and its folder, webinspectord's socket, the parts of the device's features
+/// simnet and its folder, webinspectord's socket, the pair's part and its folder, the parts of the device's features
 pub fn ikernel_args(root: &Path, dev: &Path, driver: super::Driver) -> Vec<String> {
     let (loader, ax, net) = (PARTS[1].1, PARTS[2].1, PARTS[3].1);
     if !takes(driver) || !at(root, loader).is_file() {
@@ -240,6 +242,10 @@ pub fn ikernel_args(root: &Path, dev: &Path, driver: super::Driver) -> Vec<Strin
     }
     if at(root, net).is_file() {
         a.extend(["--system-env".into(), format!("X86SIM_NET_DYLIB={net}"), "--system-env".into(), format!("X86SIM_NET_DIR={HOME}/x86sim-net")]);
+    }
+    let pair = PARTS[12].1;
+    if at(root, super::pair::DIR).is_dir() && at(root, pair).is_file() {
+        a.extend(["--system-env".into(), format!("X86SIM_PAIR_DYLIB={pair}"), "--system-env".into(), format!("X86SIM_PAIR_DIR={}", super::pair::DIR)]);
     }
     a.extend(app_env(root, dev).into_iter().flat_map(|(k, v)| ["--system-env".into(), format!("{k}={v}")]));
     a

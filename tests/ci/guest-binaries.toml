@@ -71,6 +71,13 @@ binaries = ["host/simax/arm64*/libsimax.dylib"]
 sources = ["host/simax/*.[chm]"]
 
 [[group]]
+name = "simpair"
+# a retail iPhone's and Watch's alone: a simulator's pair is host/pairsimhost
+build = "build/mac-build-arm64-shims.sh simpair (X86SIM_PLATFORM=iphoneos|watchdevice)"
+binaries = ["host/simpair/arm64*/libsimpair.dylib"]
+sources = ["host/simpair/*.m"]
+
+[[group]]
 name = "simnet"
 build = "build/mac-build-arm64-shims.sh simnet (each X86SIM_PLATFORM)"
 binaries = ["host/simnet/arm64*/libsimnet.dylib"]

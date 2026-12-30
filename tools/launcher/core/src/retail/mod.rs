@@ -26,6 +26,7 @@ pub mod install;
 pub mod ipsw;
 pub(crate) mod libav;
 pub mod net;
+pub mod pair;
 pub mod panel;
 pub mod run;
 pub mod services;

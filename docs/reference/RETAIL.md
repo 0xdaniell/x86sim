@@ -8,7 +8,7 @@ launcher, the hub and the CLI list, start, stop, show and delete it as they do a
 through the same frame ring and input socket.
 
 **It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
-simulator device, and some simulator features — watch pairing above all — are not here
+simulator device, and some simulator features are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
 log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV, an Apple Watch and a Vision Pro have the app
@@ -495,6 +495,23 @@ work on it (core `retail/guest.rs`):
   Web Inspector's setting on (`RemoteInspectorEnabled` in the mobile user's `com.apple.webinspectord`), as a
   simulator has it. A path to such a socket is longer than a socket
   address takes: core connects through the folder's descriptor (`/proc/self/fd/N/<name>`).
+- **An iPhone and a Watch paired with each other** (`x86sim pair WATCH PHONE`, both retail). What a pair says to each
+  other goes through IDS, Apple's messaging, whose way between two devices is an encrypted Bluetooth and Wi-Fi link;
+  CoreSimulator puts a relay of its own there for simulators, which real firmware does not have. In a device that is in a
+  pair, libsimshim loads libsimpair (host/simpair; `X86SIM_PAIR_DYLIB`) into the daemons that talk to the paired device:
+  nanoregistryd (the pairing), wcd (WatchConnectivity), appconduitd (Watch apps), pairedsyncd and companionappd. It
+  gives their IDS services a paired device and an account, takes what they send at `_IDSService` and hands it out at a
+  socket per daemon in `/private/var/x86sim/pair` (`X86SIM_PAIR_DIR`, a log beside each); the two boots join those
+  (core `retail/pair.rs`, over the same `x86sim-pair/<UDID>.sock` as a simulator's pair), and what comes in goes to the
+  service's client as IDS hands it over. A message for a daemon that does not run wakes it (`<service>-idswake`).
+  `IDSDeviceConnection`, a socket between the two, goes the same way: appconduitd installs the Watch app of an iPhone app
+  through it, as after a real pairing (`x86sim install` on the iPhone is enough), and the Watch's installd takes one
+  signed ad hoc. In
+  nanoregistryd libsimpair also pairs the two, once, with the steps the simulator's nanoregistryd takes for
+  `pairWithSimulator:`; everything after that (their properties, compatibility, which apps they have) is Apple's own.
+  The daemons that read nanoregistryd's registry wait for it to be loaded (`/private/var/x86sim/pair/ready`).
+  The pair stays in both registries over restarts, and goes at the first boot without it. nanoregistryd's "will
+  unpair" message, which has a Watch erase itself, is never passed on.
 - **The build** needs no Xcode: `x86sim dev setup sdks --firmware iPhone14,7` makes `sdks/iPhoneOS.sdk` from a prepared
   firmware: link stubs from its shared cache (the OS cryptex's `dyld_shared_cache_arm64e` and its subcaches), the
   headers of the macOS SDK the same command downloads, and for UIKit, WebKit and the other iOS-only frameworks that
@@ -586,7 +603,7 @@ refuses with exit 3.
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
 | `pbsync` | works | both ways (tried 2026-12-30 with a stand-in for `wl-copy` / `wl-paste`: the test host has no desktop) |
 | `timezone` | works | at once on a running device, as Settings > General > Date & Time sets it: Set Automatically off in timed (CoreTime), then tzlinkd points `/var/db/timezone/localtime` at the zone (libutil's `tzlink`; entitlements com.apple.timed, com.apple.tzlink.allow). A simulator takes its zone at the next boot; a retail device that is off is refused |
-| `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
+| `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | works | a retail iPhone with a retail Watch (a simulator with a simulator); WatchConnectivity (messages with replies, application context, user info, files); an app installed on the iPhone brings its Watch app to the Watch. A change applies at a restart, as on a simulator |
 | `env` | works | each step at once on a running device, as on a simulator (`show` too) |
 | `saved` | works | save (12 s), list, restore (8 s; the restored device is a new phone with its own UDID and hardware identity, as a simulator's restore has its own UDID), delete. `saved test` runs XCTest: not tried since `test` works |
 | `fidelity` | in part | `fast` turns on Reduce Transparency and Reduce Motion at once; the screen stays at the device's own scale, 2x is a simulator's |

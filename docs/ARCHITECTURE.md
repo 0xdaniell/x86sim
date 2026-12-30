@@ -382,7 +382,8 @@ differs from iOS:
   "(at 1080p)" models keep scale 1.
 - **Pairing**: a watch pairs with an iPhone through `host/pairsimhost` (`x86sim ctl pairs`, core `pairs.rs`), which
   carries ids_simd's messages between the two Darling containers over a Unix socket in the user's runtime directory
-  (`x86sim-pair/`); see [WORKAROUNDS.md](WORKAROUNDS.md). Pair changes apply at the next boot.
+  (`x86sim-pair/`); see [WORKAROUNDS.md](WORKAROUNDS.md). Two retail devices pair through `host/simpair` and core
+  `retail/pair.rs` ([reference/RETAIL.md](reference/RETAIL.md)). Pair changes apply at the next boot.
 
 ## simshim (host/simshim)
 

@@ -345,7 +345,8 @@ fn share_cache(fw: &super::Firmware, dir: &Path, upper: &Path) -> Result<()> {
 /// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
 /// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
 /// than the one that made the root (stamped: ms when current)
-fn install_guest(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
+fn install_guest(root: &Path, inst: &crate::instance::Instance, driver: super::Driver) -> Result<()> {
+    let dev = &*inst.dir;
     let from = match driver {
         super::Driver::Phone => Some("guest"),
         super::Driver::Mac => Some("guest-mac"),
@@ -360,9 +361,16 @@ fn install_guest(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
         // interrupted boots counted here send PreBoard into its hardware recovery
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
     }
+    super::pair::prepare(root, inst)?;
+    // (an iPhone's WatchConnectivity daemon is off without a Watch)
+    let more = match driver {
+        super::Driver::Vision => Some("-vision"),
+        super::Driver::Phone => super::pair::of(inst).map(|_| "-watch-companion"),
+        _ => None,
+    };
     for cmd in ["registry", "job"] {
-        let vision = (cmd == "job" && driver == super::Driver::Vision).then_some("-vision");
-        let st = std::process::Command::new(super::bin("fwprep")).args([cmd, "-root"]).arg(root).args(vision).stdout(std::process::Stdio::null()).status()?;
+        let more = more.filter(|_| cmd == "job");
+        let st = std::process::Command::new(super::bin("fwprep")).args([cmd, "-root"]).arg(root).args(more).stdout(std::process::Stdio::null()).status()?;
         anyhow::ensure!(st.success(), "fwprep {cmd}: {st}");
     }
     Ok(())
@@ -475,7 +483,7 @@ pub fn run(dir: &Path) -> Result<i32> {
             Err(e) => eprintln!("retail: the camera: {e:#}"),
         }
     }
-    if let Err(e) = install_guest(&p.root, dir, fw.driver) {
+    if let Err(e) = install_guest(&p.root, &inst, fw.driver) {
         eprintln!("retail: the guest's daemons: {e:#}");
     }
     if fw.driver == super::Driver::Phone {
@@ -490,6 +498,10 @@ pub fn run(dir: &Path) -> Result<i32> {
     {
         let (dir, alive) = (dir.to_path_buf(), alive.clone());
         std::thread::spawn(move || super::net::publish(&dir, &alive));
+    }
+    {
+        let (inst, root, alive) = (inst.clone(), p.root.clone(), alive.clone());
+        std::thread::spawn(move || super::pair::serve(inst, fw, root, alive));
     }
     {
         let sk = crate::rundir::sockets(&inst.state_dir);

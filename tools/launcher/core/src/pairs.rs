@@ -199,6 +199,8 @@ pub fn pair(w: &Instance, p: &Instance) -> Result<String> {
     }
     anyhow::ensure!(w.platform == "watchos", "{} is not an Apple Watch", w.name);
     anyhow::ensure!(p.platform == "ios" && p.model_id.starts_with("iPhone"), "{} is not an iPhone (a watch pairs with an iPhone)", p.name);
+    // (a simulator's pair goes through CoreSimulator's own parts, a retail one through crate::retail::pair)
+    anyhow::ensure!(w.retail.is_some() == p.retail.is_some(), "{} and {}: a retail device pairs with a retail device, a simulator with a simulator", w.name, p.name);
     let mut v = read();
     if let Some(o) = v.iter().find(|o| o.watch == w.udid) {
         anyhow::bail!("{} is already paired (pair {}); unpair it first", w.name, o.id);
@@ -310,6 +312,14 @@ pub fn new_watch_name(phone: &Instance, all: &[Instance]) -> String {
 /// Makes a new watch to go with an iPhone (matching runtime, newest model) and pairs them: the watch and the pair UUID
 pub fn create_watch_for(phone: &Instance, name: Option<&str>) -> Result<(Instance, String)> {
     anyhow::ensure!(phone.platform == "ios" && phone.model_id.starts_with("iPhone"), "{} is not an iPhone", phone.name);
+    if phone.retail.is_some() {
+        let fw = crate::retail::FIRMWARES.iter().find(|f| f.driver == crate::retail::Driver::Watch).context("no Watch firmware")?;
+        anyhow::ensure!(fw.ready(), "{}'s firmware is not prepared: x86sim firmware fetch {}", fw.model, fw.model_id);
+        let name = name.map(str::to_string).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| new_watch_name(phone, &instance::list()));
+        let w = instance::load(&crate::retail::create(fw, Some(&name))?);
+        let id = pair(&w, phone)?;
+        return Ok((w, id));
+    }
     let rt = watch_runtime_for(phone)?;
     let model = watch_model_for(&rt)?;
     let all = instance::list();
