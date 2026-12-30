@@ -97,6 +97,7 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
         "camera" | "bluetooth" => Some("a real iOS has these from its own daemons, which nothing here feeds yet"),
+        "xcresulttool" => Some("Apple's xcresulttool is a simulator's program: a booted simulator reads a retail device's result bundles too"),
         "profile" => Some("the sampler works through libarm64jit, not ikernel"),
         _ => None,
     }

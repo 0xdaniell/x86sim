@@ -615,7 +615,7 @@ with exit 3.
 | `documents` | works | list, add, remove: Files' storage in the device's data |
 | `capture`, `record`, `compare` | works | `capture`'s video needs the frame keeper, as on a simulator |
 | `net` | works | as on a simulator: `capture --relaunch`, `log`, `show`, `mock`, `clear` (the same records of the same app's URLSession requests on both); MCP `net_capture`, `net_log`, `net_request`, `net_mock` |
-| `xcresulttool` | works | it reads a run's result bundle on the host, nothing of the device's |
+| `xcresulttool` | needs a simulator | Apple's tool is a simulator's program: `test --result-bundle` works here, and a booted simulator reads the bundle |
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
 | `diagnose`, `monitor`, `icloud_sync` | works | `icloud_sync` answers the simulator's own error (BRCloudDocsErrorDomain 153). `monitor` starts and ends as on a simulator; no change was made while it ran |
 | `install_app_data`, `darwinup` | not yet | not tried |
