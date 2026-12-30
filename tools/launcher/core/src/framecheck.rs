@@ -124,8 +124,12 @@ impl DarkHome {
         }
         let Some(launchd) = crate::devlife::launchd_pid(&inst.dir) else { return false };
         let Some(boot) = Proc(launchd).stat().map(|s| proc::boot_time() + s.start as f64 / proc::hz()) else { return false };
-        let shown = ring::Ring::new(&crate::ax::screen_ring(inst)).latest().is_some_and(|f| f.t_ns as f64 / 1e9 >= boot - 2.0 && in_colour(&f));
-        if !shown {
+        let frame = ring::Ring::new(&crate::ax::screen_ring(inst)).latest().filter(|f| f.t_ns as f64 / 1e9 >= boot - 2.0).as_ref().and_then(stats);
+        // been home in this boot, and its screen is off now: asleep (a retail Watch is, 15 s after its face came up)
+        if frame.as_ref().is_some_and(screen_off) && crate::instance::home_marked(inst, launchd) {
+            return true;
+        }
+        if !frame.is_some_and(|s| in_colour(&s)) {
             self.since = None;
             return false;
         }
@@ -139,8 +143,13 @@ impl DarkHome {
     }
 }
 
-fn in_colour(f: &Frame) -> bool {
-    stats(f).is_some_and(|s| s.sat > DarkHome::COLOUR)
+fn in_colour(s: &Stats) -> bool {
+    s.sat > DarkHome::COLOUR
+}
+
+/// Nothing at all on screen: a device that sleeps (the boot logo is white on black)
+fn screen_off(s: &Stats) -> bool {
+    s.dark == 1.0 && s.sat == 0.0
 }
 
 /// What the checks read: an explicit ring, else the default ring / the device's dump; the device (tvOS, its input)
@@ -258,9 +267,11 @@ mod tests {
     fn a_dark_home_is_no_boot_logo() {
         // white on black, 2%: the boot logo; two coloured icons on black, 2%: a home screen, but not to the pixels
         let part = |c: [u8; 3]| solid(300, 600, move |x, y| if x < 60 && y < 60 { c } else { [0, 0, 0] });
-        let (logo, icons) = (part([255, 255, 255]), part([40, 120, 250]));
+        let (logo, icons) = (stats(&part([255, 255, 255])).unwrap(), stats(&part([40, 120, 250])).unwrap());
+        assert!(!screen_off(&logo) && !screen_off(&icons));
+        assert!(screen_off(&stats(&part([0, 0, 0])).unwrap()));
         assert!(!in_colour(&logo));
         assert!(in_colour(&icons));
-        assert!(!check(stats(&icons), "home", None, false).0);
+        assert!(!check(Some(icons), "home", None, false).0);
     }
 }
