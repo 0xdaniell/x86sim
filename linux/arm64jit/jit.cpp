@@ -714,7 +714,9 @@ static std::optional<uint32_t> copied_code_word(CodeCopy &c, u64 a) {
 std::optional<uint32_t> guest_code_word(u64 a) {
     if (__builtin_expect(t_code_copy != nullptr, 0)) return copied_code_word(*t_code_copy, a);
     const u64 p = (a & GuestThread::kTbi) >> 12;
-    if (__builtin_expect(p != t_code_page, 0)) {
+    // The dyld cache's code mappings are never unmapped and hold most of what is translated: no check there (the check
+    // was ~1000 process_vm_readv + getpid pairs in the start of a small program, 2026-12-25)
+    if (__builtin_expect(p != t_code_page, 0) && !in_cache_text(a & GuestThread::kTbi, 4)) {
         uint32_t w;
         iovec l{&w, 4}, r{reinterpret_cast<void *>(a & GuestThread::kTbi), 4};
         if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != 4) {

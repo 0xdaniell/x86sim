@@ -564,9 +564,9 @@ pub fn run(dir: &Path) -> Result<i32> {
             std::env::set_var("IDROID_JIT_CACHE_TRAINER", fw.trainer);
         }
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
-        // a Mac's many apps share little code with its WindowServer: the image of what every process ran (ikernel's
-        // union image, made anew on a boot that finds enough new code)
-        if fw.driver == super::Driver::Mac && std::env::var_os("IDROID_JIT_UNION").is_none() {
+        // the image of what every process ran, not the trainer alone (ikernel's union image, made anew on a boot that finds
+        // enough new code). An iPhone starts with a third less CPU and 0.7 GB less memory; not measured on the others
+        if matches!(fw.driver, super::Driver::Mac | super::Driver::Phone) && std::env::var_os("IDROID_JIT_UNION").is_none() {
             std::env::set_var("IDROID_JIT_UNION", "1");
         }
         if let Err(e) = huge_code(dir) {

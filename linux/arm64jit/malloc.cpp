@@ -384,6 +384,16 @@ void native_malloc_install() {
         return 0;
     };
     int fast = 0;
+    // Each page of the patched text is made writable once, at its first patch, and executable-only again after the
+    // last one (was a pair of mprotect calls per patch: ~200 a process, each a TLB flush on every CPU running one of its
+    // threads, 2026-12-25). The lock is held throughout, as it was for each patch.
+    std::lock_guard g(g_text_patch_mu);
+    std::set<u64> writable;
+    auto make_writable = [&](u64 page, u64 len) {
+        for (u64 a = page; a < page + len; a += 0x1000)
+            if (writable.insert(a).second && mprotect((void *)a, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC))
+                die("native malloc: mprotect %#lx", (unsigned long)a);
+    };
     auto patch = [&](u64 addr, const std::string &name, Handler h) {
         const uint32_t *fc = nullptr; size_t fn = 0;
         if (g_fast_malloc) {
@@ -408,23 +418,19 @@ void native_malloc_install() {
         }
         if (fc && at != addr) {  // the fast path in dead space, a branch to it here
             u64 page = at & ~0xfffull, len = ((at + fn * 4 + 0xfff) & ~0xfffull) - page;
-            std::lock_guard g(g_text_patch_mu);
-            if (mprotect((void *)page, len, PROT_READ | PROT_WRITE | PROT_EXEC)) die("native malloc: mprotect %#lx", (unsigned long)page);
+            make_writable(page, len);
             const u32 idx = add_thunk(name, h);
             for (size_t k = 0; k < fn; k++) ((uint32_t *)at)[k] = fc[k] == 0xd4000001u ? 0xd4000001u | idx << 5 : fc[k];
-            mprotect((void *)page, len, PROT_READ | PROT_EXEC);
             u64 page2 = addr & ~0xfffull, len2 = ((addr + 4 + 0xfff) & ~0xfffull) - page2;
-            if (mprotect((void *)page2, len2, PROT_READ | PROT_WRITE | PROT_EXEC)) die("native malloc: mprotect %#lx", (unsigned long)page2);
+            make_writable(page2, len2);
             *(uint32_t *)addr = 0x14000000u | (uint32_t)(((int64_t)(at - addr) >> 2) & 0x3ffffff);  // b at
-            mprotect((void *)page2, len2, PROT_READ | PROT_EXEC);
             fast++;
             patched++;
             return;
         }
         const size_t bytes = fc ? fn * 4 : 8;
         u64 page = addr & ~0xfffull, len = ((addr + bytes + 0xfff) & ~0xfffull) - page;
-        std::lock_guard g(g_text_patch_mu);
-        if (mprotect((void *)page, len, PROT_READ | PROT_WRITE | PROT_EXEC)) die("native malloc: mprotect %#lx", (unsigned long)page);
+        make_writable(page, len);
         const u32 idx = add_thunk(name, h);
         if (fc) {
             for (size_t k = 0; k < fn; k++) ((uint32_t *)addr)[k] = fc[k] == 0xd4000001u ? 0xd4000001u | idx << 5 : fc[k];
@@ -432,7 +438,6 @@ void native_malloc_install() {
         } else {
             emit_stub((uint32_t *)addr, idx);
         }
-        mprotect((void *)page, len, PROT_READ | PROT_EXEC);
         patched++;
     };
     for (auto it = text.begin(); it != text.end(); ++it) {
@@ -454,6 +459,13 @@ void native_malloc_install() {
         }
         targets[target] = fn;
         patch(target, name + " (target)", fn);
+    }
+    for (auto a = writable.begin(); a != writable.end();) {  // runs of pages back to read and execute
+        auto b = a;
+        u64 end = *a + 0x1000;
+        while (++b != writable.end() && *b == end) end += 0x1000;
+        mprotect((void *)*a, end - *a, PROT_READ | PROT_EXEC);
+        a = b;
     }
     if (getenv("X86SIM_A64_STATS")) logf("native malloc: %d libsystem_malloc exports patched (%d without a handler, %d with a guest fast path)", patched, unknown, fast);
 }
