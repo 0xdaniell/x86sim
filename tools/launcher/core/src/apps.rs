@@ -13,7 +13,8 @@ use std::time::Duration;
 
 /// The bundle id in an .app's Info.plist (CFBundleIdentifier), XML or binary plist
 pub fn bundle_id(app: &Path) -> Option<String> {
-    plist::Value::from_file(app.join("Info.plist")).ok()?.as_dictionary()?.get("CFBundleIdentifier")?.as_string().map(String::from)
+    let info = ["Info.plist", "Contents/Info.plist"].iter().map(|i| app.join(i)).find(|i| i.is_file())?; // (a Mac app's is in Contents)
+    plist::Value::from_file(info).ok()?.as_dictionary()?.get("CFBundleIdentifier")?.as_string().map(String::from)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -156,7 +157,7 @@ fn aot_queue(dev: &Path, jc: &Path, path: &Path) -> Option<String> {
 /// Returns the answer lines.
 fn install_app(dev: &Path, app: &Path) -> Result<String> {
     let base = app.file_name().context("no app name")?.to_string_lossy().into_owned();
-    let data = dev.join("data");
+    let data = crate::devlife::data(dev);
     // a directory of its own for each install: two installs of apps with the same name (two flavors' Runner.app) never
     // share a staged path, so the answer matched is this install's and its bundle id is this app's (NSBundle, in
     // openurl's bridge.m / own.m, keeps the first bundle it opened at a path and answered with the first app's id)
@@ -201,7 +202,8 @@ fn install_app(dev: &Path, app: &Path) -> Result<String> {
 /// a device build is made a simulator .app first (crate::devapp; FairPlay-encrypted App Store apps are refused)
 pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
     // a retail device: its own installer takes the .ipa / .app as it is (crate::retail::install)
-    if crate::retail::is_retail(dev) {
+    let mac = crate::retail::guest::is_mac(dev);
+    if crate::retail::is_retail(dev) && !mac {
         let src = crate::devapp::fetch(input)?;
         let (bundle_id, answer) = crate::retail::install::install(&crate::instance::load(dev), &src)?;
         return Ok(Installed { bundle_id, answer, build: None, notes: vec![], converted: None });
@@ -209,6 +211,14 @@ pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
     crate::simctl::need_booted(&Dev::new(dev))?;
     let src = crate::devapp::fetch(input)?;
     let work = crate::devapp::work_dir().join(format!("install-{}-{}", std::process::id(), crate::simctl::rand_hex(8)));
+    if mac {
+        let r = crate::devapp::mac_app(&src, &work).and_then(|app| {
+            let answer = install_app(dev, &app)?;
+            Ok(Installed { bundle_id: bundle_id(&app).unwrap_or_default(), answer, build: None, notes: vec![], converted: None })
+        });
+        let _ = std::fs::remove_dir_all(&work);
+        return r;
+    }
     let r = crate::devapp::prepare(&src, &work).and_then(|p| {
         anyhow::ensure!(p.app.join("Info.plist").is_file(), "{input}: not an app (no Info.plist)");
         let answer = install_app(dev, &p.app)?;
@@ -224,7 +234,7 @@ pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
 /// so an uninstall writes no new image.
 pub fn uninstall_at(dev: &Path, bundle_id: &str) -> Result<String> {
     crate::simctl::need_booted(&Dev::new(dev))?;
-    if crate::retail::is_retail(dev) {
+    if crate::retail::is_retail(dev) && !crate::retail::guest::is_mac(dev) {
         retail_remove(dev, bundle_id)?;
     }
     line_request(&crate::devlife::data(dev), &format!("uninstall {bundle_id}"), |l| l.starts_with(&format!("uninstall {bundle_id}:")), 60)

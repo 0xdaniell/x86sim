@@ -608,18 +608,11 @@ pub fn inspect(input: &Path, work: &Path) -> Result<Prepared> {
     prepare_opts(input, work, false)
 }
 
-fn prepare_opts(input: &Path, work: &Path, convert: bool) -> Result<Prepared> {
+/// The .app `input` is or holds, what kind of input it is, and whether it was unpacked (into `work`, made fresh)
+fn find_app(input: &Path, work: &Path) -> Result<(PathBuf, &'static str, bool)> {
     let input = input.canonicalize().with_context(|| input.display().to_string())?;
     let ext = input.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let mut notes = vec![];
-    let fresh = |d: &Path| -> Result<()> {
-        if d.exists() {
-            std::fs::remove_dir_all(d)?;
-        }
-        std::fs::create_dir_all(d)?;
-        Ok(())
-    };
-    let (src, mut kind, unpacked) = if input.is_dir() && ext == "app" {
+    Ok(if input.is_dir() && ext == "app" {
         (input.clone(), "app", false)
     } else if input.is_dir() && ext == "xcarchive" {
         (only_app(&input.join("Products/Applications"), "xcarchive")?, "xcarchive", false)
@@ -643,7 +636,27 @@ fn prepare_opts(input: &Path, work: &Path, convert: bool) -> Result<Prepared> {
         }
     } else {
         bail!("{}: give an .app, .ipa, .xcarchive, or a .zip / .tar.gz / .tar holding one", input.display());
-    };
+    })
+}
+
+/// A Mac app, taken as it is (a retail Mac's install)
+pub fn mac_app(input: &Path, work: &Path) -> Result<PathBuf> {
+    let app = find_app(input, work)?.0;
+    anyhow::ensure!(app.join("Contents/Info.plist").is_file(), "{}: not a Mac app (no Contents/Info.plist)", input.display());
+    Ok(app)
+}
+
+fn fresh(d: &Path) -> Result<()> {
+    if d.exists() {
+        std::fs::remove_dir_all(d)?;
+    }
+    std::fs::create_dir_all(d)?;
+    Ok(())
+}
+
+fn prepare_opts(input: &Path, work: &Path, convert: bool) -> Result<Prepared> {
+    let mut notes = vec![];
+    let (src, mut kind, unpacked) = find_app(input, work)?;
     anyhow::ensure!(src.join("Info.plist").is_file(), "{} is not an app bundle (no Info.plist)", src.display());
 
     // look first: what platform, encryption, slices

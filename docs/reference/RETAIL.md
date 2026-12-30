@@ -11,7 +11,7 @@ through the same frame ring and input socket.
 simulator device, and some simulator features — watch pairing above all — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
-log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac and Vision Pro have none of these parts yet ([Parity](#parity)).
+log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac has the app commands and the system log; a Vision Pro has none of these parts yet ([Parity](#parity)).
 Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
@@ -544,9 +544,17 @@ watchOS 27's welcome tour ("hello", Start), which lets no app open while it is u
 
 HomeView gets an Apple TV's parts; that was not tried.
 
-On a retail Mac and Vision Pro, x86Sim's guest parts are not installed yet: the device lifecycle, display, screenshots, recordings,
-audio, GPU, input, copies (`erase`, `clone`, `saved`, `pool`) and limits commands work, and every group served by guest
-parts refuses with exit 3.
+A retail Mac has the app commands (`listapps`, `appinfo`, `launch` with its arguments, environment and `--console`,
+`terminate`, `openurl`, `install`, `uninstall`, `pidof`), `spawn` and macOS's own `log`. Its part (`host/openurl/mac.m`)
+is an agent of its user's session, which `fwprep job` puts among macOS's own, with its files in `~/Library/x86sim`
+(`X86SIM_HOME`). So they answer once the user has logged in: `x86sim type darwin --keys`, then `x86sim key return`.
+`install` takes a Mac app, as a folder or in a zip or tarball, and copies it to `/Applications`. `terminate` gives an
+app 1.5 s to quit by itself, then ends it. Apple's own apps are not uninstalled. `push`, settings, and the
+accessibility/agent tools are not on a Mac yet.
+
+On a retail Mac and Vision Pro, the device lifecycle, display, screenshots, recordings, audio, GPU, input, copies
+(`erase`, `clone`, `saved`, `pool`) and limits commands work, and every group served by guest parts they do not have
+refuses with exit 3.
 
 | Command | Retail | What, or what is missing |
 |---|---|---|

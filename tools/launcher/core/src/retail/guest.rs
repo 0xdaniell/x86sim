@@ -13,12 +13,16 @@
 //!   third-party app whose capture is on, as on a simulator; their folder is [`HOME`]/x86sim-net (crate::net::dir).
 //!   In webinspectord it listens at [`RWI`] for Web Inspector's debuggers (simshim_rwi.c; crate::rwi), which the boot
 //!   turns on ([`WEB_INSPECTOR`]), as a simulator has it.
+//! A Mac has openurl alone ([`install_mac`]; host/openurl/mac.m).
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 /// openurl's HOME in the guest, the mobile user's: tmp/x86sim-openurl (the queue), var/log/x86sim-openurl.log (its
 /// answers); core's crate::devlife::data, as a simulator device's data/ is its user's home
 pub const HOME: &str = "/private/var/mobile";
+
+/// The same on a retail Mac, in its user's Library
+const MAC_HOME: &str = "/Users/darwin/Library/x86sim";
 
 /// simax's sockets: not in HOME's tmp, which iOS empties early in its boot
 pub const AX: &str = "/private/var/x86sim/ax";
@@ -100,18 +104,19 @@ fn at(root: &Path, guest: &str) -> PathBuf {
 }
 
 /// The system a device's parts are built for, as X86SIM_PLATFORM of build/mac-build-arm64-shims.sh names it; None: none are
-/// (a Mac, a Vision Pro). An Apple TV and a Watch have the first four, the log's reader, the installer and the network service: the rest are an iPhone's and iPad's.
+/// (a Vision Pro). An Apple TV and a Watch have the first four, the log's reader, the installer and the network service: the rest are an iPhone's and iPad's.
 fn os(driver: super::Driver) -> Option<&'static str> {
     match driver {
         super::Driver::Phone => Some("iphoneos"),
         super::Driver::Tv => Some("appletvos"),
         super::Driver::Watch => Some("watchdevice"),
-        super::Driver::Mac | super::Driver::Vision => None,
+        super::Driver::Mac => Some("macos"),
+        super::Driver::Vision => None,
     }
 }
 
 pub(super) fn takes(driver: super::Driver) -> bool {
-    os(driver).is_some()
+    os(driver).is_some() && driver != super::Driver::Mac // (its few parts: install_mac)
 }
 
 /// Whether the part named so is built for the device's system
@@ -134,6 +139,9 @@ pub fn serves(dir: &Path) -> bool {
 /// job and folders; without a build of openurl none of ours stays in the root
 pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     let of = |part: &str| crate::aot::repo_root().join(part.replace("OS", os(driver).unwrap_or_default()));
+    if driver == super::Driver::Mac {
+        return install_mac(root, &of(PARTS[0].0));
+    }
     if !takes(driver) {
         return Ok(());
     }
@@ -175,6 +183,38 @@ pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
         put_job(root, BLUETOOTH, PARTS[8].1, &[("HOME", HOME), ("X86SIM_BT_SERVICE", BLUETOOTH)], &[("MachServices", service)])?;
     } else {
         let _ = std::fs::remove_file(job(root, BLUETOOTH));
+    }
+    Ok(())
+}
+
+/// A Mac's: openurl alone, an agent of its user's session (Aqua), where apps are opened. fwprep puts it among macOS's own
+/// agents: one in /Library/LaunchAgents is announced to the user, "can run in the background"
+fn install_mac(root: &Path, openurl: &Path) -> Result<()> {
+    let (program, agent) = (at(root, PARTS[0].1), job(root, OPENURL));
+    if !openurl.is_file() {
+        let _ = std::fs::remove_file(agent);
+        return Ok(());
+    }
+    std::fs::create_dir_all(program.parent().unwrap_or(root))?;
+    super::run::copy_changed(openurl, &program)?;
+    for d in ["tmp", "var/log"] {
+        std::fs::create_dir_all(at(root, MAC_HOME).join(d))?;
+    }
+    let mut env = plist::Dictionary::new();
+    env.insert("X86SIM_HOME".into(), MAC_HOME.into());
+    env.insert("X86SIM_BRIDGE".into(), "own".into());
+    let mut j = plist::Dictionary::new();
+    j.insert("Label".into(), OPENURL.into());
+    j.insert("ProgramArguments".into(), plist::Value::Array(vec![PARTS[0].1.into()]));
+    j.insert("EnvironmentVariables".into(), env.into());
+    j.insert("LimitLoadToSessionType".into(), "Aqua".into());
+    j.insert("RunAtLoad".into(), true.into());
+    j.insert("KeepAlive".into(), true.into());
+    let mut b = vec![];
+    plist::to_writer_xml(&mut b, &plist::Value::Dictionary(j))?;
+    std::fs::create_dir_all(agent.parent().unwrap_or(root))?;
+    if std::fs::read(&agent).ok() != Some(b.clone()) {
+        std::fs::write(&agent, b)?;
     }
     Ok(())
 }
@@ -260,7 +300,21 @@ pub fn in_guest(p: &Path) -> Option<String> {
 
 /// openurl's HOME as the host reaches it (crate::devlife::data)
 pub fn data(dir: &Path) -> PathBuf {
-    at_root(dir, HOME)
+    at_root(dir, home(dir))
+}
+
+/// ... and as the device has it
+pub fn home(dir: &Path) -> &'static str {
+    if is_mac(dir) {
+        MAC_HOME
+    } else {
+        HOME
+    }
+}
+
+/// A retail Mac: its apps are Mac apps, in /Applications
+pub fn is_mac(dir: &Path) -> bool {
+    super::of_dir(dir).is_some_and(|f| f.driver == super::Driver::Mac)
 }
 
 #[cfg(test)]
