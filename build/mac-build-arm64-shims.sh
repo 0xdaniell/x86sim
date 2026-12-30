@@ -70,11 +70,11 @@ simshim)
 		cc -c -o simshim.o simshim.c && cc -c -o simshim_net.o simshim_net.c && cc -c -o abort.o simshim_abort.c && cc -c -o xct.o simshim_xct.c && cc -c -o haptics.o simshim_haptics.c && cc -c -o arkit.o simshim_arkit.c && cc -c -o ringtone.o simshim_ringtone.c && cc -c -o nfc.o simshim_nfc.c && cc -c -o diagd.o simshim_diagd.c && cc -c -o iosurface.o simshim_iosurface.c && cc -c -o aps.o simshim_aps.c && cc -c -o decmpfs.o simshim_decmpfs.c && cc -c -DSIMSHIM_OSLOG -o oslog.o oslogdiag.m &&
 		cc -dynamiclib -framework IOKit -framework CoreFoundation -lobjc -lsqlite3 -lcompression -Wl,-U,_BSPathExistsOnSystemPartition -Wl,-U,_IOSurfaceLookup -Wl,-U,_IOSurfaceGetID -Wl,-U,_IOSurfaceRemoveValue -o libsimshim.dylib simshim.o simshim_net.o oslog.o abort.o xct.o haptics.o arkit.o ringtone.o nfc.o decmpfs.o diagd.o iosurface.o aps.o" ;;
 simfeatures)
-	# a retail device's haptics, NFC, ARKit and Face ID parts in third-party apps (loaded by simshim_load.c)
+	# a retail device's haptics, NFC, ARKit, Face ID and Bluetooth parts in third-party apps (loaded by simshim_load.c)
 	[ "$SUF" = -iphoneos ] || { echo "simfeatures: real iOS only (a simulator's libsimshim has them)" >&2; exit 1; }
-	tar cf - -C "$X/host/simshim/compat" simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_biometric.m simshim_log.c simshim_real.h simshim_log.h | build a64feat "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" "$CC \
+	tar cf - -C "$X/host/simshim/compat" simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_biometric.m simshim_bluetooth.m simshim_log.c simshim_real.h simshim_log.h | build a64feat "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" "$CC \
 		-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimfeatures.dylib -framework Foundation -framework UIKit -framework CoreGraphics -lobjc \
-		-o libsimfeatures.dylib simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c -fobjc-arc simshim_biometric.m"
+		-o libsimfeatures.dylib simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c -fobjc-arc simshim_biometric.m simshim_bluetooth.m"
 	devsign lib "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" ;;
 oslog)
 	# a retail device's /usr/bin/log (x86sim log stream | show): a simulator's runtime has Apple's
@@ -202,7 +202,8 @@ bluetoothsim)
 	# Bluetooth LE with virtual peripherals: bluetoothd's com.apple.server.bluetooth.le.att.xpc (job
 	# com.x86sim.bluetoothsim, started at a CBManager's first lookup; x86sim bluetooth)
 	tar cf - -C "$X/host/bluetoothsim" bluetoothsim.m | build_exe a64btsim "$X/host/bluetoothsim/arm64$SUF/bluetoothsim" "$CC \
-		-O1 -g -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o bluetoothsim bluetoothsim.m" ;;
+		-O1 -g -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o bluetoothsim bluetoothsim.m"
+	[ "$SUF" != -iphoneos ] || devsign exe "$X/host/bluetoothsim/arm64$SUF/bluetoothsim" ;;
 fseventsd)
 	# the Mac fseventsd stand-in (job com.x86sim.fseventsd, com.apple.FSEvents, started at the first lookup)
 	tar cf - -C "$X/host/fseventsd" fseventsd.c -C "$X/host/common" machcompat.h | build_exe a64fsed "$X/host/fseventsd/arm64$SUF/fseventsd" "$CC \

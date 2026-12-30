@@ -239,11 +239,11 @@ mod tests {
         let retail = crate::dev::testutil::tmp("features-retail");
         std::fs::write(retail.join(crate::retail::MARKER), r#"{"firmware": "iPhone14-7_27.3.1_24C101"}"#).unwrap();
         let ids = |d: &Path| list(d).into_iter().map(|f| f.id).collect::<Vec<_>>();
-        assert!(ids(&retail).contains(&"icloud".into()) && !ids(&retail).contains(&"bluetooth".into()));
+        assert!(ids(&retail).contains(&"icloud".into()) && !ids(&retail).contains(&"clock".into()));
         assert!(ids(&sim).contains(&"bluetooth".into()) && !ids(&sim).contains(&"icloud".into()));
         // (iOS's own parts are on, x86Sim's off until asked for)
-        assert!(list(&retail).iter().all(|f| f.enabled == f.default && f.default != ["motion", "bgtask", "haptics", "nfc", "arkit", "camera"].contains(&f.id.as_str())));
-        assert!(set(&retail, "bluetooth", false).is_err() && set(&sim, "icloud", false).is_err());
+        assert!(list(&retail).iter().all(|f| f.enabled == f.default && f.default != ["motion", "bgtask", "haptics", "nfc", "arkit", "camera", "bluetooth"].contains(&f.id.as_str())));
+        assert!(set(&retail, "clock", false).is_err() && set(&sim, "icloud", false).is_err());
         for (d, off) in [(&sim, "widgets"), (&retail, "icloud")] {
             assert_eq!(preset_of(&load(d)).as_deref(), Some("full"));
             apply_preset(d, "lean").unwrap();

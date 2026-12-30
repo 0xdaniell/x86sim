@@ -341,7 +341,7 @@ fn share_cache(fw: &super::Firmware, dir: &Path, upper: &Path) -> Result<()> {
 /// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
 /// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
 /// than the one that made the root (stamped: ms when current)
-fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
+fn install_guest(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     let from = match driver {
         super::Driver::Phone => Some("guest"),
         super::Driver::Mac => Some("guest-mac"),
@@ -351,7 +351,7 @@ fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
         copy_tree(&src, root)?;
     }
     // x86Sim's own (openurl's job too, which fwprep job registers)
-    super::guest::install(root, driver)?;
+    super::guest::install(root, dev, driver)?;
     if driver == super::Driver::Tv {
         // interrupted boots counted here send PreBoard into its hardware recovery
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
@@ -470,7 +470,7 @@ pub fn run(dir: &Path) -> Result<i32> {
             Err(e) => eprintln!("retail: the camera: {e:#}"),
         }
     }
-    if let Err(e) = install_guest(&p.root, fw.driver) {
+    if let Err(e) = install_guest(&p.root, dir, fw.driver) {
         eprintln!("retail: the guest's daemons: {e:#}");
     }
     if fw.driver == super::Driver::Phone {

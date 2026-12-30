@@ -31,7 +31,7 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
 /// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 8] = [
+const PARTS: [(&str, &str); 9] = [
     ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
@@ -40,6 +40,7 @@ const PARTS: [(&str, &str); 8] = [
     ("host/simbg/arm64-iphoneos/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
     ("host/simshim/arm64-iphoneos/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
     ("host/oslog/arm64-iphoneos/log", LOG),
+    ("host/bluetoothsim/arm64-iphoneos/bluetoothsim", "/usr/libexec/x86sim/bluetoothsim"),
 ];
 
 /// The system log's reader (crate::simctl, `x86sim log`)
@@ -47,16 +48,44 @@ pub const LOG: &str = "/usr/bin/log";
 
 /// The parts libsimshim loads into third-party apps for a device feature: the feature, its part, and the environment that
 /// names the part and what it works with (~: [`HOME`]), as crate::mksimdevice's for a simulator
-const APP_PARTS: [(&str, usize, &str, &str, &str); 5] = [
+const APP_PARTS: [(&str, usize, &str, &str, &str); 6] = [
     ("motion", 4, "X86SIM_MOTION_DYLIB", "X86SIM_MOTION_DIR", "~/x86sim-motion"),
     ("bgtask", 5, "X86SIM_BG_DYLIB", "X86SIM_BG_DIR", "~/x86sim-bg"),
     ("haptics", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_HAPTICS_LOG", "~/x86sim-haptics.jsonl"),
     ("nfc", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_NFC_DIR", "~/x86sim-nfc"),
     ("arkit", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_ARKIT", "1"),
+    ("bluetooth", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_BT_SERVICE", BLUETOOTH),
 ];
 
-/// launchd's job for openurl, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
-const JOB: &str = "/private/var/idroid/LaunchDaemons/com.x86sim.openurl.plist";
+/// The virtual Bluetooth radio's label and Mach service (host/bluetoothsim): iOS's own bluetoothd keeps its own
+const BLUETOOTH: &str = "com.x86sim.bluetoothsim";
+const OPENURL: &str = "com.x86sim.openurl";
+
+/// launchd's job `label`, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
+fn job(root: &Path, label: &str) -> PathBuf {
+    at(root, &format!("/private/var/idroid/LaunchDaemons/{label}.plist"))
+}
+
+/// Writes that job, where it differs: `program` as the mobile user, whom apps and their settings belong to, as a
+/// simulator's processes are all the user's; `more` on top of that
+fn put_job(root: &Path, label: &str, program: &str, env: &[(&str, &str)], more: &[(&str, plist::Value)]) -> Result<()> {
+    let mut j = plist::Dictionary::new();
+    j.insert("Label".into(), label.into());
+    j.insert("ProgramArguments".into(), plist::Value::Array(vec![program.into()]));
+    j.insert("EnvironmentVariables".into(), plist::Value::Dictionary(env.iter().map(|(k, v)| (k.to_string(), plist::Value::from(*v))).collect()));
+    j.insert("UserName".into(), "mobile".into());
+    for (k, v) in more {
+        j.insert(k.to_string(), v.clone());
+    }
+    let job = job(root, label);
+    std::fs::create_dir_all(job.parent().unwrap_or(root))?;
+    let mut b = vec![];
+    plist::to_writer_xml(&mut b, &plist::Value::Dictionary(j))?;
+    if std::fs::read(&job).ok() != Some(b.clone()) {
+        std::fs::write(&job, b)?;
+    }
+    Ok(())
+}
 
 fn at(root: &Path, guest: &str) -> PathBuf {
     root.join(guest.trim_start_matches('/'))
@@ -74,12 +103,11 @@ pub fn serves(dir: &Path) -> bool {
 
 /// Ours into the device's root `root` (mounted: the boot's own), before `fwprep job`: the parts that are built, openurl's
 /// job and folders; without a build of openurl none of ours stays in the root
-pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
-    let job = at(root, JOB);
+pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     let built = takes(driver) && crate::aot::repo_root().join(PARTS[0].0).is_file();
     if !built {
-        for p in std::iter::once(JOB).chain(PARTS.map(|p| p.1)) {
-            let _ = std::fs::remove_file(at(root, p));
+        for p in PARTS.map(|p| at(root, p.1)).into_iter().chain([job(root, OPENURL), job(root, BLUETOOTH)]) {
+            let _ = std::fs::remove_file(p);
         }
         return Ok(());
     }
@@ -99,24 +127,15 @@ pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
     }
     web_inspector_on(&at(root, WEB_INSPECTOR))?;
     super::devimage::install_job(root)?;
-    let mut env = plist::Dictionary::new();
-    env.insert("HOME".into(), HOME.into());
     // x86Sim's own app commands (own.m): Apple's CoreSimulatorBridge is a simulator's
-    env.insert("X86SIM_BRIDGE".into(), "own".into());
-    let mut j = plist::Dictionary::new();
-    j.insert("Label".into(), "com.x86sim.openurl".into());
-    j.insert("ProgramArguments".into(), plist::Value::Array(vec![PARTS[0].1.into()]));
-    j.insert("EnvironmentVariables".into(), env.into());
-    // the user apps and their settings belong to, as a simulator's processes are all the user's
-    j.insert("UserName".into(), "mobile".into());
-    j.insert("RunAtLoad".into(), true.into());
-    j.insert("KeepAlive".into(), true.into());
-    j.insert("ProcessType".into(), "Interactive".into());
-    std::fs::create_dir_all(job.parent().unwrap_or(root))?;
-    let mut b = vec![];
-    plist::to_writer_xml(&mut b, &plist::Value::Dictionary(j))?;
-    if std::fs::read(&job).ok() != Some(b.clone()) {
-        std::fs::write(&job, b)?;
+    let always = [("RunAtLoad", true.into()), ("KeepAlive", true.into()), ("ProcessType", "Interactive".into())];
+    put_job(root, OPENURL, PARTS[0].1, &[("HOME", HOME), ("X86SIM_BRIDGE", "own")], &always)?;
+    // (started by the first app that looks for it)
+    if app_env(root, dev).contains_key("X86SIM_BT_SERVICE") {
+        let service = plist::Value::Dictionary([(BLUETOOTH.to_string(), plist::Value::from(true))].into_iter().collect());
+        put_job(root, BLUETOOTH, PARTS[8].1, &[("HOME", HOME), ("X86SIM_BT_SERVICE", BLUETOOTH)], &[("MachServices", service)])?;
+    } else {
+        let _ = std::fs::remove_file(job(root, BLUETOOTH));
     }
     Ok(())
 }
