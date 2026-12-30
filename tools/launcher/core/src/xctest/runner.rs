@@ -680,6 +680,7 @@ impl<'c> Runner<'c> {
         }
         let auto = self.rtroot.join("Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework");
         sc.automation = auto.is_dir().then(|| dv(&auto));
+        sc.retail = self.staged.is_some();
         sc.project =
             self.a.spm_project.clone().or(targets.iter().find_map(|t| t.container.clone())).or_else(|| Some(super::writer::guess_project(&targets.iter().map(|t| t.name.clone()).collect::<Vec<_>>())));
         sc

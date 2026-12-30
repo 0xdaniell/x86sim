@@ -156,6 +156,7 @@ pub mod oom;
 /// Pausing a running device: its scope's cgroup frozen (no CPU, memory kept), thawed to resume
 pub mod pause;
 /// host/openurl's queue: URLs to open, requests and their answers (simctl / devctl), os_log files
+mod objcnames;
 pub mod openurl;
 pub mod ring;
 /// Web Inspector: Safari and WKWebView pages over webinspectord (RWI)

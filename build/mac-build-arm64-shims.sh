@@ -70,12 +70,18 @@ simshim)
 		cc -c -o simshim.o simshim.c && cc -c -o simshim_net.o simshim_net.c && cc -c -o abort.o simshim_abort.c && cc -c -o xct.o simshim_xct.c && cc -c -o haptics.o simshim_haptics.c && cc -c -o arkit.o simshim_arkit.c && cc -c -o ringtone.o simshim_ringtone.c && cc -c -o nfc.o simshim_nfc.c && cc -c -o diagd.o simshim_diagd.c && cc -c -o iosurface.o simshim_iosurface.c && cc -c -o aps.o simshim_aps.c && cc -c -o decmpfs.o simshim_decmpfs.c && cc -c -DSIMSHIM_OSLOG -o oslog.o oslogdiag.m &&
 		cc -dynamiclib -framework IOKit -framework CoreFoundation -lobjc -lsqlite3 -lcompression -Wl,-U,_BSPathExistsOnSystemPartition -Wl,-U,_IOSurfaceLookup -Wl,-U,_IOSurfaceGetID -Wl,-U,_IOSurfaceRemoveValue -o libsimshim.dylib simshim.o simshim_net.o oslog.o abort.o xct.o haptics.o arkit.o ringtone.o nfc.o decmpfs.o diagd.o iosurface.o aps.o" ;;
 simfeatures)
-	# a retail device's haptics, NFC and ARKit parts in third-party apps (loaded by simshim_load.c)
+	# a retail device's haptics, NFC, ARKit and Face ID parts in third-party apps (loaded by simshim_load.c)
 	[ "$SUF" = -iphoneos ] || { echo "simfeatures: real iOS only (a simulator's libsimshim has them)" >&2; exit 1; }
-	tar cf - -C "$X/host/simshim/compat" simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c simshim_real.h simshim_log.h | build a64feat "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" "$CC \
-		-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimfeatures.dylib -framework CoreFoundation -lobjc \
-		-o libsimfeatures.dylib simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c"
+	tar cf - -C "$X/host/simshim/compat" simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_biometric.m simshim_log.c simshim_real.h simshim_log.h | build a64feat "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" "$CC \
+		-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimfeatures.dylib -framework Foundation -framework UIKit -framework CoreGraphics -lobjc \
+		-o libsimfeatures.dylib simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c -fobjc-arc simshim_biometric.m"
 	devsign lib "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" ;;
+oslog)
+	# a retail device's /usr/bin/log (x86sim log stream | show): a simulator's runtime has Apple's
+	[ "$SUF" = -iphoneos ] || { echo "oslog: real iOS only (X86SIM_PLATFORM=iphoneos)" >&2; exit 1; }
+	tar cf - -C "$X/host/oslog" log.m | build_exe a64log "$X/host/oslog/arm64$SUF/log" "$CC \
+		-O1 -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o log log.m"
+	devsign exe "$X/host/oslog/arm64$SUF/log" "$X/host/oslog/log.entitlements" ;;
 simnet)
 	# network capture for agents (net_capture / net_log / net_mock): libsimshim dlopens it only into third-party apps
 	# whose capture is on (docs/protocols/NET.md)
@@ -148,6 +154,18 @@ idroid-installd)
 	tar cf - -C "$X/external/idroid/guest/installer" . | build_exe a64installd "$X/host/idroid/arm64$SUF/idroid-installd" "$CC \
 		-O1 -Wall -fobjc-arc -framework Foundation -o idroid-installd idroid-installd.m"
 	devsign exe "$X/host/idroid/arm64$SUF/idroid-installd" "$X/external/idroid/guest/installer/entitlements.plist" ;;
+idroid-camera)
+	# iDroid's capture provider for a retail iPhone's or iPad's cameracaptured (guest/camera of x86Sim's fork; its own
+	# scripts/build-camera.sh): x86sim camera feeds it (core retail/camera.rs). vImage's headers are the Mac SDK's: the
+	# phone SDKs made from a firmware have none
+	[ "$SUF" = -iphoneos ] || { echo "idroid-camera: real iOS only (X86SIM_PLATFORM=iphoneos)" >&2; exit 1; }
+	tar cf - -C "$X/external/idroid" guest/camera guest/carplay | build a64ispcam "$X/host/idroid/arm64$SUF/ISP.mediacapture" "
+		$CC -O2 -w -fno-autolink -fno-objc-arc -iframework $X/sdks/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Frameworks \
+		-c guest/camera/provider.m guest/camera/preview-layer.m guest/camera/encoder.m &&
+		$CC -dynamiclib -framework Foundation -framework CoreMedia -framework CoreVideo -framework Accelerate -framework CoreFoundation \
+		-framework VideoToolbox -Wl,-undefined,dynamic_lookup -install_name /System/Library/MediaCapture/ISP.mediacapture \
+		-o ISP.mediacapture provider.o preview-layer.o encoder.o"
+	devsign lib "$X/host/idroid/arm64$SUF/ISP.mediacapture" ;;
 openurl)
 	# arm64 sim target. Linux inotify via svc #0xfffe.
 	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h applink.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \

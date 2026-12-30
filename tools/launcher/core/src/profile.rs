@@ -60,6 +60,8 @@ pub struct Target {
     pub gpid: i32,
     pub hpid: i32,
     pub label: String,
+    /// a retail device's folder
+    pub device: Option<PathBuf>,
 }
 
 pub fn udid_of(dir: &Path) -> Option<String> {
@@ -90,7 +92,9 @@ pub fn linux_pid(gpid: i32, udid: &str) -> Option<i32> {
 
 /// APP (bundle id) or PID of a phone's process.
 pub fn resolve(inst: &Instance, app: &str) -> Result<Target> {
-    let udid = udid_of(&inst.dir).ok_or_else(|| anyhow!("{} has no sim.env (never booted?)", inst.name))?;
+    let retail = crate::retail::is_retail(&inst.dir);
+    // (ikernel goes by another name than the device's own UDID: crate::debug)
+    let udid = if retail { crate::debug::udid(&crate::simctl::Dev::new(&inst.dir))? } else { udid_of(&inst.dir).ok_or_else(|| anyhow!("{} has no sim.env (never booted?)", inst.name))? };
     let gpid: i32 = if let Ok(p) = app.parse() {
         p
     } else {
@@ -99,8 +103,15 @@ pub fn resolve(inst: &Instance, app: &str) -> Result<Target> {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
         s.parse().map_err(|_| anyhow!("{app} is not running on {} (x86sim launch {app})", inst.name))?
     };
-    let hpid = linux_pid(gpid, &udid).ok_or_else(|| anyhow!("no process {gpid} on {}", inst.name))?;
-    Ok(Target { udid, gpid, hpid, label: app.to_string() })
+    let hpid = if retail {
+        let procs = crate::debug::retail_procs(&crate::simctl::Dev::new(&inst.dir)).unwrap_or_default();
+        procs.iter().find(|p| p.pid as i32 == gpid).map(|p| p.host_pid as i32)
+    } else {
+        linux_pid(gpid, &udid)
+    }
+    .ok_or_else(|| anyhow!("no process {gpid} on {}", inst.name))?;
+    let device = retail.then(|| inst.dir.clone());
+    Ok(Target { udid, gpid, hpid, label: app.to_string(), device })
 }
 
 /// The process's request file. Where the phone's processes read run-time requests: the launcher's run dir, which
@@ -112,6 +123,9 @@ fn request_path(t: &Target) -> PathBuf {
 fn request(t: &Target, body: &str) -> Result<()> {
     let p = request_path(t);
     std::fs::write(&p, body).with_context(|| format!("writing {}", p.display()))?;
+    if let Some(dev) = &t.device {
+        return crate::debug::nudge_retail(dev, t.gpid).with_context(|| format!("process {}: the device's input link", t.gpid));
+    }
     // SAFETY: sigqueue(2) of a pid we just looked up
     // sigqueue with the translator's tool value: taken even when the guest has a SIGUSR1 handler (host.cpp on_usr1)
     if unsafe { libc::sigqueue(t.hpid, libc::SIGUSR1, libc::sigval { sival_ptr: TOOL_SIGVAL as *mut libc::c_void }) } != 0 {
@@ -159,18 +173,21 @@ pub fn stop(s: &Session) -> Result<PathBuf> {
     let end = Instant::now() + Duration::from_secs(if alive { 60 } else { 1 });
     while Instant::now() < end {
         if s.raw.exists() {
-            return Ok(s.raw.clone());
+            break;
         }
-        if !alive || linux_pid(s.target.gpid, &s.target.udid) != Some(s.target.hpid) {
+        // SAFETY: kill(2) with signal 0 only asks whether the process is there
+        if !alive || unsafe { libc::kill(s.target.hpid, 0) } != 0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    if s.raw.exists() {
-        return Ok(s.raw.clone());
-    }
-    if part.exists() {
-        return Ok(part);
+    for p in [&s.raw, &part] {
+        if p.exists() {
+            if let Some(d) = &s.target.device {
+                writeln!(std::fs::OpenOptions::new().append(true).open(p)?, "D {}", d.display())?;
+            }
+            return Ok(p.clone());
+        }
     }
     bail!("no profile from process {} ({})", s.target.gpid, s.raw.display())
 }
@@ -204,6 +221,8 @@ pub struct Raw {
     pub lost: u64,
     pub complete: bool,
     pub warning: Option<String>,
+    /// the retail device it was taken on: the images' files are in it
+    pub device: Option<PathBuf>,
 }
 
 fn hx(s: &str) -> u64 {
@@ -238,6 +257,7 @@ pub fn parse_raw(text: &str) -> Raw {
                 r.mode = m.to_string();
                 r.period_us = p.trim().parse().unwrap_or(1000);
             }
+            "D" => r.device = Some(rest.into()),
             "W" => r.warning = Some(rest.to_string()),
             "B" => {
                 if let Some((a, b)) = rest.split_once(' ') {
@@ -322,7 +342,8 @@ pub fn symbols(h: &Header, mem: &dyn AddrSpace, slide: u64) -> Vec<(u64, Option<
                 }
                 let end = st[sx..].iter().position(|&c| c == 0).map(|n| sx + n).unwrap_or(st.len());
                 let name = String::from_utf8_lossy(&st[sx..end]).into_owned();
-                if name.is_empty() || name.starts_with("ltmp") || name.starts_with("l_") {
+                // (a device's cache: what Apple keeps to itself)
+                if name.is_empty() || name == "<redacted>" || name.starts_with("ltmp") || name.starts_with("l_") {
                     continue;
                 }
                 let slot = v.entry(a.wrapping_add(slide)).or_insert(None);
@@ -347,6 +368,7 @@ fn text_size(h: &Header) -> u64 {
 impl Symbolizer {
     /// The images of a raw profile, read from the phone's runtime (dyld cache) and the files of the others.
     pub fn new(raw: &Raw, runtime_root: Option<&Path>, hit: &dyn Fn(u64, u64) -> bool) -> Symbolizer {
+        let retail = raw.device.as_deref().map(crate::simctl::Dev::new);
         let cache = runtime_root.and_then(|r| Cache::open(r).ok());
         let by_path: HashMap<&str, usize> = cache.as_ref().map(|c| c.images.iter().enumerate().map(|(i, im)| (im.path.as_str(), i)).collect()).unwrap_or_default();
         let mut imgs = Vec::new();
@@ -361,13 +383,20 @@ impl Symbolizer {
                 let Some(h) = c.header(im) else { continue };
                 let slide = mh.wrapping_sub(im.addr);
                 let (lo, hi) = (*mh, mh + text_size(&h));
-                let syms = if hit(lo, hi) { symbols(&h, c, slide) } else { Vec::new() };
+                let mut syms = if hit(lo, hi) { symbols(&h, c, slide) } else { Vec::new() };
+                if retail.is_some() && !syms.is_empty() {
+                    let named: HashMap<u64, String> = crate::objcnames::of(c, &h).into_iter().map(|(a, n)| (a.wrapping_add(slide), n)).collect();
+                    for (a, n) in syms.iter_mut().filter(|s| s.1.is_none()) {
+                        *n = named.get(a).cloned();
+                    }
+                }
                 imgs.push(Img { lo, hi, name, syms });
             } else {
                 files.push((*mh, lin, name));
             }
         }
         for (mh, lin, name) in files {
+            let lin = retail.as_ref().map_or(PathBuf::from(&lin), |d| crate::debug::retail_host_path(d, &lin));
             let Ok(bytes) = std::fs::read(&lin) else { continue };
             let Some(fi) = FileImage::parse(&bytes) else { continue };
             let h = &fi.header;
@@ -547,7 +576,7 @@ pub fn symbolicate(raw: &Raw, runtime_root: Option<&Path>) -> Profile {
             let host = raw.hosts.get(&s.ip).map(String::as_str).unwrap_or("-");
             let obj = host.split(' ').next().unwrap_or("-");
             let obj = obj.rsplit('/').next().unwrap_or(obj);
-            let what = if obj.starts_with("libarm64jit.so") {
+            let what = if obj.starts_with("libarm64jit.so") || obj == "ikernel" {
                 "[translator]"
             } else if obj == "-" || obj == "anon" || obj.starts_with('[') {
                 "[translator: code cache runtime]"
@@ -897,7 +926,7 @@ fn cli_inner(args: &[String]) -> Result<()> {
     let (target, rt) = if let Some(u) = udid {
         let gpid: i32 = app.parse().context("--udid takes a PID")?;
         let hpid = linux_pid(gpid, &u).ok_or_else(|| anyhow!("no process {gpid} with SIMULATOR_UDID {u}"))?;
-        (Target { udid: u, gpid, hpid, label: app.clone() }, runtime)
+        (Target { udid: u, gpid, hpid, label: app.clone(), device: None }, runtime)
     } else {
         let inst = match phone.as_deref() {
             Some(p) => crate::instance::find(p),

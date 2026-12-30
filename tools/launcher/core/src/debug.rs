@@ -47,18 +47,26 @@ struct Gone;
 
 /// The process's stub socket: a running process is asked to start it (request file + SIGUSR1, again every 2 s). With
 /// `exe`, first waits until the process runs it: a process found by bundle id can still be the launch helper.
-fn retail_procs(dev: &Dev) -> Option<Vec<crate::procs::GuestProc>> {
+pub(crate) fn retail_procs(dev: &Dev) -> Option<Vec<crate::procs::GuestProc>> {
     crate::procs::list(&crate::instance::load(&dev.dir), None, None).ok()
 }
 
 /// A guest path on a retail device as the host sees it (expanding /var, /etc, /tmp symlinks inside the root)
-fn retail_host_path(dev: &Dev, guest: &str) -> PathBuf {
+pub(crate) fn retail_host_path(dev: &Dev, guest: &str) -> PathBuf {
     let norm = if matches!(guest, "/var" | "/etc" | "/tmp") || guest.starts_with("/var/") || guest.starts_with("/etc/") || guest.starts_with("/tmp/") {
         format!("/private{guest}")
     } else {
         guest.to_string()
     };
     crate::retail::guest::at_root(&dev.dir, &norm)
+}
+
+/// Has a retail device's process look for a request file (ikernel finds it by its pid in the guest: hostlink.cpp)
+pub(crate) fn nudge_retail(dev: &Path, gpid: i32) -> std::io::Result<()> {
+    let hs = dev.join("data/simhid.sock");
+    let mut s = UnixStream::connect(std::fs::canonicalize(&hs).unwrap_or(hs))?;
+    s.set_write_timeout(Some(Duration::from_millis(500)))?;
+    writeln!(s, "debug {gpid}")
 }
 
 fn ensure_stub_retail(dev: &Dev, dir: &Path, udid: &str, gpid: i32, wait: bool) -> Result<Result<PathBuf, Gone>> {
@@ -91,12 +99,7 @@ fn ensure_stub_retail(dev: &Dev, dir: &Path, udid: &str, gpid: i32, wait: bool) 
             }
             asked = Some(Instant::now());
             let _ = std::fs::File::create(dir.join(format!("x86sim-dbg-req-{udid}-{gpid}")));
-            let hs = dev.dir.join("data/simhid.sock");
-            let hs = std::fs::canonicalize(&hs).unwrap_or(hs);
-            if let Ok(mut s) = UnixStream::connect(&hs) {
-                let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-                let _ = write!(s, "debug {gpid}\n");
-            }
+            let _ = nudge_retail(&dev.dir, gpid);
         }
         std::thread::sleep(Duration::from_millis(100));
     }

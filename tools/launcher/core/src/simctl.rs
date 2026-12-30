@@ -754,6 +754,9 @@ impl LogQuery {
 
 /// The runtime's `log` (its /usr/bin/log, as the device sees it)
 fn runtime_log(dev: &Dev) -> Result<String> {
+    if crate::retail::is_retail(&dev.dir) {
+        return Ok(crate::retail::guest::LOG.into());
+    }
     let root = dev.sim_env("SIMULATOR_ROOT").unwrap_or_default();
     runtime_program(&root, "log").ok_or_else(|| fail(2, "x86sim log: the runtime has no /usr/bin/log"))
 }

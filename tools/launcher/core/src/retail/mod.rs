@@ -18,7 +18,9 @@
 //!   commands from `data/simhid.sock` into touches and buttons.
 pub mod audio;
 pub mod copies;
+pub mod camera;
 pub mod devimage;
+mod uuidtext;
 pub mod guest;
 pub mod install;
 pub mod ipsw;
