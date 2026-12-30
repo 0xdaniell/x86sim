@@ -164,7 +164,8 @@ fn run(a: &[String]) -> Result<i32> {
         _ => {
             hd.send(&a.join(" "));
             // StandBy's blurred widgets come from PosterBoard, which only the "wallpaper" feature runs
-            if verb == "standby" && a.get(1).is_some_and(|x| x == "show") && !features::load(data.parent().unwrap_or(Path::new("."))).enabled("wallpaper") {
+            let dev = data.parent().unwrap_or(Path::new("."));
+            if verb == "standby" && a.get(1).is_some_and(|x| x == "show") && !x86sim_core::retail::is_retail(dev) && !features::load(dev).enabled("wallpaper") {
                 eprintln!("simtouch: StandBy shows on a black backdrop: turn on the \"wallpaper\" feature (PosterBoard) and restart for the blurred widgets of Apple's simulator");
             }
         }

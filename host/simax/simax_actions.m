@@ -92,6 +92,69 @@ __attribute__((constructor)) static void shake_init(void) {
 	int token;
 	notify_register_dispatch("com.apple.UIKit.SimulatorShake", &token, dispatch_get_main_queue(), ^(int t) { shake(); });
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// StandBy (x86sim standby show | hide): the simulator's SpringBoard takes the state of the darwin notification below. A real
+// one asks its motion coprocessor whether the phone stands still on a charger (CoreMotion's CMMagicMountManager; this phone
+// says it is charging, and has no such coprocessor). This tells that manager, by its own way in for simulated reports, and
+// SpringBoard does the rest: it presents StandBy when locked and in landscape.
+@interface NSObject (X86SimStandBy)
+- (void)feedMountStatus:(NSInteger)status apAwake:(BOOL)awake simulated:(BOOL)simulated timestamp:(NSTimeInterval)t;
+@end
+
+static id mounts;          // SpringBoard's manager
+static uint64_t mounted;   // what was asked for
+
+static void mount(void) {
+	// (4: what -[CMMagicMountState isMounted] looks for; 1: not mounted)
+	if (mounts) [mounts feedMountStatus:mounted ? 4 : 1 apAwake:YES simulated:YES timestamp:NSProcessInfo.processInfo.systemUptime];
+}
+
+// The side button (x86sim lock): iDroid's fwprep makes a phone that never locks (SBDontLockEver: it starts at its Home
+// Screen and does not sleep while nobody touches it), and SpringBoard then ignores the button too. For the time of a press
+// it may lock.
+static BOOL may_lock;
+
+static void pressed(Class button, const char* does) {
+	SEL sel = sel_getUid(does);
+	Method m = class_getInstanceMethod(button, sel);
+	if (!m) return;
+	void (*was)(id, SEL) = (void*)method_getImplementation(m);
+	method_setImplementation(m, imp_implementationWithBlock(^(id self) {
+		may_lock = YES;
+		was(self, sel);
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ may_lock = NO; });
+	}));
+}
+
+__attribute__((constructor)) static void lock_init(void) {
+	Class button = objc_getClass("SBSleepWakeHardwareButtonInteraction"), sb = objc_getClass("SpringBoard");
+	SEL never = sel_getUid("shouldNeverLock");
+	Method n = sb ? class_getInstanceMethod(sb, never) : NULL;
+	if (!button || !n) return;
+	BOOL (*asked)(id, SEL) = (void*)method_getImplementation(n);
+	method_setImplementation(n, imp_implementationWithBlock(^BOOL(id self) { return !may_lock && asked(self, never); }));
+	pressed(button, "_performSleep");
+	pressed(button, "_performWake");
+}
+
+__attribute__((constructor)) static void standby_init(void) {
+	Class c = objc_getClass("CMMagicMountManager");
+	SEL start = sel_getUid("startMagicMountUpdatesToQueue:withHandler:");
+	Method m = c ? class_getInstanceMethod(c, start) : NULL;
+	if (!m || ![c instancesRespondToSelector:@selector(feedMountStatus:apAwake:simulated:timestamp:)] || ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]) return;
+	void (*was)(id, SEL, id, id) = (void*)method_getImplementation(m);
+	method_setImplementation(m, imp_implementationWithBlock(^(id self, id queue, id handler) {
+		was(self, start, queue, handler);
+		mounts = self;
+		if (mounted) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ mount(); });
+	}));
+	int token;
+	notify_register_dispatch("com.apple.springboard.ambient.presentation", &token, dispatch_get_main_queue(), ^(int t) {
+		notify_get_state(t, &mounted);
+		mount();
+	});
+}
 #endif
 
 BOOL simax_actions_handle(NSString* op, NSDictionary* req, void (^reply)(NSDictionary*)) {

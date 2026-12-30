@@ -389,6 +389,7 @@ fn read_frames(mut s: UnixStream, ring: &mut RingWriter, link: &Link) -> std::io
     let mut px = vec![];
     let mut cursor = Cursor::default();
     let file = cursor_file(&ring.path);
+    let mut off = false;
     loop {
         if cursor.moved {
             let mut p = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 };
@@ -411,6 +412,10 @@ fn read_frames(mut s: UnixStream, ring: &mut RingWriter, link: &Link) -> std::io
         match w(0) {
             FRAME => {
                 link.frames.fetch_add(1, Ordering::Relaxed);
+                // (one that was on its way as the screen went dark)
+                if off {
+                    ring.black();
+                }
             }
             RING => ring.make(w(1), w(2))?,
             CURSOR => {
@@ -423,7 +428,12 @@ fn read_frames(mut s: UnixStream, ring: &mut RingWriter, link: &Link) -> std::io
                 cursor.picture(w(1), w(2), &px);
             }
             CURSOR_AT => cursor.place(w(1), w(2), w(3)),
-            POWER if w(1) == 0 => ring.black(),
+            POWER => {
+                let was = std::mem::replace(&mut off, w(1) == 0);
+                if off && !was {
+                    ring.black();
+                }
+            }
             _ => {}
         }
     }
@@ -764,6 +774,11 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
                 _ => return Err("biometric: enroll|unenroll|match|nomatch [face|touch]".into()),
             }
         }
+        "standby" => match w.next() {
+            // (simax tells SpringBoard's sensor manager: host/simax/simax_actions.m)
+            Some(v @ ("show" | "hide")) => notify(link, "com.apple.springboard.ambient.presentation", Some(u64::from(v == "show")))?,
+            _ => return Err("standby: show or hide".into()),
+        },
         "gamepad" => gamepad_command(link, &w.collect::<Vec<_>>())?,
         // the rest of simhid's (hinge, gestures, ...): not on this link (caps.rs refuses those commands)
         "" => {}

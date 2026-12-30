@@ -583,7 +583,7 @@ refuses with exit 3.
 | `logs BUNDLEID` | works | its os_log and NSLog as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`) |
 | `erase`, `clone` | works | a copy of the device folder with its own UDID and, at its first boot, its own hardware identity; erase keeps both ([A device's copies](#a-devices-copies)) |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
-| `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
+| `pbsync` | works | both ways (tried 2026-12-30 with a stand-in for `wl-copy` / `wl-paste`: the test host has no desktop) |
 | `timezone` | works | at once on a running device, as Settings > General > Date & Time sets it: Set Automatically off in timed (CoreTime), then tzlinkd points `/var/db/timezone/localtime` at the zone (libutil's `tzlink`; entitlements com.apple.timed, com.apple.tzlink.allow). A simulator takes its zone at the next boot; a retail device that is off is refused |
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
 | `env` | works | each step at once on a running device, as on a simulator (`show` too) |
@@ -605,7 +605,7 @@ refuses with exit 3.
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
 | `screenshot` (`--fresh`, `--populated`, `--json`, `--scale`, `--marks`, `--target`) | works | |
-| `tap X Y`, `swipe X1 Y1 X2 Y2`, `type`, `key`, `home`, `lock`, `button` | works | device pixels, over iDroid's panel link |
+| `tap X Y`, `swipe X1 Y1 X2 Y2`, `type`, `key`, `home`, `lock`, `button` | works | device pixels, over iDroid's panel link. `lock` locks an iPhone or iPad, though iDroid sets it up never to lock by itself (`SBDontLockEver`): libsimax lets SpringBoard do it for the time of the press |
 | `pinch`, `pan2`, `dismiss` | works | in Maps: zoomed in and out, tilted with two fingers; `dismiss` answers the location prompt |
 | `raw` | works | the lines retail/panel.rs takes (`"button home down"`), one an argument |
 | `openurl URL` | works | |
@@ -616,7 +616,8 @@ refuses with exit 3.
 | `memwarn` | works | as on a simulator (`x86sim memwarn`, MCP `sim_memory_warning`, hub Simulate panel): the panel link sends `IDMW` to ikernel, which broadcasts `EVFILT_MEMORYSTATUS` (`NOTE_MEMORYSTATUS_PRESSURE_WARN`) to every watching process |
 | `biometric` | works in your apps | `LAContext` in third-party apps, with a prompt of x86Sim's own (simshim_biometric.m), Face ID or Touch ID as the model has it: there is no Secure Enclave. Not covered: keychain items behind Face ID, `evaluateAccessControl`, the question at an app's first use, Apple's own apps |
 | `gamepad` | works | as on a simulator; an Xbox Wireless Controller to apps. It is connected at the first command, and iOS takes 3 to 10 s to hand it to the app on screen: what is pressed before then is lost, so connect it first (`gamepad stick left 0 0`) |
-| `standby`, `gesture`, `trackpad` | not yet | not on iDroid's panel link |
+| `standby show\|hide` | works | an iPhone in landscape and locked, as on a simulator (`orientation landscapeleft`, `lock`; `lock` again turns the screen off). The phone says it is charging; libsimax tells SpringBoard's CoreMotion that it stands on a charger. The first time iOS shows its welcome to StandBy |
+| `gesture`, `trackpad` | not yet | not on iDroid's panel link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
@@ -649,7 +650,7 @@ refuses with exit 3.
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
 | `diagnose`, `monitor`, `icloud_sync` | works | `icloud_sync` answers the simulator's own error (BRCloudDocsErrorDomain 153). `monitor` starts and ends as on a simulator; no change was made while it ran |
 | `install_app_data` | works | the same package, the app's data container replaced |
-| `darwinup` | not yet | not tried |
+| `darwinup` | as on a simulator | the launcher answers it; there is no darwinup here |
 | `getenv`, `logverbose` | cannot | launchd_sim's environment, CoreSimulator's logging: refused (exit 3) |
 | `upgrade` | cannot | a retail device's system is the firmware its overlay lies on, and what it wrote is only valid over that firmware: refused (exit 3) with the way there is, a new device on another firmware (`device create --retail --model ...`) |
 | `io screenshot` | works | `io recordVideo` too |
