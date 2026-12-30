@@ -64,16 +64,22 @@ export GOCACHE=${GOCACHE:-$X86SIM_SCRATCH/retail/gocache} GOPATH=${GOPATH:-$X86S
 export TMPDIR=${TMPDIR:-$X86SIM_SCRATCH/retail/tmp}
 mkdir -p "$TMPDIR"
 "$SRC/tools/fwprep/with-apfs.sh" build -trimpath -o "$DEST/.fwprep.new" . && mv -f "$DEST/.fwprep.new" "$DEST/fwprep"
-# iDroid's release APK, pinned by its sha256: the guest's parts x86Sim does not build yet (they are iOS Mach-Os built
-# with Xcode: docs/WORKAROUNDS.md), taken from its assets
-APK_VER=${RETAIL_BUNDLE_VER:-v0.12.0}
-APK_SHA=${RETAIL_BUNDLE_SHA:-3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8}
-APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
-apk() {
-	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
+# iDroid's release APKs, pinned by their sha256: the guest's parts x86Sim does not build yet (they are iOS Mach-Os built
+# with Xcode: docs/WORKAROUNDS.md), taken from their assets. The Metal drivers' release has the reims-vgpu commit of
+# iDroid's gpu/sources.lock: gpu-host offers a driver the calls of its own version alone (with v0.12.0's, no process
+# could share a Metal event with another, and an Apple TV stayed at its logo). The daemons and the sound driver are
+# v0.12.0's: later releases have one daemon for all, with a package manager's parts.
+BUNDLE_VER=${RETAIL_BUNDLE_VER:-v0.14.1}
+BUNDLE_SHA=${RETAIL_BUNDLE_SHA:-9ba070c3219b84fbe05c4b816082b4c075cf97fd69239fcdcf19f40a0f522732}
+BUNDLE_REIMS=54088c083375e137b27a1cc341d1333e0948c391 # that release's gpu/sources.lock
+APK_VER=${RETAIL_GUEST_VER:-v0.12.0}
+APK_SHA=${RETAIL_GUEST_SHA:-3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8}
+apk() { # VER SHA256: sets APK
+	APK=$X86SIM_SCRATCH/retail/iDroid-$1.apk
+	if ! echo "$2  $APK" | sha256sum -c --quiet 2>/dev/null; then
 		mkdir -p "$X86SIM_SCRATCH/retail"
-		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk"
-		echo "$APK_SHA  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $APK_VER checksum mismatch" >&2; exit 1; }
+		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$1/iDroid-$1.apk"
+		echo "$2  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $1 checksum mismatch" >&2; exit 1; }
 		mv "$APK.part" "$APK"
 	fi
 }
@@ -87,8 +93,8 @@ apk() {
 # - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
 # - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
 #   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md): the iPhone's and iPad's,
-#   the watch's (watch/) and the Mac's (mac/); the Apple TV's and HomeView's (tv/) and the Vision Pro's (vision/) are
-#   the watch's, made theirs by fwprep. Their wire version must be the library's.
+#   the watch's (watch/) and the Mac's (mac/); the Apple TV's and HomeView's (tv/) are the watch's and the Vision Pro's
+#   (vision/) the iPhone's, made theirs by fwprep. Their wire version must be the library's.
 # SDL3 (the library's window crate links it) needs X11's development headers, XScrnSaver's and XTest's among them
 # (build/release/deps-ubuntu.sh).
 if [ "${RETAIL_GPU:-1}" != 0 ]; then
@@ -138,28 +144,31 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib'
 	mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
 	# the guest's Metal drivers, from iDroid's release (gpu_dir's folders: core/src/retail/mod.rs `Driver`)
-	apk
-	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER
-	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu*/reims-graphics.bundle/*' -d "$B"
+	grep -q "$BUNDLE_REIMS" "$SRC/gpu/sources.lock" || echo "retail: WARNING: the Metal drivers (iDroid $BUNDLE_VER) are of another reims-vgpu than external/idroid's: move BUNDLE_VER, or boot every retail device" >&2
+	apk "$BUNDLE_VER" "$BUNDLE_SHA"
+	B=$X86SIM_SCRATCH/retail/bundle-$BUNDLE_VER
+	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu*' -d "$B"
 	WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
 	for d in gpu gpu-watch gpu-mac; do
-		[ -n "$(find "$B/assets/$d/reims-graphics.bundle" -name "wire-version-$WIRE")" ] || { echo "retail: iDroid $APK_VER's $d bundle is not wire $WIRE" >&2; exit 1; }
+		[ -n "$(find "$B/assets/$d/reims-graphics.bundle" -name "wire-version-$WIRE")" ] || { echo "retail: iDroid $BUNDLE_VER's $d bundle is not wire $WIRE" >&2; exit 1; }
 	done
 	rm -rf "$G/reims-graphics.bundle" "$G/watch" "$G/mac" "$G/tv" "$G/vision"
 	mkdir -p "$G/watch" "$G/mac" "$G/tv" "$G/vision"
 	cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
 	cp -a "$B/assets/gpu-watch/reims-graphics.bundle" "$G/watch/"
 	cp -a "$B/assets/gpu-mac/reims-graphics.bundle" "$G/mac/"
-	for d in tv vision; do
-		"$DEST/fwprep" $d-graphics "$G/watch/reims-graphics.bundle" "$G/$d/reims-graphics.bundle"
-	done
+	"$DEST/fwprep" tv-graphics "$G/watch/reims-graphics.bundle" "$G/tv/reims-graphics.bundle"
+	# the Vision Pro's: the iPhone's with iDroid's visionOS extension in it
+	V=$B/vision-ios.bundle
+	cp -a "$B/assets/gpu/reims-graphics.bundle" "$V" && mkdir "$V/vision" && cp "$B/assets/gpu-vision/tiles.dylib" "$V/vision/"
+	"$DEST/fwprep" vision-graphics "$V" "$G/vision/reims-graphics.bundle"
 	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE for every platform)"
 fi
 # The guest's daemons and drivers (docs/RETAIL.md): idroid-dns (name lookups and en0's service for configd: the
 # network), idroid-installd (app installs), idroid-location (the boot's location fix to locationd, and Location Services
 # on), the Mac's idroid-mac-input, the speaker's HAL driver (iDroidAudio.driver), in guest/ for iPhone and iPad and
 # guest-mac/ for the Mac. The boot puts them in the device's root and registers the daemons with launchd (fwprep job).
-apk
+apk "$APK_VER" "$APK_SHA"
 GD=$X86SIM_SCRATCH/retail/guest-$APK_VER
 rm -rf "$GD" && mkdir -p "$GD" && unzip -q "$APK" 'assets/daemons*/*' 'assets/audio*/iDroidAudio.driver/*' -d "$GD"
 for g in guest guest-mac; do
@@ -181,12 +190,14 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	for f in "$RVG"/LICENSES/*; do cp "$f" "$LD/reims-vgpu-$(basename "$f")"; done
 fi
 cat > "$LD/idroid-guest-SOURCE" <<EOF
-The retail devices' guest programs are iOS and macOS Mach-Os. All but the installer (below) are iDroid's release
-$APK_VER, taken unchanged from its APK:
+The retail devices' guest programs are iOS and macOS Mach-Os. All but the installer (below) are of two iDroid releases,
+taken unchanged from their APKs, the Metal drivers (bin/gpu/) from $BUNDLE_VER and the others from $APK_VER:
+  https://github.com/tiann/iDroid/releases/download/$BUNDLE_VER/iDroid-$BUNDLE_VER.apk (sha256 $BUNDLE_SHA)
   https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk (sha256 $APK_SHA)
-except bin/gpu/tv/ and bin/gpu/vision/, which fwprep makes from bin/gpu/watch/ (their platform rewritten). iDroid's CI
-built them from the tag $APK_VER of https://github.com/tiann/iDroid (.github/workflows/apk.yml, scripts/build-apk.sh),
-whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch x86sim):
+except bin/gpu/tv/ and bin/gpu/vision/, which fwprep makes from bin/gpu/watch/ and the iPhone's (their platform
+rewritten). iDroid's CI built them from the tags of those names of https://github.com/tiann/iDroid
+(.github/workflows/apk.yml, scripts/build-apk.sh), whose commits are also in x86Sim's fork,
+https://github.com/x86sim/iDroid ($BUNDLE_VER's as the tag idroid-$BUNDLE_VER):
 
   bin/guest/usr/libexec/idroid-dns, bin/guest-mac/usr/libexec/idroid-dns   guest/dns
   bin/guest/usr/libexec/idroid-location                                     guest/location
@@ -194,7 +205,7 @@ whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch 
   bin/guest*/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver                  guest/audio
   bin/gpu/**/reims-graphics.bundle      reims-vgpu (https://github.com/steelbrain/reims-vgpu) at the commit of the
                                         tag's gpu/sources.lock, with the tag's gpu/patches/reims-vgpu (scripts/build-gpu.sh);
-                                        that commit is also the tag idroid-$APK_VER of x86Sim's copy,
+                                        that commit is also the tag idroid-$BUNDLE_VER of x86Sim's copy,
                                         https://github.com/x86sim/reims-vgpu
 
 bin/guest/usr/libexec/idroid-installd is built by x86Sim (build/mac-build-arm64-shims.sh idroid-installd) from
