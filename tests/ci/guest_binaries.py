@@ -24,7 +24,7 @@ A deliberate exception (a comment-only source change that leaves the binary as i
 that fixes an older build) is a line in the pull request's description or a commit message of the change:
   Guest-binaries: <group> <why>
 CI cannot rebuild the binaries itself: their SDKs (sdks/) come from each developer's Xcode.xip."""
-import fnmatch, hashlib, json, os, re, struct, subprocess, sys, tomllib, urllib.request
+import fnmatch, hashlib, json, os, re, struct, subprocess, sys, time, tomllib, urllib.request
 from fitlib import ROOT, base_rev, error, git, tracked, warning
 
 CONFIG = "tests/ci/guest-binaries.toml"
@@ -122,11 +122,13 @@ def folder_tree(module, commit, folder):
                                  headers={"Accept": "application/vnd.github+json"})
     if os.environ.get("GITHUB_TOKEN"):
         req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
-    try:
-        with urllib.request.urlopen(req, timeout=30) as f:
-            return next((e["sha"] for e in json.load(f) if e["name"] == name and e["type"] == "dir"), None)
-    except OSError:
-        return None
+    for wait in (2, 5, 0):  # (now and then the API does not answer)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as f:
+                return next((e["sha"] for e in json.load(f) if e["name"] == name and e["type"] == "dir"), None)
+        except OSError:
+            time.sleep(wait)
+    return None
 
 
 def folder_changed(source, base):

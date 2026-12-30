@@ -78,7 +78,7 @@ impl Cap {
 /// Why a retail device cannot do this command or MCP tool of a group it has: None when it can
 fn retail_lacks_command(c: &str) -> Option<&'static str> {
     match c {
-        "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
+        "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
         "xcresulttool" => Some("Apple's xcresulttool is a simulator's program: a booted simulator reads a retail device's result bundles too"),
@@ -205,10 +205,10 @@ mod tests {
     /// A retail device has the simulate group, but refuses its commands the panel link cannot do yet, CLI and MCP alike
     #[test]
     fn a_retail_device_refuses_some_of_the_simulate_group() {
-        for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "shake", "biometric", "gamepad", "sim_orientation", "sim_keyboard", "sim_memory_warning", "sim_shake", "sim_biometric"] {
+        for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "shake", "biometric", "gamepad", "standby", "sim_orientation", "sim_keyboard", "sim_memory_warning", "sim_shake", "sim_biometric"] {
             assert_eq!(retail_lacks_command(c), None, "{c}");
         }
-        for c in ["getenv", "logverbose", "standby", "trackpad"] {
+        for c in ["getenv", "logverbose", "gesture", "trackpad"] {
             assert!(retail_lacks_command(c).is_some(), "{c}");
         }
     }
