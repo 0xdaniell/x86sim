@@ -952,7 +952,7 @@ pub fn home_marker(dir: &Path) -> PathBuf {
 /// or CLI call. Pixels only, as it is polled for every phone at once: a home screen too black for them is found, and
 /// marked, by the boot's own watch and the waits for home (crate::framecheck::DarkHome).
 pub fn reached_home(inst: &Instance, launchd: u32, boot_time: f64) -> bool {
-    if std::fs::read_to_string(home_marker(&inst.dir)).is_ok_and(|t| t.trim() == launchd.to_string()) {
+    if home_marked(inst, launchd) {
         return true;
     }
     // a two-screen phone opened past the screen swap draws on its inner screen only (the outer one goes dark), so a
@@ -963,6 +963,11 @@ pub fn reached_home(inst: &Instance, launchd: u32, boot_time: f64) -> bool {
         mark_home(inst, launchd);
     }
     ok
+}
+
+/// Whether the marker says that the boot with this launchd reached its home screen
+pub(crate) fn home_marked(inst: &Instance, launchd: u32) -> bool {
+    std::fs::read_to_string(home_marker(&inst.dir)).is_ok_and(|t| t.trim() == launchd.to_string())
 }
 
 /// Records that the boot with this launchd reached its home screen ([`reached_home`])
