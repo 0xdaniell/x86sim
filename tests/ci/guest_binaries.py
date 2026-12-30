@@ -18,13 +18,13 @@ pull_request run, nothing in another Actions run, else the merge base with origi
 
 A group's source can be a folder of a submodule ("external/idroid:guest/installer", for a binary built from a
 submodule's source): it changed when the folder's tree in the new pin is not the one in the old (from the submodule's
-objects, else from GitHub's API).
+objects, else from a fetch of that commit).
 
 A deliberate exception (a comment-only source change that leaves the binary as it was, a rebuild of unchanged source
 that fixes an older build) is a line in the pull request's description or a commit message of the change:
   Guest-binaries: <group> <why>
 CI cannot rebuild the binaries itself: their SDKs (sdks/) come from each developer's Xcode.xip."""
-import fnmatch, hashlib, json, os, re, struct, subprocess, sys, time, tomllib, urllib.request
+import fnmatch, functools, hashlib, json, os, re, struct, subprocess, sys, tempfile, time, tomllib
 from fitlib import ROOT, base_rev, error, git, tracked, warning
 
 CONFIG = "tests/ci/guest-binaries.toml"
@@ -106,28 +106,28 @@ def pins():
     return [line.split("\t", 1)[1] for line in git("ls-files", "-s").splitlines() if line.startswith("160000 ")]
 
 
-def folder_tree(module, commit, folder):
-    """the git tree id of `folder` in submodule `module` at `commit`: from the submodule's objects where it has them,
-    else from GitHub's API (a fresh CI checkout has no submodules); None when neither answers"""
-    r = subprocess.run(["git", "-C", os.path.join(ROOT, module), "rev-parse", f"{commit}:{folder}"], capture_output=True,
-                       text=True)
-    if r.returncode == 0:
-        return r.stdout.strip()
+@functools.cache
+def fetched(module, commit):
+    """a repository with submodule `module`'s `commit` alone, its folders but no files (a fresh CI checkout has no
+    submodules; GitHub's API would tell too, but turns away a shared runner's requests without a login)"""
+    d = tempfile.TemporaryDirectory()
     url = git("config", "-f", ".gitmodules", f"submodule.{module}.url").strip()
-    m = re.search(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?$", url)
-    if not m:
-        return None
-    parent, _, name = folder.rpartition("/")
-    req = urllib.request.Request(f"https://api.github.com/repos/{m[1]}/{m[2]}/contents/{parent}?ref={commit}",
-                                 headers={"Accept": "application/vnd.github+json"})
-    if os.environ.get("GITHUB_TOKEN"):
-        req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
-    for wait in (2, 5, 0):  # (now and then the API does not answer)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as f:
-                return next((e["sha"] for e in json.load(f) if e["name"] == name and e["type"] == "dir"), None)
-        except OSError:
-            time.sleep(wait)
+    url = re.sub(r"^(?:ssh://)?git@github\.com[:/]", "https://github.com/", url)  # (a runner has no key)
+    subprocess.run(["git", "init", "-q", "--bare", d.name], check=True)
+    for wait in (2, 5, 0):
+        if subprocess.run(["git", "-C", d.name, "fetch", "-q", "--depth=1", "--filter=blob:none", url, commit]).returncode == 0:
+            break
+        time.sleep(wait)
+    return d
+
+
+def folder_tree(module, commit, folder):
+    """the git tree id of `folder` in submodule `module` at `commit`; None when nothing has it"""
+    here = os.path.join(ROOT, module)
+    for repo in (lambda: here, lambda: fetched(module, commit).name):
+        r = subprocess.run(["git", "-C", repo(), "rev-parse", "-q", "--verify", f"{commit}:{folder}"], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout.strip()
     return None
 
 

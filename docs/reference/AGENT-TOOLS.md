@@ -374,8 +374,8 @@ Per platform:
   parts on real iOS/iPadOS 27.3.1 firmware, so `snapshot`, element actions (`tap`, `long_press`, `type`, `fill`,
   `set_value`, `drag`, `scroll`, `scroll_to`, `wait_for`, `expect`), `flow_*`, `ax_*`, `app_*`, `net_*`, `web_*`,
   `debug_*`, `sim_env`, `sim_saved`, `sim_ui`, `sim_status_bar`, `sim_location`, `sim_push`, `sim_privacy`,
-  `features_*`, `sim_orientation`, `sim_keyboard`, `sim_memory_warning`, `sim_recover`, `sim_erase`, `sim_clone` and `pool` work as
-  on a simulator. Tools in simulator-only groups (`xctest_run`, `profile_*`, `sim_pair*`, `sim_shake`,
+  `features_*`, `sim_orientation`, `sim_keyboard`, `sim_pair*` (with a retail Watch), `sim_memory_warning`, `sim_recover`, `sim_erase`, `sim_clone` and `pool` work as
+  on a simulator. Tools in simulator-only groups (`xctest_run`, `profile_*`, `sim_shake`,
   `sim_biometric`, `sim_gamepad`) fail immediately with exit 3 explaining why.
 - **Retail Mac (macOS 27.3.1)** and **retail Apple TV, Apple Watch and HomeView**: do not have x86Sim's guest parts
   yet, so accessibility/app/network/Web Inspector/LLDB tools refuse with exit 3. Drive a retail Mac with

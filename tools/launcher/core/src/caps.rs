@@ -69,7 +69,6 @@ impl Cap {
         match self {
             Cap::Tests if crate::retail::devimage::layer().is_some() => None,
             Cap::Tests => Some("XCTest needs Apple's developer image, which x86Sim takes from your Xcode (x86sim account download-xcode, or x86sim ctl xip applesim Xcode.xip)"),
-            Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
             _ => None,
         }
     }
@@ -104,6 +103,8 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
         Cap::Log if !built("log") => Some("x86Sim's reader of the system log (host/oslog) is not built for this system"),
         Cap::WebInspector | Cap::Features | Cap::Tests if !crate::retail::guest::phone(&inst.dir) => Some("x86Sim's part for it is built for an iPhone and iPad only"),
         Cap::Switches if !crate::retail::guest::phone(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
+        Cap::Pairing if inst.platform != "watchos" && !inst.model_id.starts_with("iPhone") => Some("an iPhone and an Apple Watch pair"),
+        Cap::Pairing if !built("libsimpair.dylib") => Some("x86Sim's part for pairs (host/simpair) is not built for this system"),
         // turning, the App Switcher and the on-screen keyboard: an iPhone's or iPad's
         Cap::Simulate if !crate::retail::guest::phone(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
         _ => cap.retail_lacks(),

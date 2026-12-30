@@ -4,6 +4,7 @@
 // ikernel, which inserts it into every program: core retail/guest.rs) is this file alone.
 #include "simshim_log.h"
 #include <dispatch/dispatch.h>
+#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -61,6 +62,24 @@ __attribute__((constructor)) static void shim_ax_init(void)
 	}
 	_dyld_register_func_for_add_image(shim_ax_added);
 }
+
+#if !TARGET_OS_SIMULATOR && (TARGET_OS_IOS || TARGET_OS_WATCH)
+// A retail iPhone or Watch paired with another one (x86sim pair): libsimpair (host/simpair) in the daemons that talk to the
+// paired device, before their main() makes their IDS services
+__attribute__((constructor)) static void shim_pair_init(void)
+{
+	static const char* const daemons[] = { "nanoregistryd", "wcd", "appconduitd", "pairedsyncd", "companionappd",
+#if TARGET_OS_WATCH
+		"installd", // (of an app the iPhone sends)
+#endif
+	};
+	const char *lib = getenv("X86SIM_PAIR_DYLIB"), *me = getprogname();
+	for (size_t i = 0; lib && *lib && me && i < sizeof daemons / sizeof *daemons; i++)
+		if (!strcmp(me, daemons[i]) && !dlopen(lib, RTLD_NOW | RTLD_LOCAL)) {
+			char b[512]; int k = snprintf(b, sizeof b, "simshim: simpair: %s\n", dlerror() ?: "dlopen failed"); shim_log(b, k);
+		}
+}
+#endif
 
 // x86Sim: libraries mksimdevice names, each with its device feature (off by default), for third-party apps
 // (shim_app_exe, as simnet). Each is dlopened once the image it works with is loaded: at launch (a UIKit app has
