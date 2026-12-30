@@ -100,7 +100,7 @@ erase them. Commands that work inside the device, like installing an app, are no
 - **The App Store and protected video.** They need keys that only Apple's hardware has. For the same reason the Weather
   widget stays empty.
 - **App commands, screen as text, network capture, Web Inspector and LLDB** work on the iPhone and iPad only.
-- **The CPU profiler, slow motion, Face ID, watch pairing and the virtual camera, sensors, Bluetooth and NFC**
+- **The CPU profiler, slow motion, Face ID, watch pairing and the virtual camera, Bluetooth and NFC**
   work on simulators only.
 - **Apple Vision Pro** firmware doesn't reach its home screen. Use the Vision Pro simulator.
 

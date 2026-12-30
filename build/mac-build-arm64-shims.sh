@@ -79,9 +79,10 @@ simnet)
 simmotion)
 	# CoreMotion's sensors for apps (x86sim motion; docs/protocols/MOTION.md): libsimshim dlopens it into a third-party
 	# app that has CoreMotion. iOS only: tvOS has no CMMotionManager, and watchOS's is not wired up
-	[ -z "$SUF" ] || { echo "simmotion: iOS only" >&2; exit 1; }
-	tar cf - -C "$X/host/simmotion" simmotion.m | build a64motion "$X/host/simmotion/arm64/libsimmotion.dylib" "$CC \
-		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -framework CoreMotion -o libsimmotion.dylib simmotion.m" ;;
+	case $SUF in ""|-iphoneos) ;; *) echo "simmotion: iOS only" >&2; exit 1 ;; esac
+	tar cf - -C "$X/host/simmotion" simmotion.m | build a64motion "$X/host/simmotion/arm64$SUF/libsimmotion.dylib" "$CC \
+		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -framework CoreMotion -o libsimmotion.dylib simmotion.m"
+	devsign lib "$X/host/simmotion/arm64$SUF/libsimmotion.dylib" ;;
 simcam)
 	# the virtual camera (x86sim camera; docs/protocols/CAMERA.md): libsimshim dlopens it into a third-party app that
 	# loads CMCapture, with the device feature "camera"; frames from the host's x86sim ctl simcam. iOS only, as simmotion
@@ -93,9 +94,10 @@ simcam)
 simbg)
 	# background work for apps (x86sim bgtask; x86sim push's content-available; docs/protocols/BGTASK.md): libsimshim
 	# dlopens it into third-party apps with UIKit. BackgroundTasks and UIKit are looked up at run time. iOS only
-	[ -z "$SUF" ] || { echo "simbg: iOS only" >&2; exit 1; }
-	tar cf - -C "$X/host/simbg" simbg.m | build a64bg "$X/host/simbg/arm64/libsimbg.dylib" "$CC \
-		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -o libsimbg.dylib simbg.m" ;;
+	case $SUF in ""|-iphoneos) ;; *) echo "simbg: iOS only" >&2; exit 1 ;; esac
+	tar cf - -C "$X/host/simbg" simbg.m | build a64bg "$X/host/simbg/arm64$SUF/libsimbg.dylib" "$CC \
+		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -o libsimbg.dylib simbg.m"
+	devsign lib "$X/host/simbg/arm64$SUF/libsimbg.dylib" ;;
 simax)
 	# the accessibility reader for agents (snapshot / type; libsimshim dlopens it in processes with UIKit)
 	# WebKit where the platform has it (not tvOS / watchOS); the visionOS / watchOS SDKs with headers are the -xcode ones

@@ -43,17 +43,20 @@ pub struct Feature {
     /// only a retail device runs these
     #[serde(default)]
     pub retail_only: bool,
+    /// x86Sim's own part in an app (host/<part>), built for real iOS too: off until asked for, on either kind
+    #[serde(default)]
+    pub retail_part: bool,
 }
 
 impl Feature {
     /// Whether that kind of device has this switch
     fn offered(&self, retail: bool) -> bool {
-        if retail { !self.retail.is_empty() } else { !self.retail_only }
+        if retail { !self.retail.is_empty() || self.retail_part } else { !self.retail_only }
     }
 
-    /// Everything is on in a retail device until it is switched off, as on a real one
+    /// All of iOS is on in a retail device until it is switched off, as on a real one
     fn on_by_default(&self, retail: bool) -> bool {
-        if retail { self.offered(true) } else { self.default }
+        if retail { !self.retail.is_empty() } else { self.default }
     }
 }
 
@@ -238,7 +241,8 @@ mod tests {
         let ids = |d: &Path| list(d).into_iter().map(|f| f.id).collect::<Vec<_>>();
         assert!(ids(&retail).contains(&"icloud".into()) && !ids(&retail).contains(&"camera".into()));
         assert!(ids(&sim).contains(&"camera".into()) && !ids(&sim).contains(&"icloud".into()));
-        assert!(list(&retail).iter().all(|f| f.enabled && f.default));
+        // (iOS's own parts are on, x86Sim's off until asked for)
+        assert!(list(&retail).iter().all(|f| f.enabled == f.default && f.default != ["motion", "bgtask"].contains(&f.id.as_str())));
         assert!(set(&retail, "camera", false).is_err() && set(&sim, "icloud", false).is_err());
         for (d, off) in [(&sim, "widgets"), (&retail, "icloud")] {
             assert_eq!(preset_of(&load(d)).as_deref(), Some("full"));

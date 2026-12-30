@@ -15,6 +15,7 @@
 // Safari). SpringBoard checks com.apple.frontboard.launchapplications: the binary carries it in
 // __TEXT,__entitlements (openurl.entitlements), which the simulator reads instead of a code signature.
 #import <Foundation/Foundation.h>
+#include <notify.h>
 #include <objc/message.h>
 #include <stdio.h>
 #include <string.h>
@@ -383,6 +384,10 @@ static NSDictionary* dispatchRequest(NSDictionary* q) {
 	else if ([c isEqual:@"spawn"]) r = spawnProgram(q);
 	else if ([c isEqual:@"bridge"]) r = bridgeCall(q);
 	else if ([c isEqual:@"canopen"]) r = ownCanOpen(q[@"bundle"], [q[@"wait"] doubleValue]);
+	else if ([c isEqual:@"notify"]) {   // x86Sim: {name}: a darwin notification (real iOS has no notifyutil)
+		uint32_t st = notify_post([q[@"name"] description].UTF8String ?: "");
+		r = st ? @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"notify_post: %u", st] } : @{ @"ok": @YES };
+	}
 	else if ([c isEqual:@"kill"]) {   // x86Sim: {pid, signal}: a test process past its time allowance (x86sim test)
 		int pid = [q[@"pid"] intValue], sig = q[@"signal"] ? [q[@"signal"] intValue] : SIGKILL;
 		r = pid > 1 && kill(pid, sig) == 0 ? @{ @"ok": @YES } :

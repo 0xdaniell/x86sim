@@ -350,7 +350,7 @@ pub fn parse_file(path: &Path) -> Result<Vec<(f64, Sample)>> {
 
 /// The folder apps read (`X86SIM_MOTION_DIR` inside the device)
 pub fn dir(dev: &Path) -> PathBuf {
-    dev.join("data/x86sim-motion")
+    crate::devlife::data(dev).join("x86sim-motion")
 }
 
 

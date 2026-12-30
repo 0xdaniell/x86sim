@@ -88,6 +88,12 @@ fn ensure_running(dev: &Dev, bundle: &str, launch: bool) -> Result<u32> {
 /// Wakes libsimbg in the app: the darwin notification com.x86sim.bg.<bundle id>, posted in the device by the runtime's
 /// notifyutil (as `xcrun simctl spawn booted notifyutil -p NAME` on a Mac)
 fn wake(dev: &Dev, bundle: &str) -> Result<()> {
+    if crate::retail::is_retail(&dev.dir) {
+        // (real iOS has no such tool: openurl posts it)
+        let r = simctl::request(dev, "notify", json!({"name": format!("com.x86sim.bg.{bundle}")}), 30)?;
+        anyhow::ensure!(r["ok"] == true, "x86sim bgtask: waking {bundle}: {}", r["error"].as_str().unwrap_or("no answer"));
+        return Ok(());
+    }
     let mut said = String::new();
     let mut out = |b: &[u8]| said.push_str(&String::from_utf8_lossy(b));
     let root = dev.sim_env("SIMULATOR_ROOT").unwrap_or_default();

@@ -556,7 +556,10 @@ pub fn run(dir: &Path) -> Result<i32> {
     for kv in env {
         args.extend(["--system-env".into(), kv.into()]);
     }
-    args.extend(super::guest::ikernel_args(&p.root, fw.driver));
+    args.extend(super::guest::ikernel_args(&p.root, dir, fw.driver));
+    if let Err(e) = super::guest::note_app_env(&p.root, dir) {
+        eprintln!("retail: the features' parts in sim.env: {e:#}");
+    }
     // the shared cache's translations saved across boots (ikernel --jit-cache; X86SIM_RETAIL_JITCACHE=0: off):
     // SpringBoard's, a shared read-only image every process maps; a warm boot ~32 s instead of ~58 s, 7 GB instead of
     // 10.4 (docs/RETAIL.md)
