@@ -13,7 +13,7 @@
 //!   third-party app whose capture is on, as on a simulator; their folder is [`HOME`]/x86sim-net (crate::net::dir).
 //!   In webinspectord it listens at [`RWI`] for Web Inspector's debuggers (simshim_rwi.c; crate::rwi), which the boot
 //!   turns on ([`WEB_INSPECTOR`]), as a simulator has it.
-//! A Mac has openurl alone ([`install_mac`]; host/openurl/mac.m).
+//! A Mac has openurl (its app commands: host/openurl/mac.m) and macax, which answers for simax ([`install_mac`]).
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +39,7 @@ const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.w
 const CAROUSEL: &str = "/private/var/mobile/Library/Preferences/com.apple.Carousel.plist";
 
 /// (the build, relative to the checkout, OS being the system's ([`os`]); where it goes in the guest)
-const PARTS: [(&str, &str); 11] = [
+const PARTS: [(&str, &str); 12] = [
     ("host/openurl/arm64-OS/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-OS/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-OS/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
@@ -53,6 +53,7 @@ const PARTS: [(&str, &str); 11] = [
     // network service comes with build/retail.sh's guest folder)
     ("host/idroid/arm64-OS/idroid-installd", "/usr/libexec/idroid-installd"),
     ("host/idroid/arm64-OS/idroid-dns", "/usr/libexec/idroid-dns"),
+    ("host/macax/arm64-OS/macax", "/usr/libexec/x86sim/macax"),
 ];
 
 /// The system log's reader (crate::simctl, `x86sim log`)
@@ -72,6 +73,7 @@ const APP_PARTS: [(&str, usize, &str, &str, &str); 6] = [
 /// The virtual Bluetooth radio's label and Mach service (host/bluetoothsim): iOS's own bluetoothd keeps its own
 const BLUETOOTH: &str = "com.x86sim.bluetoothsim";
 const OPENURL: &str = "com.x86sim.openurl";
+const MACAX: &str = "com.x86sim.macax";
 
 /// launchd's job `label`, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
 fn job(root: &Path, label: &str) -> PathBuf {
@@ -140,7 +142,7 @@ pub fn serves(dir: &Path) -> bool {
 pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     let of = |part: &str| crate::aot::repo_root().join(part.replace("OS", os(driver).unwrap_or_default()));
     if driver == super::Driver::Mac {
-        return install_mac(root, &of(PARTS[0].0));
+        return install_mac(root, of);
     }
     if !takes(driver) {
         return Ok(());
@@ -187,34 +189,31 @@ pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
     Ok(())
 }
 
-/// A Mac's: openurl alone, an agent of its user's session (Aqua), where apps are opened. fwprep puts it among macOS's own
-/// agents: one in /Library/LaunchAgents is announced to the user, "can run in the background"
-fn install_mac(root: &Path, openurl: &Path) -> Result<()> {
-    let (program, agent) = (at(root, PARTS[0].1), job(root, OPENURL));
-    if !openurl.is_file() {
-        let _ = std::fs::remove_file(agent);
-        return Ok(());
-    }
-    std::fs::create_dir_all(program.parent().unwrap_or(root))?;
-    super::run::copy_changed(openurl, &program)?;
+/// A Mac's: openurl, and macax for the screen's elements, agents of its user's session (Aqua), where apps are. fwprep puts
+/// them among macOS's own agents: one in /Library/LaunchAgents is announced to the user, "can run in the background"
+fn install_mac(root: &Path, of: impl Fn(&str) -> PathBuf) -> Result<()> {
+    let _ = std::fs::remove_dir_all(at(root, AX));
+    std::fs::create_dir_all(at(root, AX))?;
     for d in ["tmp", "var/log"] {
         std::fs::create_dir_all(at(root, MAC_HOME).join(d))?;
     }
-    let mut env = plist::Dictionary::new();
-    env.insert("X86SIM_HOME".into(), MAC_HOME.into());
-    env.insert("X86SIM_BRIDGE".into(), "own".into());
-    let mut j = plist::Dictionary::new();
-    j.insert("Label".into(), OPENURL.into());
-    j.insert("ProgramArguments".into(), plist::Value::Array(vec![PARTS[0].1.into()]));
-    j.insert("EnvironmentVariables".into(), env.into());
-    j.insert("LimitLoadToSessionType".into(), "Aqua".into());
-    j.insert("RunAtLoad".into(), true.into());
-    j.insert("KeepAlive".into(), true.into());
-    let mut b = vec![];
-    plist::to_writer_xml(&mut b, &plist::Value::Dictionary(j))?;
-    std::fs::create_dir_all(agent.parent().unwrap_or(root))?;
-    if std::fs::read(&agent).ok() != Some(b.clone()) {
-        std::fs::write(&agent, b)?;
+    for (label, (src, dst), env) in [(OPENURL, PARTS[0], [("X86SIM_HOME", MAC_HOME), ("X86SIM_BRIDGE", "own")].as_slice()), (MACAX, PARTS[11], &[("X86SIM_AX_DIR", AX)])] {
+        let (src, program, agent) = (of(src), at(root, dst), job(root, label));
+        if !src.is_file() {
+            let _ = std::fs::remove_file(agent);
+            continue;
+        }
+        std::fs::create_dir_all(program.parent().unwrap_or(root))?;
+        super::run::copy_changed(&src, &program)?;
+        let mut j = plist::Dictionary::new();
+        j.insert("Label".into(), label.into());
+        j.insert("ProgramArguments".into(), plist::Value::Array(vec![dst.into()]));
+        j.insert("EnvironmentVariables".into(), plist::Value::Dictionary(env.iter().map(|(k, v)| (k.to_string(), plist::Value::from(*v))).collect()));
+        j.insert("LimitLoadToSessionType".into(), "Aqua".into());
+        j.insert("RunAtLoad".into(), true.into());
+        j.insert("KeepAlive".into(), true.into());
+        std::fs::create_dir_all(agent.parent().unwrap_or(root))?;
+        plist::to_file_xml(&agent, &j)?;
     }
     Ok(())
 }

@@ -97,6 +97,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
         // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, an Apple TV's, Watch's and Mac's some,
         // a Vision Pro none
         Cap::Apps | Cap::Spawn | Cap::Settings if !built("openurl") => Some("x86Sim's part for the app commands (host/openurl) is not built for this system"),
+        Cap::Ax if mac && built("macax") => None,
         Cap::Ax if !built("libsimax.dylib") => Some("x86Sim's screen reader (host/simax) is not built for this system"),
         Cap::Network if !built("libsimnet.dylib") => Some("x86Sim's network capture (host/simnet) is not built for this system"),
         Cap::Debug if !crate::retail::guest::serves(&inst.dir) => Some("the debugger was not tried with this system"),
@@ -213,14 +214,14 @@ mod tests {
     }
 
     #[test]
-    fn a_retail_mac_has_the_app_commands_alone() {
+    fn a_retail_mac_has_the_app_commands_and_the_reader() {
         let t = crate::dev::testutil::tmp("caps-retail-mac");
         std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
         let mac = crate::instance::load(&t);
-        for c in [Cap::Apps, Cap::Spawn, Cap::Log] {
+        for c in [Cap::Apps, Cap::Spawn, Cap::Log, Cap::Ax] {
             assert_eq!(lacks(&mac, c), None, "{c:?}");
         }
-        for c in [Cap::Settings, Cap::Ax, Cap::Network, Cap::Debug, Cap::Switches, Cap::Simulate] {
+        for c in [Cap::Settings, Cap::Network, Cap::Debug, Cap::Switches, Cap::Simulate] {
             assert!(lacks(&mac, c).is_some(), "{c:?}");
         }
         std::fs::remove_dir_all(t).unwrap();

@@ -333,6 +333,22 @@ read at one pixel per point (`X86SIM_OCR_PPP`); the detector's fixed input size 
 Results are cached per frame (in the process and in `<state dir>/ocr-cache.json`), keyed by the ring, the boot and the
 frame number. `X86SIM_OCR=0` turns it off; a Vision Pro has no flat screen to read.
 
+## A retail Mac: macax
+
+On macOS a program may read every app's elements (`AXUIElement`), so one agent of the user's session, `host/macax`,
+answers instead of a reader in each app. It speaks the same protocol on a socket of its own
+(`x86sim-ax-phone-<pid>.sock`), and every `oid` is asked about there. It has the ops `info`, `tree`, `focus`, `type`,
+`control`, `setvalue`, `scroll`, `scrollby`, `activate`, `action`, and `probe` (`bundle`: that app's elements as macOS gives
+them, and the windows on screen).
+
+- **What `tree` reads:** the app in front, windows above it that are no app's own (dialogs, notifications), the Dock
+  (`home`) and the menu bar's extras (`status`). An element of another program than the one in front carries `app` and
+  `layer`, which the host takes over.
+- **Menus:** a menu's items are in it while it is open.
+- **`covered`:** the window list says which window is in front at the element's middle.
+- **`scrollby`** posts a wheel event over the scroll view: the front window's largest, or the one at `at` (`[x, y]`).
+- **`activate`** and `action` are macOS's own actions (`AXPress`, `AXIncrement`, ...; `custom`: any the element has).
+
 ## Host
 
 `ax.rs` asks every `.fg` process in parallel and merges the answers into one `Snapshot`. It assigns layers:

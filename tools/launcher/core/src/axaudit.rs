@@ -234,7 +234,7 @@ pub fn check(snap: &Snapshot, px: Option<&Pixels>, opts: &AuditOpts) -> (Vec<Fin
     let mut out = Vec::new();
     let min_hit = match snap.platform.as_str() {
         "xros" => Some(60.0),
-        "tvos" | "watchos" => None,
+        "tvos" | "watchos" | "macos" => None,
         _ => Some(44.0),
     };
     for e in &els {
@@ -450,8 +450,8 @@ pub fn audit(inst: &Instance, opts: &AuditOpts) -> Result<Report> {
     if snap.platform == "xros" {
         notes.push("Vision Pro: frames are window points (no contrast check: the window's place on the display is not known)".into());
     }
-    if matches!(snap.platform.as_str(), "tvos" | "watchos") {
-        notes.push(format!("{}: no hit-region check (the focus engine / the watch's own sizes)", snap.platform));
+    if matches!(snap.platform.as_str(), "tvos" | "watchos" | "macos") {
+        notes.push(format!("{}: no hit-region check (the focus engine / the watch's own sizes / a mouse)", snap.platform));
     }
     let (mut findings, checked) = check(&snap, px.as_ref(), opts);
     if opts.dynamic_type && on("dynamic-type") {
