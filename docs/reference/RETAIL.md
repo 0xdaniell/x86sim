@@ -8,7 +8,7 @@ launcher, the hub and the CLI list, start, stop, show and delete it as they do a
 through the same frame ring and input socket.
 
 **It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
-simulator device, and some simulator features — XCTest, virtual hardware features (camera, motion, Bluetooth, NFC,
+simulator device, and some simulator features — virtual hardware features (camera, motion, Bluetooth, NFC,
 ARKit, haptics, background tasks), CPU profiling, slowed clock, watch pairing, biometrics and shake — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, network capture, Web Inspector and LLDB debugging (plus erase, clone, saved
@@ -321,6 +321,25 @@ There is one cache per rendering mode, because ikernel patches the shared cache'
 The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
 process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
+## Tests on a retail device
+
+`x86sim test` runs XCTest, Swift Testing and XCUITest bundles on a retail iPhone or iPad, as Xcode does on a real one.
+
+- **Bundles built for a real device:** `xcodebuild build-for-testing -destination 'generic/platform=iOS'`, whose
+  `.xctestrun` names them (`iphoneos`). Those for a simulator do not run. They need no signature of yours: the installer
+  takes unsigned apps, and logic tests are signed as they are copied in.
+- **Apple's developer image** (testmanagerd, XCTest and its frameworks), which no firmware has, comes from your own Xcode:
+  `x86sim dev setup sdk --xip Xcode.xip`, `x86sim account download-xcode`, or `x86sim ctl xip applesim` with an
+  `Xcode.xip`, `Xcode.app` or its `XcodeSystemResources.pkg`. It is unpacked once, beside Apple's simulator parts, and is a
+  read-only layer of every device's file system at `/System/Developer` from its next start (core `retail/devimage.rs`):
+  no device has a copy. x86Sim ships nothing of it.
+- **What a retail device cannot see** is a file of this machine, so the runner (core `xctest/runner.rs`) copies logic
+  tests, their frameworks and Xcode's `xctest` agent into the device's `tmp`, and takes the results out.
+- **Differs from a simulator, as a real iPhone does:** the UI-test runner is in the background, where iOS gives no access to
+  the general pasteboard (`PBErrorDomain` 10).
+- **Not there yet:** `--coverage`, parallel workers, listing tests (`-enumerate-tests`) and `--capture-on-failure` have not
+  been tried on a retail device.
+
 ## Switching parts of iOS off
 
 A new retail iPhone or iPad runs all of iOS, as a real one does. Its switches are the simulator's: the hub's Features
@@ -599,7 +618,7 @@ with exit 3.
 | `upgrade` | cannot | a retail device's system is the firmware its overlay lies on, and what it wrote is only valid over that firmware: refused (exit 3) with the way there is, a new device on another firmware (`device create --retail --model ...`) |
 | `io screenshot` | works | `io recordVideo` too |
 | **Tests** | | |
-| `test` | not yet | group tests: XCTest runs in the simulator runtime |
+| `test` | works | unit, logic and UI tests, Swift Testing ("Tests on a retail device") |
 | **Limits** | | |
 | `limits`, `limits set`, `limits device`, `limits check`, `start`, `stop`, `restart`, `pause`, `resume` | works | |
 | `recover` | works | SpringBoard or backboardd restarted (back in 63 s / 41 s): the firmware has no launchctl, so the SIGKILL `kickstart -k` has launchd send is sent in the device (openurl), and launchd starts the job again; `via` says `kill` |

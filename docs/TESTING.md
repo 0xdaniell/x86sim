@@ -11,7 +11,7 @@ Run your XCTest and XCUITest suites, check your screens, and start every run fro
 - [Tests without code](#tests-without-code)
 - [Differences from Xcode](#differences-from-xcode)
 
-XCTest and XCUITest run on simulators. Everything else on this page works on a [retail iPhone or iPad](RETAIL.md) too.
+Everything on this page works on a [retail iPhone or iPad](RETAIL.md) too. Its tests have to be built for a real device.
 
 ## Run your tests
 

@@ -83,7 +83,7 @@ Nearly everything a simulator does works here, on the system your customers have
 - **Apps:** install an `.ipa` or `.app` that isn't encrypted, launch it, read its logs and crash reports.
 - **Settings:** dark mode, text size, language, status bar, location, permissions, push notifications.
 - **Debugging:** LLDB, network capture with mock answers, Web Inspector, memory warnings.
-- **Testing:** accessibility audits, screen comparison, recorded flows.
+- **Testing:** XCTest and UI tests, accessibility audits, screen comparison, recorded flows.
 - **AI agents:** the screen as text, and every action on it.
 - **Copies:** clone, erase, saved states and pools.
 - **A lighter device:** under Features, **Lean** switches off what most app tests never need, such as Siri, iCloud and
@@ -100,7 +100,7 @@ erase them. Commands that work inside the device, like installing an app, are no
 - **The App Store and protected video.** They need keys that only Apple's hardware has. For the same reason the Weather
   widget stays empty.
 - **App commands, screen as text, network capture, Web Inspector and LLDB** work on the iPhone and iPad only.
-- **XCTest, the CPU profiler, slow motion, Face ID, watch pairing and the virtual camera, sensors, Bluetooth and NFC**
+- **The CPU profiler, slow motion, Face ID, watch pairing and the virtual camera, sensors, Bluetooth and NFC**
   work on simulators only.
 - **Apple Vision Pro** firmware doesn't reach its home screen. Use the Vision Pro simulator.
 
@@ -112,8 +112,8 @@ A command that isn't available says so at once.
 
 ## Questions
 
-**Should I use a simulator or a retail device?** A simulator for daily work: it starts faster, uses less memory, and
-runs XCTest. A retail device to see your app on the system people really have, or when you need macOS.
+**Should I use a simulator or a retail device?** A simulator for daily work: it starts faster and uses less memory.
+A retail device to see your app on the system people really have, or when you need macOS.
 
 **Is this virtualization?** No. There is no virtual machine and no Apple kernel. Apple's programs run as ordinary Linux
 processes, and x86Sim answers their system calls and translates their ARM code. It does not use KVM.

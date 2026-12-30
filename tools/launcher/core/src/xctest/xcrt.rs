@@ -26,7 +26,7 @@ const FLAT: &str = "_$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_
 /// tvOS / watchOS: imports their runtimes do not export, looked up flat from the shim
 const NO_IMPORTANT_USAGE: [&str; 2] = ["_$s10Foundation17URLResourceValuesV40volumeAvailableCapacityForImportantUsages5Int64VSgvg", "_NSURLVolumeAvailableCapacityForImportantUsageKey"];
 /// a setup older than this is redone, as a new Xcode's is
-const PATCH: i64 = 2;
+const PATCH: i64 = 3;
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
@@ -189,12 +189,13 @@ pub fn setup(xip: &Path, say_: &mut dyn FnMut(&str)) -> Result<()> {
     for p in &PLATFORMS {
         members.push((format!("Contents/Developer/Platforms/{}.platform/{AGENT}", p.name), tmp.join(agent_name(p.id))));
     }
+    members.push((format!("Contents/Developer/Platforms/{}.platform/{AGENT}", super::RETAIL.name), tmp.join(agent_name(super::RETAIL.id))));
     crate::applesim::extract(xip, &members, say_)?;
     use std::os::unix::fs::PermissionsExt;
     for (_, f) in &members {
         anyhow::ensure!(f.is_file(), "xcrt: {} not in {}", super::file_name(f), xip.display());
     }
-    for p in &PLATFORMS {
+    for p in PLATFORMS.iter().chain([&super::RETAIL]) {
         std::fs::set_permissions(tmp.join(agent_name(p.id)), std::fs::Permissions::from_mode(0o755))?;
     }
     let ver = plist::Value::from_file(tmp.join("version.plist.orig"))?.into_dictionary().unwrap_or_default();

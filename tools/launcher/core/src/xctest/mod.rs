@@ -83,8 +83,11 @@ mod activity_tests {
 /// Linux's / as processes in a device see it
 pub const DV: &str = crate::rundir::DARLING_VIEW;
 
-/// A Linux path as processes in the device see it
+/// A Linux path as processes in the device see it (a retail device: what is in its own root)
 pub fn dv(p: impl AsRef<Path>) -> String {
+    if let Some(p) = crate::retail::guest::in_guest(p.as_ref()) {
+        return p;
+    }
     format!("{DV}{}", crate::devlife::realpath(p.as_ref()).display())
 }
 
@@ -119,12 +122,21 @@ pub const PLATFORMS: [Platform; 4] = [
     Platform { id: "xros", name: "XRSimulator", triple: "arm64-apple-xros-simulator", ident: "com.apple.platform.xrsimulator", desc: "visionOS Simulator", sdk: "xrsimulator", os: "visionOS" },
 ];
 
+/// Real iOS, a retail iPhone's or iPad's
+pub const RETAIL: Platform = Platform { id: "iphoneos", name: "iPhoneOS", triple: "arm64-apple-ios", ident: "com.apple.platform.iphoneos", desc: "iOS", sdk: "iphoneos", os: "iOS" };
+
 pub fn platform(id: &str) -> &'static Platform {
+    if id == RETAIL.id {
+        return &RETAIL;
+    }
     PLATFORMS.iter().find(|p| p.id == id).unwrap_or(&PLATFORMS[0])
 }
 
 /// (platform, runtime) of a device folder: its `runtime` file ("ios-27.2-23C54-arm64")
 pub fn device_platform(dev: &Path) -> (String, String) {
+    if let Some(fw) = crate::retail::of_dir(dev) {
+        return (RETAIL.id.into(), format!("ios-{}-{}-arm64", fw.version, fw.build));
+    }
     let rt = std::fs::read_to_string(dev.join("runtime")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "ios".into());
     let p = rt.split('-').next().unwrap_or("");
     (if PLATFORMS.iter().any(|x| x.id == p) { p } else { "ios" }.to_string(), rt)
