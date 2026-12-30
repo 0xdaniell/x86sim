@@ -300,7 +300,7 @@ pub fn host_features() -> u64 {
         let a5b = |k| avx512.is_some_and(|r| bit(r.ebx, k));
         let a5c = |k| avx512.is_some_and(|r| bit(r.ecx, k));
         let bmi2 = l7b(8);
-        // HostFeature's bits 0..=22 in order (host_feature.h)
+        // HostFeature's bits 0..=23 in order (host_feature.h)
         let bits = [
             bit(l1.ecx, 9),   // SSSE3
             bit(l1.ecx, 19),  // SSE41
@@ -326,6 +326,7 @@ pub fn host_features() -> u64 {
             l7c(8),           // GFNI
             // FastBMI2: dynarmic takes BMI2 as fast except on AMD before Zen 3 (family base + extended < 0x19)
             bmi2 && (!amd || ((l1.eax >> 8) & 0xf) + ((l1.eax >> 20) & 0xff) >= 0x19),
+            avx && l7b(5) && l7.is_some_and(|r| r.eax >= 1) && bit(__cpuid_count(7, 1).eax, 4), // AVXVNNI
         ];
         bits.iter().enumerate().fold(0u64, |m, (k, &on)| m | (on as u64) << k)
     }
@@ -384,7 +385,8 @@ mod tests {
         assert!(m & 1 << 22 == 0 || m & 1 << 19 != 0);
         assert!(m & 0xfc0 == 0 || m & 1 << 5 != 0);
         assert!(m & 1 << 4 == 0 || m & 1 << 3 != 0);
-        assert_eq!(m >> 23, 0);
+        assert!(m & 1 << 23 == 0 || m & 1 << 4 != 0);
+        assert_eq!(m >> 24, 0);
     }
 
     /// A minimal ELF64 with a .symtab: each (name, value) is an 8-byte object in .data (value Some) or .bss (None).

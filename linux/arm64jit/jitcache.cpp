@@ -98,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x65 Perf 30: LD2, LD4, ST2, ST4, FCMLA, FCADD, UADDLV and 32-bit saturating and rounding shifts work on whole vectors, SDOT and
+//        UDOT are one instruction, QC has eight words that take turns; SQDMLAL and SQDMLSL are translated (x86sim/dynarmic#46)
 //   0x64 Perf 29: a jump to the block right behind is a nop, fused multiply-adds have no test for NaNs, vector operations are single
 //        instructions, values that are in memory too are not stored again to make room
 //   0x63 an STXR outside the dyld cache fails also when the memory was changed and changed back; FRINT of a NaN is ARM's NaN;
@@ -169,7 +171,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000064ull;
+constexpr u64 kCodegenVersion = 0x00000065ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
