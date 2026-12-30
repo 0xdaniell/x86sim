@@ -2150,10 +2150,8 @@ __attribute__((constructor(101))) static void a64_penv() {
 __attribute__((constructor(102))) static void a64_no_thp() {
     const char *e = getenv("X86SIM_A64_THP");
     if (e && atoi(e) == 1) return;
-    // Perf 12: with the AOT image's huge-page copy (X86SIM_A64_AOT_HUGE=1), except what asks for it: this prctl had
-    // silently refused the copy's 2 MB mappings (MADV_HUGEPAGE). PR_THP_DISABLE_EXCEPT_ADVISED is Linux 6.18+; on older
-    // kernels, or without the copy, everything off as before.
-    const char *h = getenv("X86SIM_A64_AOT_HUGE");
-    if (h && atoi(h) == 1 && prctl(PR_SET_THP_DISABLE, 1, 1 << 1 /* PR_THP_DISABLE_EXCEPT_ADVISED */, 0, 0) == 0) return;
+    // ... except what asks for them, and files: the image's 2 MB pages in the page cache, which are there anyway, are
+    // mapped as such. PR_THP_DISABLE_EXCEPT_ADVISED is Linux 6.18+; on older kernels everything off.
+    if (prctl(PR_SET_THP_DISABLE, 1, 1 << 1 /* PR_THP_DISABLE_EXCEPT_ADVISED */, 0, 0) == 0) return;
     prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
 }
