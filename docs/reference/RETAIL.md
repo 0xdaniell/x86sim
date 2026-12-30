@@ -11,7 +11,7 @@ through the same frame ring and input socket.
 simulator device, and some simulator features — watch pairing above all — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
-log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac has the app commands and the system log; a Vision Pro has none of these parts yet ([Parity](#parity)).
+log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac has the app commands, accessibility/agent tools and the system log; a Vision Pro has none of these parts yet ([Parity](#parity)).
 Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
@@ -464,6 +464,7 @@ work on it (core `retail/guest.rs`):
 |---|---|---|---|
 | openurl | `host/openurl` (own.m: no CoreSimulatorBridge) | `/usr/libexec/x86sim/openurl`, the launchd job `com.x86sim.openurl` (user mobile), HOME `/private/var/mobile` | launch, terminate, listapps, appinfo, get_app_container, openurl, spawn, ui, status_bar, pasteboard, keychain, locale, privacy, push, location, addmedia |
 | libsimshim | `host/simshim/compat/simshim_load.c`, `simshim_net.c` and `simshim_rwi.c`, the parts of libsimshim that load x86Sim's libraries, record an app's connections and give webinspectord a debugger socket | `/usr/lib/x86sim/libsimshim.dylib`, in every program | loads libsimax where UIKit is, libsimnet into a third-party app whose capture is on, as on a simulator; in webinspectord listens at `/private/var/x86sim/rwi.sock` |
+| macax (a Mac's) | `host/macax` | `/usr/libexec/x86sim/macax` | libsimax's part on a Mac, for the whole screen |
 | libsimax | `host/simax` | `/usr/lib/x86sim/libsimax.dylib` | the accessibility reader: snapshot and every command that names an element; its sockets in `/private/var/x86sim/ax` |
 | libsimnet | `host/simnet` | `/usr/lib/x86sim/libsimnet.dylib` | network capture (`net`, MCP `net_*`): an app's URLSession requests and the mock rules, in `/private/var/mobile/x86sim-net` |
 
@@ -549,8 +550,14 @@ A retail Mac has the app commands (`listapps`, `appinfo`, `launch` with its argu
 is an agent of its user's session, which `fwprep job` puts among macOS's own, with its files in `~/Library/x86sim`
 (`X86SIM_HOME`). So they answer once the user has logged in: `x86sim type darwin --keys`, then `x86sim key return`.
 `install` takes a Mac app, as a folder or in a zip or tarball, and copies it to `/Applications`. `terminate` gives an
-app 1.5 s to quit by itself, then ends it. Apple's own apps are not uninstalled. `push`, settings, and the
-accessibility/agent tools are not on a Mac yet.
+app 1.5 s to quit by itself, then ends it. Apple's own apps are not uninstalled. `push` and settings are not on a Mac
+yet.
+
+`snapshot` and the commands that name an element (`tap`, `type --into`, `scroll`, `wait-for` and the others) work on a
+Mac once its user has logged in. `host/macax` reads the app in front (its windows, menu bar and open menu), dialogs above
+it, the Dock and the menu bar's extras; other apps' windows are not read. A click by name goes where a mouse would click,
+so an element under another window is refused as `covered`. `scroll` turns the wheel over the largest scroll view, or over
+the one at `--at`. [SIMAX.md](../protocols/SIMAX.md#a-retail-mac-macax) has the details.
 
 On a retail Mac and Vision Pro, the device lifecycle, display, screenshots, recordings, audio, GPU, input, copies
 (`erase`, `clone`, `saved`, `pool`) and limits commands work, and every group served by guest parts they do not have

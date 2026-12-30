@@ -1242,7 +1242,8 @@ fn snapshot_once(inst: &Instance, opt: SnapOpts) -> Result<Snapshot> {
         for e in v["elements"].as_array().into_iter().flatten() {
             let Some((window, rot)) = place(e) else { continue };
             let class = e["class"].as_str().unwrap_or("");
-            let layer = layer_of(&bundle, &window, class, e["id"].as_str().unwrap_or("")).to_string();
+            // (a Mac's reader answers for every app on screen: it names the ones that are not in front, and their layer)
+            let layer = s(&e["layer"]).unwrap_or_else(|| layer_of(&bundle, &window, class, e["id"].as_str().unwrap_or("")).to_string());
             if layer == "app" || layer == "home" {
                 has_app_content = true;
             }
@@ -1265,7 +1266,7 @@ fn snapshot_once(inst: &Instance, opt: SnapOpts) -> Result<Snapshot> {
                 covered: e["covered"].as_bool().unwrap_or(false),
                 under: s(&e["under"]),
                 web: e["web"].as_bool().unwrap_or(false),
-                app: bundle.clone(),
+                app: s(&e["app"]).unwrap_or_else(|| bundle.clone()),
                 pid,
                 layer,
                 window,
@@ -1319,6 +1320,9 @@ fn snapshot_once(inst: &Instance, opt: SnapOpts) -> Result<Snapshot> {
     if n_answers == 0 {
         if let Some(off) = device_off(inst) {
             bail!("{off}");
+        }
+        if inst.platform == "macos" {
+            bail!("{}: no answer from its screen reader: it starts when the user logs in (x86sim type darwin --keys, then x86sim key return)", inst.name);
         }
         bail!("{}: no app answers (is the device running and booted to the home screen? its reader is host/simax)", inst.name);
     }
@@ -2358,14 +2362,14 @@ fn xr_activate(inst: &Instance, target: &str, hold_ms: u64, after: After) -> Res
     Ok(outcome(inst, did, before, after))
 }
 
-/// visionOS: scroll the front app's main scroll view (simax scrollby)
-fn xr_scroll(inst: &Instance, direction: &str, amount: f64, after: After) -> Result<Outcome> {
+/// visionOS, a retail Mac: scroll the front app's main scroll view (`scrollby`), or the one at a point (a Mac's)
+fn scroll_view(inst: &Instance, direction: &str, amount: f64, at: Option<(f64, f64)>, after: After) -> Result<Outcome> {
     let before = last(inst);
     let snap = snapshot(inst, SnapOpts::default())?;
     let front = snap.front.first().cloned().unwrap_or_default();
     let pid = snap.elements.iter().find(|e| e.app == front).map(|e| e.pid).ok_or_else(|| anyhow!("no app in front to scroll"))?;
     let sock = sock_of_pid(inst, pid).ok_or_else(|| anyhow!("{front} is gone"))?;
-    let r = ask(&sock, &json!({"op": "scrollby", "dir": direction, "amount": amount.clamp(0.05, 2.0)}), Duration::from_secs(3))?.ok_or_else(|| anyhow!("{front} is gone"))?;
+    let r = ask(&sock, &json!({"op": "scrollby", "dir": direction, "amount": amount.clamp(0.05, 2.0), "at": at}), Duration::from_secs(4))?.ok_or_else(|| anyhow!("{front} is gone"))?;
     if let Some(err) = r["error"].as_str() {
         bail!("cannot scroll {direction}: {err}");
     }
@@ -2668,8 +2672,12 @@ pub fn key(inst: &Instance, combo: &str, action: KeyAction, after: After) -> Res
 /// up), `amount` in screens (1 = most of a screen), from the middle of the screen or of an element. No fling.
 pub fn scroll(inst: &Instance, direction: &str, amount: f64, at: Option<&str>, after: After) -> Result<Outcome> {
     let before = last(inst);
+    if inst.platform == "macos" {
+        let at = at.map(|t| resolve(inst, t).map(|(e, s)| e.center(s.space_of(&e).size))).transpose()?;
+        return scroll_view(inst, direction, amount, at, after);
+    }
     if inst.platform == "xros" {
-        return xr_scroll(inst, direction, amount, after);
+        return scroll_view(inst, direction, amount, None, after);
     }
     if inst.platform == "tvos" {
         // an Apple TV scrolls by moving the focus: arrow presses (about 4 per screen), from the focus, not a point
@@ -2816,7 +2824,7 @@ pub fn swipe_dir(inst: &Instance, direction: &str, after: After) -> Result<Outco
             }
             o => bail!("direction {o:?} on a Vision Pro: up down left right home"),
         };
-        return xr_scroll(inst, d, 0.8, after);
+        return scroll_view(inst, d, 0.8, None, after);
     }
     if inst.platform == "tvos" {
         // a swipe on the Siri Remote's touch surface moves the focus one step that way (content follows the focus)

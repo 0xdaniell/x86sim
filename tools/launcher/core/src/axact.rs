@@ -195,7 +195,9 @@ pub fn tap_focus(inst: &Instance, target: &str) -> Result<(El, Value)> {
 /// already have it. The text goes in as ax::type_text sends it; the answer names the field that got it and its value.
 /// The focus moving elsewhere while typing (an app moving it on its own) is an error, not silent.
 pub fn type_into(inst: &Instance, target: Option<&str>, text: &str, clear: bool, submit: bool, keys: bool, after: After) -> Result<Outcome> {
-    if crate::caps::lacks(inst, crate::caps::Cap::Ax).is_some() {
+    // (a Mac's reader is there once its user has logged in: the password goes the same way)
+    let login = inst.platform == "macos" && ax::endpoints(inst).is_empty();
+    if login || crate::caps::lacks(inst, crate::caps::Cap::Ax).is_some() {
         // no reader of ours in it: the keys go to whatever has the focus
         anyhow::ensure!(target.is_none() && !clear, "this device names no fields (no accessibility reader in it): tap the field, then type without a target");
         return ax::type_text(inst, text, false, submit, true, After::None);

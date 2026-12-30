@@ -82,8 +82,8 @@ More than 120 tools, in these groups:
 | **Record** | Screenshots, video, sound, comparison with a baseline |
 | **Devices** | Create, start, copy, save, take one from a pool, share one with you |
 
-Everything works on simulators. A [retail iPhone or iPad](RETAIL.md) has nearly all of it. A retail Mac is driven by
-screenshot, mouse and keyboard, and so are the retail Watch, TV and HomeView with their own controls.
+Everything works on simulators. A [retail iPhone or iPad](RETAIL.md) has nearly all of it. A retail Mac, Watch
+and TV have the screen and app tools; HomeView is driven by screenshot and its own controls.
 
 [Every tool, by group](reference/AGENT-TOOLS.md#from-another-machine-mcp-over-http)
 

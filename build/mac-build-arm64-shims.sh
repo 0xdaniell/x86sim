@@ -10,7 +10,7 @@
 # X86SIM_PLATFORM=iphoneos: for real iOS, a retail device's guest parts (openurl, simax, simnet, simshim's loader part:
 # core retail/guest.rs) and iDroid's app installer from external/idroid (idroid-installd: build/retail.sh), against sdks/iPhoneOS.sdk (x86sim dev setup sdks --firmware), into host/<name>/arm64-iphoneos.
 # X86SIM_PLATFORM=appletvos|watchdevice: the same for a retail Apple TV's tvOS and a Watch's watchOS (openurl, simax, simnet, simshim, oslog, idroid-installd, idroid-dns).
-# X86SIM_PLATFORM=macos: a retail Mac's openurl (sdks/ needs a macOS SDK).
+# X86SIM_PLATFORM=macos: a retail Mac's openurl and macax (sdks/ needs a macOS SDK).
 set -e
 . "$(dirname "$0")/mac-env.sh"
 case ${X86SIM_PLATFORM:-ios} in
@@ -186,6 +186,11 @@ openurl)
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -framework Foundation $([ "$SUF" != -macos ] || echo -framework AppKit -framework CoreServices) -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m"
 	devsign exe "$X/host/openurl/arm64$SUF/openurl" "$X/host/openurl/openurl.entitlements" ;;
+macax)
+	[ "$SUF" = -macos ] || { echo "macax: a Mac's (X86SIM_PLATFORM=macos)" >&2; exit 1; }
+	tar cf - -C "$X/host/macax" macax.m macax.entitlements | build_exe a64macax "$X/host/macax/arm64$SUF/macax" "$CC \
+		-O1 -g -Wall -fobjc-arc -framework Foundation -framework AppKit -framework ApplicationServices -Wl,-sectcreate,__TEXT,__entitlements,macax.entitlements -o macax macax.m"
+	devsign exe "$X/host/macax/arm64$SUF/macax" "$X/host/macax/macax.entitlements" ;;
 simbridge)
 	# x86Sim's stand-in for Apple's CoreSimulatorBridge (X86SIM_BRIDGE=standin: the com.apple.CoreSimulator.bridge job,
 	# answering host_support; docs/protocols/BRIDGE.md). Frameworks by name at run time: one source for every platform.
