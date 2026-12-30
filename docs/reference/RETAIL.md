@@ -11,7 +11,9 @@ through the same frame ring and input socket.
 simulator device, and some simulator features — watch pairing above all — are not here
 ([Not done yet](#not-done-yet)). On retail iPhones and iPads, x86Sim's own guest parts bring app commands,
 accessibility/agent tools, settings, tests, network capture, Web Inspector, LLDB debugging, the CPU profiler, the system
-log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV and an Apple Watch have the app commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac has the app commands, accessibility/agent tools and the system log; a Vision Pro has none of these parts yet ([Parity](#parity)).
+log and virtual hardware (plus erase, clone, saved states and pools); an Apple TV, an Apple Watch and a Vision Pro have the app
+commands, accessibility/agent tools, settings, network capture and the system log; a retail Mac has the app commands,
+accessibility/agent tools and the system log ([Parity](#parity)).
 Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
@@ -537,13 +539,18 @@ Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulat
 meaningless or impossible on real iOS, and why. Commands that act on no device (`runtime`, `dev`, `account`, `build`,
 `repos`, `version`, `update`, `ctl`) are left out.
 
-A retail Apple TV and Apple Watch have x86Sim's guest parts for `Apps`, `Spawn`, `Settings`, `Ax`, `Network` and `Log`; the
-other groups refuse with exit 3 (`caps.rs`). iDroid's app installer and its network service, built by x86Sim for tvOS and
-watchOS, go in with them: `install` works, and so does the internet, which these two devices had not before.
+A retail Apple TV, Apple Watch and Vision Pro have x86Sim's guest parts for `Apps`, `Spawn`, `Settings`, `Ax`, `Network` and `Log`; the
+other groups refuse with exit 3 (`caps.rs`). iDroid's app installer and its network service, built by x86Sim for tvOS,
+watchOS and visionOS, go in with them: `install` works, and so does the internet, which these devices had not before.
 watchOS 27's welcome tour ("hello", Start), which lets no app open while it is up, is switched off at each start
 (`TMTourModeShouldBeSuppressed`).
 
 HomeView gets an Apple TV's parts; that was not tried.
+
+On a Vision Pro, `launch` is refused until its Home View is up (`x86sim wait home`: about 2 minutes). An app whose window
+is drawn for the first time can take a minute or two to show, and `snapshot` calls it busy meanwhile. Safari's page is
+in a snapshot, its toolbar (a panel outside the window) is not. A `push` to the test app was refused (`UNErrorDomain`
+2003).
 
 A retail Mac has the app commands (`listapps`, `appinfo`, `launch` with its arguments, environment and `--console`,
 `terminate`, `openurl`, `install`, `uninstall`, `pidof`), `spawn` and macOS's own `log`. Its part (`host/openurl/mac.m`)
@@ -559,7 +566,7 @@ it, the Dock and the menu bar's extras; other apps' windows are not read. A clic
 so an element under another window is refused as `covered`. `scroll` turns the wheel over the largest scroll view, or over
 the one at `--at`. [SIMAX.md](../protocols/SIMAX.md#a-retail-mac-macax) has the details.
 
-On a retail Mac and Vision Pro, the device lifecycle, display, screenshots, recordings, audio, GPU, input, copies
+On every retail device, the device lifecycle, display, screenshots, recordings, audio, GPU, input, copies
 (`erase`, `clone`, `saved`, `pool`) and limits commands work, and every group served by guest parts they do not have
 refuses with exit 3.
 
@@ -763,7 +770,7 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 - **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
 - **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1, a Vision Pro's 27.2.1.
 - **Vision Pro:** iDroid's visionOS port, one flat 1920x1080 picture (`IDROID_VISION_MONO`, `fwprep job -vision`). It has
-  no network, installer or sound: iDroid builds its daemons for iOS and macOS only. visionOS takes a pinch for what was
+  no sound. visionOS takes a pinch for what was
   looked at before it, so a press becomes three looks and a pinch (`gaze` in the launcher's retail/panel.rs). Two things of its compositor are refused by metal2vulkan, both only for what the headset's cameras
   would show: people breaking through (`fsBreakthroughMesh*`, an imageblock) and the room's light (`fsMRLighting`). On
   WSL 2 a Dozen without x86sim/mesa#14 (layers and stencil values from shaders) leaves out some shadows and masks more.

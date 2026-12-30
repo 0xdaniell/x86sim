@@ -94,8 +94,8 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     match cap {
         Cap::Settings if mac => Some("x86Sim's part for the settings is iOS's; a Mac's were not tried"),
         Cap::Log if mac && built("openurl") => None, // (macOS has its own /usr/bin/log)
-        // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, an Apple TV's, Watch's and Mac's some,
-        // a Vision Pro none
+        // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, the other
+        // devices' some
         Cap::Apps | Cap::Spawn | Cap::Settings if !built("openurl") => Some("x86Sim's part for the app commands (host/openurl) is not built for this system"),
         Cap::Ax if mac && built("macax") => None,
         Cap::Ax if !built("libsimax.dylib") => Some("x86Sim's screen reader (host/simax) is not built for this system"),

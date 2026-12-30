@@ -101,7 +101,7 @@ pub fn check(st: Option<Stats>, kind: &str, reference: Option<&Value>, tvos: boo
 }
 
 /// A home screen the pixels can't tell: a few icons on black (an iPhone Duo's two: 97% dark, 0.8% bright, saturation
-/// 0.9), or a watch face (86% dark). SpringBoard or Carousel is asked for it (health::at_home), but only once something in colour has
+/// 0.9), a watch face (86% dark), or a Vision Pro's Home View. The shell is asked for it (health::at_home), but only once something in colour has
 /// been on screen for SETTLE:
 /// - SpringBoard names its icons while the boot logo is still up (seen for a second); the logo is grey, saturation 0;
 /// - every boot shows its icons on black for about a second before the wallpaper: such a phone passes on its pixels
@@ -119,7 +119,7 @@ impl DarkHome {
 
     /// One poll, after the pixels said no: at home? The boot is then marked so (instance::mark_home).
     pub fn poll(&mut self, inst: &Instance) -> bool {
-        if !matches!(inst.platform.as_str(), "ios" | "watchos") {
+        if !matches!(inst.platform.as_str(), "ios" | "watchos" | "xros") {
             return false;
         }
         let Some(launchd) = crate::devlife::launchd_pid(&inst.dir) else { return false };

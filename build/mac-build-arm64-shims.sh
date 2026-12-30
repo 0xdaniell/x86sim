@@ -9,7 +9,7 @@
 # Mach-Os of its own platform) into host/<name>/arm64-tvos|arm64-watchos (default ios: host/<name>/arm64).
 # X86SIM_PLATFORM=iphoneos: for real iOS, a retail device's guest parts (openurl, simax, simnet, simshim's loader part:
 # core retail/guest.rs) and iDroid's app installer from external/idroid (idroid-installd: build/retail.sh), against sdks/iPhoneOS.sdk (x86sim dev setup sdks --firmware), into host/<name>/arm64-iphoneos.
-# X86SIM_PLATFORM=appletvos|watchdevice: the same for a retail Apple TV's tvOS and a Watch's watchOS (openurl, simax, simnet, simshim, oslog, idroid-installd, idroid-dns).
+# X86SIM_PLATFORM=appletvos|watchdevice|visiondevice: the same for a retail Apple TV's tvOS, a Watch's watchOS and a Vision Pro's visionOS (openurl, simax, simnet, simshim, oslog, idroid-installd, idroid-dns).
 # X86SIM_PLATFORM=macos: a retail Mac's openurl and macax (sdks/ needs a macOS SDK).
 set -e
 . "$(dirname "$0")/mac-env.sh"
@@ -22,11 +22,12 @@ xros) SIMSDK=xrsimulator; T="-target arm64-apple-xros1.0-simulator"; SUF=-xros ;
 iphoneos) SIMSDK=iphoneos; T="-target arm64-apple-ios17.0"; SUF=-iphoneos ;;
 appletvos) SIMSDK=appletvos; T="-target arm64-apple-tvos17.0"; SUF=-appletvos ;;
 watchdevice) SIMSDK=watchos; T="-target arm64-apple-watchos10.0"; SUF=-watchdevice ;;
+visiondevice) SIMSDK=xros; T="-target arm64-apple-xros1.0"; SUF=-visiondevice ;;
 macos) SIMSDK=macosx; T="-target arm64-apple-macos14.0"; SUF=-macos ;;
-*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros, iphoneos, appletvos, watchdevice or macos" >&2; exit 1 ;;
+*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros, iphoneos, appletvos, watchdevice, visiondevice or macos" >&2; exit 1 ;;
 esac
-# a retail device's (real iOS, tvOS, watchOS or macOS)
-case $SUF in -iphoneos|-appletvos|-watchdevice|-macos) RETAIL=1 ;; *) RETAIL= ;; esac
+# a retail device's (real iOS, tvOS, watchOS, visionOS or macOS)
+case $SUF in -iphoneos|-appletvos|-watchdevice|-visiondevice|-macos) RETAIL=1 ;; *) RETAIL= ;; esac
 W=$(mktemp -d "$X86SIM_SCRATCH/macbuild.XXXXXX"); trap 'rm -rf "$W"' EXIT
 # one run at a time: the build dirs below are fixed (#495)
 exec 9>"$X86SIM_SCRATCH/macbuild.lock"; flock 9
@@ -85,7 +86,7 @@ simfeatures)
 	devsign lib "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" ;;
 oslog)
 	# a retail device's /usr/bin/log (x86sim log stream | show): a simulator's runtime has Apple's
-	[ -n "$RETAIL" ] || { echo "oslog: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)" >&2; exit 1; }
+	[ -n "$RETAIL" ] || { echo "oslog: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice|visiondevice)" >&2; exit 1; }
 	tar cf - -C "$X/host/oslog" log.m | build_exe a64log "$X/host/oslog/arm64$SUF/log" "$CC \
 		-O1 -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o log log.m"
 	devsign exe "$X/host/oslog/arm64$SUF/log" "$X/host/oslog/log.entitlements" ;;
@@ -157,14 +158,14 @@ idroid-installd)
 	# iDroid's app installer for a retail iPhone or iPad (guest/installer of x86Sim's fork, external/idroid), built here
 	# instead of taken from iDroid's APK for the fork's changes (it registers an app alone: core retail/install.rs);
 	# build/retail.sh puts it in the guest's /usr/libexec
-	[ -n "$RETAIL" ] || { echo "idroid-installd: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)" >&2; exit 1; }
+	[ -n "$RETAIL" ] || { echo "idroid-installd: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice|visiondevice)" >&2; exit 1; }
 	tar cf - -C "$X/external/idroid/guest/installer" . | build_exe a64installd "$X/host/idroid/arm64$SUF/idroid-installd" "$CC \
 		-O1 -Wall -fobjc-arc -framework Foundation -o idroid-installd idroid-installd.m"
 	devsign exe "$X/host/idroid/arm64$SUF/idroid-installd" "$X/external/idroid/guest/installer/entitlements.plist" ;;
 idroid-dns)
 	# iDroid's name lookups through the host's resolver, and the network service configd needs (guest/dns of x86Sim's
-	# fork), for a retail Apple TV and Watch: an iPhone's and a Mac's come with iDroid's APK (build/retail.sh)
-	[ -n "$RETAIL" ] || { echo "idroid-dns: a real system only (X86SIM_PLATFORM=appletvos|watchdevice)" >&2; exit 1; }
+	# fork), for a retail Apple TV, Watch and Vision Pro: an iPhone's and a Mac's come with iDroid's APK (build/retail.sh)
+	[ -n "$RETAIL" ] || { echo "idroid-dns: a real system only (X86SIM_PLATFORM=appletvos|watchdevice|visiondevice)" >&2; exit 1; }
 	tar cf - -C "$X/external/idroid/guest/dns" idroid-dns.c | build_exe a64dns "$X/host/idroid/arm64$SUF/idroid-dns" "$CC \
 		-O1 -Wall -fblocks -framework CoreFoundation -framework SystemConfiguration -o idroid-dns idroid-dns.c"
 	devsign exe "$X/host/idroid/arm64$SUF/idroid-dns" "$X/external/idroid/guest/dns/idroid-dns.entitlements" ;;

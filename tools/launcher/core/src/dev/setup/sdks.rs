@@ -187,7 +187,7 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
     assemble(sdk, mac, say)
 }
 
-/// sdks/iPhoneOS.sdk (AppleTVOS, WatchOS) from a prepared retail firmware (`--firmware`): its shared cache's stubs (arm64:
+/// sdks/iPhoneOS.sdk (AppleTVOS, WatchOS, XROS) from a prepared retail firmware (`--firmware`): its shared cache's stubs (arm64:
 /// what our guest parts link as; core retail/guest.rs), the macOS SDK's headers
 fn device(o: &Opts, mac: &Path, key: &str, say: Say) -> Result<()> {
     let fw = crate::retail::firmware(key).with_context(|| format!("no retail firmware {key:?} (x86sim firmware list)"))?;
@@ -198,11 +198,13 @@ fn device(o: &Opts, mac: &Path, key: &str, say: Say) -> Result<()> {
         Driver::Phone => ("iphoneos", "ios", 2, "iOS"),
         Driver::Tv => ("appletvos", "tvos", 3, "tvOS"),
         Driver::Watch => ("watchos", "watchos", 4, "watchOS"),
-        _ => anyhow::bail!("{}: an SDK is made of an iPhone's, iPad's, Apple TV's or Watch's firmware", fw.model),
+        Driver::Vision => ("xros", "xros", 11, "visionOS"),
+        Driver::Mac => anyhow::bail!("{}: a Mac's guest parts build against sdks/MacOSX.sdk", fw.model),
     };
     let folder = match canon {
         "iphoneos" => "iPhoneOS",
         "appletvos" => "AppleTVOS",
+        "xros" => "XROS",
         _ => "WatchOS",
     };
     let out = std::path::absolute(o.out.clone().unwrap_or_else(|| repo_root().join(format!("sdks/{folder}.sdk"))))?;

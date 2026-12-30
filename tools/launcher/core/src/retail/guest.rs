@@ -105,25 +105,26 @@ fn at(root: &Path, guest: &str) -> PathBuf {
     root.join(guest.trim_start_matches('/'))
 }
 
-/// The system a device's parts are built for, as X86SIM_PLATFORM of build/mac-build-arm64-shims.sh names it; None: none are
-/// (a Vision Pro). An Apple TV and a Watch have the first four, the log's reader, the installer and the network service: the rest are an iPhone's and iPad's.
-fn os(driver: super::Driver) -> Option<&'static str> {
+/// The system a device's parts are built for, as X86SIM_PLATFORM of build/mac-build-arm64-shims.sh names it. An Apple TV, a
+/// Watch and a Vision Pro have the first four, the log's reader, the installer and the network service: the rest are an
+/// iPhone's and iPad's.
+fn os(driver: super::Driver) -> &'static str {
     match driver {
-        super::Driver::Phone => Some("iphoneos"),
-        super::Driver::Tv => Some("appletvos"),
-        super::Driver::Watch => Some("watchdevice"),
-        super::Driver::Mac => Some("macos"),
-        super::Driver::Vision => None,
+        super::Driver::Phone => "iphoneos",
+        super::Driver::Tv => "appletvos",
+        super::Driver::Watch => "watchdevice",
+        super::Driver::Mac => "macos",
+        super::Driver::Vision => "visiondevice",
     }
 }
 
 pub(super) fn takes(driver: super::Driver) -> bool {
-    os(driver).is_some() && driver != super::Driver::Mac // (its few parts: install_mac)
+    driver != super::Driver::Mac // (its few parts: install_mac)
 }
 
 /// Whether the part named so is built for the device's system
 pub fn built(dir: &Path, name: &str) -> bool {
-    let os = super::of_dir(dir).and_then(|f| os(f.driver));
+    let os = super::of_dir(dir).map(|f| os(f.driver));
     os.is_some_and(|os| PARTS.iter().any(|(b, _)| b.ends_with(&format!("/{name}")) && crate::aot::repo_root().join(b.replace("OS", os)).is_file()))
 }
 
@@ -140,12 +141,9 @@ pub fn serves(dir: &Path) -> bool {
 /// Ours into the device's root `root` (mounted: the boot's own), before `fwprep job`: the parts that are built, openurl's
 /// job and folders; without a build of openurl none of ours stays in the root
 pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
-    let of = |part: &str| crate::aot::repo_root().join(part.replace("OS", os(driver).unwrap_or_default()));
+    let of = |part: &str| crate::aot::repo_root().join(part.replace("OS", os(driver)));
     if driver == super::Driver::Mac {
         return install_mac(root, of);
-    }
-    if !takes(driver) {
-        return Ok(());
     }
     if !of(PARTS[0].0).is_file() {
         // (iDroid's own are not only from here)
