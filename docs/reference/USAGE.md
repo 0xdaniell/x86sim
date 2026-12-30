@@ -210,7 +210,7 @@ simulator has no audio recording.
 ### Bluetooth
 
 Apple's simulators have no Bluetooth (`CBCentralManager.state` is `.unsupported`), and neither has a device here until
-its `bluetooth` feature is on (off by default; the hub's features, `x86sim aot features set bluetooth on`). `x86sim
+its `bluetooth` feature is on (off by default; the hub's features, `x86sim features set bluetooth on`). `x86sim
 bluetooth [PHONE] add FILE.json` turns it on (from the device's next start) and adds a virtual Bluetooth LE peripheral
 described in JSON: apps' `CBCentralManager` scan, connect, discover, read, write and subscribe to it, and an app's
 `CBPeripheralManager` advertises to the phone's other apps. `remove NAME` disconnects it, `notify NAME CHARACTERISTIC
@@ -222,7 +222,7 @@ and how it works: [protocols/BLUETOOTH.md](../protocols/BLUETOOTH.md).
 
 Apple's simulators give apps no accelerometer, gyro, magnetometer or device motion (`CMMotionManager`'s
 `...Available` are false), and neither has a device here until its `motion` feature is on (off by default; the hub's
-features, `x86sim aot features set motion on`). `x86sim motion [PHONE] set ORIENTATION | --attitude ROLL,PITCH,YAW |
+features, `x86sim features set motion on`). `x86sim motion [PHONE] set ORIENTATION | --attitude ROLL,PITCH,YAW |
 --gravity X,Y,Z ...` turns it on (from the device's next start) and holds the device still in that attitude;
 `play FILE.csv|FILE.json [--rate R] [--loop] [--wait]` plays a recording at its timestamps, `stop` goes back to lying
 face up, `status` says what apps read. Third-party apps only (system processes keep Apple's behaviour); iOS only. The
@@ -235,7 +235,7 @@ most of a frame's work is on one thread, the app's main thread. Where that takes
 on a fast computer with many cores too. `x86sim clock [PHONE] 0.5` makes every clock and timer in the device go at half
 speed (0.05 to 1): animations, scrolling, an app's own timers and its JavaScript, all together. The device then has twice
 as long for each frame, and a recording (its times are the device's) shows the motion as it is. Off by default (the hub's
-features, `x86sim aot features set clock on`, then `x86sim restart`): Apple's simulator has no such clock. Its Slow
+features, `x86sim features set clock on`, then `x86sim restart`): Apple's simulator has no such clock. Its Slow
 Animations slows animations and leaves timers as they are.
 
 `clock 1` goes on at real time, behind by what was lost; `clock catchup` runs at twice real time until the device's
@@ -251,7 +251,7 @@ runs while the speed changes keeps the end it had: sped up, it ends late; slowed
 
 Apple's simulators have no haptics hardware: `CHHapticEngine.capabilitiesForHardware().supportsHaptics` is false and
 UIKit's feedback generators do nothing; nor has a device here until its `haptics` feature is on (off by default; the
-hub's features, `x86sim aot features set haptics on`). `x86sim haptics [PHONE] on` turns it on (`off` turns it off;
+hub's features, `x86sim features set haptics on`). `x86sim haptics [PHONE] on` turns it on (`off` turns it off;
 from the device's next start): third-party apps then see haptics hardware, as on an iPhone, and every Core Haptics
 pattern an app starts (its AHAP: events, parameters, curves) and every UIKit impact, notification and selection
 feedback is logged. `x86sim haptics log [--follow] [--json]` prints it (one line each, or the JSON lines as written),
@@ -261,7 +261,7 @@ that report success.
 ### Camera
 
 Apple's simulator has no camera (no `AVCaptureDevice`), and neither has a device here until its `camera` feature is on
-(off by default; the hub's features, `x86sim aot features set camera on`) and it has a source: `x86sim camera [PHONE]
+(off by default; the hub's features, `x86sim features set camera on`) and it has a source: `x86sim camera [PHONE]
 set FILE` (an image, shown whole, or a video, looped and filling the frame; `--fit` / `--fill` choose) or `x86sim
 camera webcam [/dev/videoN] [--size WxH]` (the host's V4L2 camera) turns the feature on (from the device's next start)
 and sets the source. Third-party apps then see a back and a front camera with the source in view, as a phone held
@@ -280,7 +280,7 @@ stderr. iOS only. How it works: [protocols/CAMERA.md](../protocols/CAMERA.md).
 Apple's simulators never run an app's `BGTaskScheduler` tasks (`submit` fails with "BGTaskScheduler is not available
 on this platform", and Xcode's `_simulateLaunchForTaskWithIdentifier:` LLDB command only works on a device) and hand it
 no content-available push, and neither does a device here until its `bgtask` feature is on (off by default; the hub's
-features, `x86sim aot features set bgtask on`). `x86sim bgtask [PHONE] BUNDLEID IDENTIFIER` turns it on (from the
+features, `x86sim features set bgtask on`). `x86sim bgtask [PHONE] BUNDLEID IDENTIFIER` turns it on (from the
 device's next start) and runs the app's pending `BGAppRefreshTask` or `BGProcessingTask` now, as Xcode's command does on
 a device: the app is launched in the background first when it is not running, and a suspended one is resumed. `--expire`
 calls the running task's expiration handler; `x86sim bgtask BUNDLEID` lists the app's pending requests and its last
@@ -305,7 +305,7 @@ themselves do. iOS only; libsimshim's `simshim_arkit.c`.
 
 Apple's simulators have no NFC (`NFCNDEFReaderSession.readingAvailable` and `NFCTagReaderSession.readingAvailable` are
 false and a session never begins), and neither has a device here until its `nfc` feature is on (off by default; the
-hub's features, `x86sim aot features set nfc on`). `x86sim nfc [PHONE] on` turns it on (from the device's next start):
+hub's features, `x86sim features set nfc on`). `x86sim nfc [PHONE] on` turns it on (from the device's next start):
 apps' reader sessions then begin and become active. `tap FILE` holds a tag with FILE's NDEF message to the phone for
 5 seconds: JSON records (`uri`, `text`, `mime`) and the tag's kind. The app whose session is reading gets `readerSession(_:didDetectNDEFs:)`, or a tag it connects to, asks the NDEF status of, reads and writes;
 `tap` says which app read it, or exits 1 when none did. `log [--follow]` prints what apps did (JSON lines), `clear`
@@ -340,7 +340,7 @@ powered by iDroid's `ikernel`, dynarmic and `reims-vgpu` on `metal2vulkan`. Six 
   touchscreen), GPU graphics, sound, screenshots/recordings, and erase/clone/saved states.
 
 Retail devices are experimental and use more disk and RAM (~5 GB at boot, ~3 GB after jetsam reclaim) than
-simulators. Commands in groups a retail device lacks (`test`, `features`, `profile`, `clock`, `pair`, `biometric`,
+simulators. Commands in groups a retail device lacks (`test`, `camera` and the other added hardware, `profile`, `clock`, `pair`, `biometric`,
 `shake`, plus guest-part groups on Mac/Watch/TV/HomeView) refuse immediately with exit 3 and explain why, and the
 hub shows only the panels each device supports. See [RETAIL.md](RETAIL.md) for the full guide, benchmarks and
 command-by-command parity table.
@@ -510,6 +510,9 @@ does the same).
   | Safari services (webbookmarksd, SafariBookmarksSyncAgent) | on | off | off | SafariServices' extension state and Reading List never answer |
   | Downloadable assets (mobileassetd, axassetsd; mobileassetd stays while Siri is on) | on | off | off | no speech voices: AVSpeechSynthesizer says nothing |
   | Maps, Photos, Files, Location | on | on | off | those apps and services fail |
+
+  A retail iPhone or iPad has the same sets over a real iOS's services, more of them, and with widgets on in full
+  ([RETAIL.md](RETAIL.md#switching-parts-of-ios-off)).
 
   Lean is meant for headless test pools: what it turns off is either UI a test of another app never sees, or a
   service only its own API asks for (HomeKit, Game Center, MarketplaceKit, SafariServices, speech voices: Apple's

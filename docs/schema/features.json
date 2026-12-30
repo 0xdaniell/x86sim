@@ -43,7 +43,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "`x86sim aot features list --json`, MCP features_list: a device's features",
+  "description": "`x86sim features list --json`, MCP features_list: a device's features",
   "properties": {
     "features": {
       "items": {

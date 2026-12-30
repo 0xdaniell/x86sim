@@ -55,6 +55,8 @@ Vulkan loader        Apache-2.0                                beside vrooom: Ub
 omarchy-apple-dev    MIT                                       https://github.com/joshuaswarren/omarchy-apple-dev
 (x86sim dev: core dev/,                                        (tools/dev/LICENSE; tools/dev/UPSTREAM.toml: the commit
 tools/dev)                                                     it matches)
+simslim (its groups  MIT                                       https://github.com/MobAI-App/simslim (Copyright (c)
+of services)                                                   2026 Interlap; cli/libexec/arm64/features-def.json)
 AssetKit             MIT                                       https://github.com/x86sim/AssetKit (branch x86sim)
 (x86sim dev's actool:                                          (tools/dev/actool/Package.swift: the commit; Darling's
 built on the user's                                            own AssetKit build, DARLING_ASSETKIT, is off)

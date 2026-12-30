@@ -86,6 +86,8 @@ Nearly everything a simulator does works here, on the system your customers have
 - **Testing:** accessibility audits, screen comparison, recorded flows.
 - **AI agents:** the screen as text, and every action on it.
 - **Copies:** clone, erase, saved states and pools.
+- **A lighter device:** under Features, **Lean** switches off what most app tests never need, such as Siri, iCloud and
+  widgets. It starts faster and takes about a quarter less memory. Everything can be switched back on.
 
 ## The Watch, the TV and HomeView
 

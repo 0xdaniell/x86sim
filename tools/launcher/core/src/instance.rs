@@ -855,6 +855,17 @@ impl Default for BootSettings {
     }
 }
 
+impl BootSettings {
+    /// The device's own caps, as the settings its boot's scope reads; an unset one is the host-wide default
+    /// (x86sim.env / limits.env)
+    pub fn caps(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [("X86SIM_MEM_MAX", &self.mem_max), ("X86SIM_CPU_QUOTA", &self.cpu_quota), ("X86SIM_CPU_WEIGHT", &self.cpu_weight), ("X86SIM_IO_MAX", &self.io_max), ("X86SIM_IO_IOPS", &self.io_iops)]
+            .into_iter()
+            .map(|(k, v)| (k, v.trim()))
+            .filter(|(_, v)| !v.is_empty() && crate::limits::valid_value(v))
+    }
+}
+
 pub fn settings_path(dir: &Path) -> PathBuf {
     dir.join("launcher.json")
 }
@@ -1610,12 +1621,7 @@ fn start_one(inst: &Instance, others: &[Status]) -> Result<u32> {
     if !s.extra_env.trim().is_empty() {
         cmd.env("A64_ENV", s.extra_env.trim());
     }
-    // the device's own caps; unset ones: the host-wide defaults (x86sim.env / limits.env, the boot's scope)
-    for (k, v) in [("X86SIM_MEM_MAX", &s.mem_max), ("X86SIM_CPU_QUOTA", &s.cpu_quota), ("X86SIM_CPU_WEIGHT", &s.cpu_weight), ("X86SIM_IO_MAX", &s.io_max), ("X86SIM_IO_IOPS", &s.io_iops)] {
-        if !v.trim().is_empty() && crate::limits::valid_value(v.trim()) {
-            cmd.env(k, v.trim());
-        }
-    }
+    cmd.envs(s.caps());
     if !inst.is_default {
         let ring = ring_for(&inst.id);
         cmd.env("SIMFB_RING", format!("/Volumes/SystemRoot{}", ring.display()));

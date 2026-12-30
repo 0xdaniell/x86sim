@@ -17,7 +17,7 @@ use clap::Parser;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use x86sim_core::{aot, config, devlife, exit, instance};
-use x86sim_parts::{account, aot as aot_cmd, dev, devapp, pool, serve, update};
+use x86sim_parts::{account, aot as aot_cmd, dev, devapp, features, pool, serve, update};
 
 const HELP: &str = include_str!("x86sim_parts/help.txt");
 
@@ -202,6 +202,7 @@ fn leading(c: &str, a: &[String]) -> bool {
         "logs" => n >= 2,
         "keyboard" => !["software", "sw", "hardware", "hw", "status"].contains(&f),
         "gpu" => not(&["list", "ls", "set"]),
+        "features" => not(&["list", "get", "set", "preset"]),
         "translator" => not(&["show", "list", "ls", "set", "unset", "rm", "clear"]),
         "capture" => not(&["ring", "index", "check"]),
         "record" => not(&["start", "stop", "status"]),
@@ -316,6 +317,13 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
         "device" => ctl(ctl::device::main, a),
         "runtime" => ctl(ctl::runtime::main, a),
         "firmware" => ctl(ctl::retail::main, a),
+        "features" => {
+            let json = a.iter().any(|x| x == "--json");
+            let a = a.into_iter().filter(|x| x != "--json").collect();
+            Ok(Done::Code(exit::report(features::run(&devlife::configured_device(), a, json).map(|_| 0))))
+        }
+        // (after --phone NAME; alone it is a tool of its own, dispatch)
+        "aot" => Ok(Done::Exit(aot_cmd::main([vec!["--device".into(), devlife::configured_device().display().to_string()], a].concat()))),
         "logs" => logs(a),
         "screenshot" | "shot" => {
             let mut a = a;
@@ -408,6 +416,7 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
                 bail!(exit::fail(148, format!("Invalid device: {}", a.first().map_or("", String::as_str))));
             };
             use_device(&i, ring_given);
+            x86sim_core::caps::check_command(c, &[], &i.dir)?;
             let rest = with(c, a[1..].to_vec());
             if matches!(c, "getenv" | "upgrade") {
                 ctl(ctl::simdevice::main, rest)
@@ -646,6 +655,7 @@ mod tests {
     fn leading_device() {
         let l = |c: &str, a: &[&str]| leading(c, &a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert!(l("launch", &["qa", "com.foo"]) && !l("launch", &["com.foo"]) && l("listapps", &["qa"]));
+        assert!(l("features", &["qa", "list"]) && !l("features", &["preset", "lean"]));
         assert!(l("gpu", &["qa"]) && !l("gpu", &["list"]) && !l("gpu", &["--json"]));
         assert!(l("bluetooth", &["qa", "list"]) && !l("bluetooth", &["list"]) && !l("bluetooth", &["notify", "HR", "2A37", "01"]) && !l("bluetooth", &[]));
         assert!(l("audio", &["qa", "record", "o.wav"]) && !l("audio", &["record", "o.wav"]));

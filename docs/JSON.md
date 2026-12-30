@@ -71,7 +71,7 @@ json::` (in tools/launcher) writes them.
 | [aot-status](#aot-status) | 1 | `x86sim aot status --json`: the pre-translated image of a runtime and its chunks |
 | [aot-progress](#aot-progress) | 1 | An AOT build's progress (`x86sim aot update --json`: one a line; also <cache>/progress.json) |
 | [aot-translator](#aot-translator) | 1 | `x86sim aot translator --json`: can the installed translator use this checkout's pre-translated images |
-| [features](#features) | 1 | `x86sim aot features list --json`, MCP features_list: a device's features |
+| [features](#features) | 1 | `x86sim features list --json`, MCP features_list: a device's features |
 | [setup-check](#setup-check) | 1 | `x86sim aot setup check --json`: what the first-run setup still needs |
 | [test-results](#test-results) | 1 | `x86sim test --json`, results.json: one run on one device |
 | [test-destinations](#test-destinations) | 1 | `x86sim test --json` with several destinations (--also-on, several -destination): each one's results |
@@ -2163,7 +2163,7 @@ An AOT build's progress (`x86sim aot update --json`: one a line; also <cache>/pr
 <!-- fields features -->
 `features`
 
-`x86sim aot features list --json`, MCP features_list: a device's features
+`x86sim features list --json`, MCP features_list: a device's features
 
 | field | type | present | meaning |
 |---|---|---|---|

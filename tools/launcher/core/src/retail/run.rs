@@ -372,7 +372,9 @@ pub fn run(dir: &Path) -> Result<i32> {
         let unit = format!("x86sim-retail-{}", std::process::id());
         let exe = std::env::current_exe()?;
         let argv: Vec<&std::ffi::OsStr> = vec![exe.as_os_str(), "ctl".as_ref(), "retail".as_ref(), "run".as_ref(), dir.as_os_str()];
-        let mut c = crate::boot::container::scope(&|k| crate::config::get(k).unwrap_or_default(), &unit, &argv, false);
+        let set = crate::instance::load_settings(dir);
+        let var = |k: &str| set.caps().find(|c| c.0 == k).map(|c| c.1.to_string()).or_else(|| crate::config::get(k)).unwrap_or_default();
+        let mut c = crate::boot::container::scope(&var, &unit, &argv, false);
         c.env("X86SIM_RETAIL_SCOPE", &unit);
         std::fs::create_dir_all(&inst.state_dir)?;
         crate::oom::record_scope(&inst.state_dir, &unit);
@@ -442,6 +444,13 @@ pub fn run(dir: &Path) -> Result<i32> {
     }
     if let Err(e) = install_guest(&p.root, fw.driver) {
         eprintln!("retail: the guest's daemons: {e:#}");
+    }
+    if fw.driver == super::Driver::Phone {
+        match super::services::apply(&p.root, dir) {
+            Ok(0) => {}
+            Ok(n) => eprintln!("retail: {n} services off (switched-off features)"),
+            Err(e) => eprintln!("retail: the switched-off features: {e:#}"),
+        }
     }
     let alive = Arc::new(AtomicBool::new(true));
     // the host's network for the guest: network-v4 / network-dns beside the root, as iDroid's app publishes them
@@ -531,6 +540,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         // waits)
         env.push("CA_DISABLE_ASYNCHRONOUS=1");
     }
+    let set = crate::instance::load_settings(dir);
+    env.extend(set.extra_env.split_whitespace());
     // experiments: X86SIM_RETAIL_ENV's NAME=VALUE added, its -NAME left out
     let by_hand = std::env::var("X86SIM_RETAIL_ENV").unwrap_or_default();
     for kv in by_hand.split_whitespace() {

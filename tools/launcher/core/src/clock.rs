@@ -195,7 +195,7 @@ pub fn status(inst: &Instance) -> String {
 fn active(inst: &Instance) -> Result<File> {
     anyhow::ensure!(crate::devlife::running(&inst.dir), "{} is off: its clock starts on real time (x86sim start)", inst.name);
     let Some(c) = File::open(&inst.dir) else {
-        bail!("{} runs on real time: its clock can be slowed when it started with the feature \"clock\" (x86sim aot features set clock on, then x86sim restart)", inst.name);
+        bail!("{} runs on real time: its clock can be slowed when it started with the feature \"clock\" (x86sim features set clock on, then x86sim restart)", inst.name);
     };
     c.lock()?;
     Ok(c)

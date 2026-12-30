@@ -73,7 +73,12 @@ pub fn run(aot: bool) -> Report {
     // runtimes on disk and their AOT image
     let rts = crate::host::runtimes();
     if !rts.iter().any(|r| r.present) {
-        checks.push(item("Runtimes", Level::Fail, "none installed", "Download one: x86sim runtime list, then x86sim runtime fetch BUILD (or the launcher's Versions page)."));
+        let retail: Vec<String> = crate::retail::list().firmwares.into_iter().filter(|f| f.installed).map(|f| format!("{} ({})", f.model, f.os)).collect();
+        checks.push(if retail.is_empty() {
+            item("Runtimes", Level::Fail, "none installed", "Download one: x86sim runtime list, then x86sim runtime fetch BUILD (or the launcher's Versions page).")
+        } else {
+            item("Runtimes", Level::Ok, format!("no simulator's; retail firmware: {}", retail.join(", ")), "")
+        });
     }
     // each runtime's AOT plan opens its dyld cache: read them side by side
     std::thread::scope(|sc| {
