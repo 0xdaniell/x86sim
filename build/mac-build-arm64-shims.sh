@@ -9,6 +9,7 @@
 # Mach-Os of its own platform) into host/<name>/arm64-tvos|arm64-watchos (default ios: host/<name>/arm64).
 # X86SIM_PLATFORM=iphoneos: for real iOS, a retail device's guest parts (openurl, simax, simnet, simshim's loader part:
 # core retail/guest.rs) and iDroid's app installer from external/idroid (idroid-installd: build/retail.sh), against sdks/iPhoneOS.sdk (x86sim dev setup sdks --firmware), into host/<name>/arm64-iphoneos.
+# X86SIM_PLATFORM=appletvos|watchdevice: the same for a retail Apple TV's tvOS and a Watch's watchOS (openurl, simax, simnet, simshim, oslog, idroid-installd, idroid-dns).
 set -e
 . "$(dirname "$0")/mac-env.sh"
 case ${X86SIM_PLATFORM:-ios} in
@@ -18,8 +19,12 @@ watchos) SIMSDK=watchsimulator; T="-target arm64-apple-watchos10.0-simulator"; S
 # Platforms 2: visionOS
 xros) SIMSDK=xrsimulator; T="-target arm64-apple-xros1.0-simulator"; SUF=-xros ;;
 iphoneos) SIMSDK=iphoneos; T="-target arm64-apple-ios17.0"; SUF=-iphoneos ;;
-*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros or iphoneos" >&2; exit 1 ;;
+appletvos) SIMSDK=appletvos; T="-target arm64-apple-tvos17.0"; SUF=-appletvos ;;
+watchdevice) SIMSDK=watchos; T="-target arm64-apple-watchos10.0"; SUF=-watchdevice ;;
+*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros, iphoneos, appletvos or watchdevice" >&2; exit 1 ;;
 esac
+# a retail device's (real iOS, tvOS or watchOS)
+case $SUF in -iphoneos|-appletvos|-watchdevice) RETAIL=1 ;; *) RETAIL= ;; esac
 W=$(mktemp -d "$X86SIM_SCRATCH/macbuild.XXXXXX"); trap 'rm -rf "$W"' EXIT
 # one run at a time: the build dirs below are fixed (#495)
 exec 9>"$X86SIM_SCRATCH/macbuild.lock"; flock 9
@@ -45,7 +50,7 @@ build_exe() { build "$@" && chmod +x "$2"; }
 # (Apple's own programs), and ld64.lld links arm64. It is the same code under an arm64e header (CPU_SUBTYPE_ARM64E with
 # the pointer authentication ABI's bit, version 0): it signs no pointers, and ikernel runs arm64e code with the keys off.
 devsign() {
-	[ "$SUF" = -iphoneos ] || return 0
+	[ -n "$RETAIL" ] || return 0
 	if [ "$1" = lib ]; then
 		cp "$2" "$W/e" && printf '\002\000\000\200' | dd of="$W/e" bs=1 seek=8 conv=notrunc status=none &&
 			lipo -create "$2" "$W/e" -output "$W/fat" && mv "$W/fat" "$2" || { echo "devsign: no arm64e slice for $2" >&2; exit 1; }
@@ -55,7 +60,7 @@ devsign() {
 what=${*:-simshim simfb indigohid}
 for w in $what; do case $w in
 simshim)
-	if [ "$SUF" = -iphoneos ]; then
+	if [ -n "$RETAIL" ]; then
 		# a retail device's: the part that loads x86Sim's libraries where they are wanted, the os_log formatter of
 		# `launch --oslog` / `logs --relaunch`, network capture's part and webinspectord's listener (the rest is
 		# Darling's). In every process, launchd too: nothing more than libobjc, which libdispatch loads into each already
@@ -78,7 +83,7 @@ simfeatures)
 	devsign lib "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" ;;
 oslog)
 	# a retail device's /usr/bin/log (x86sim log stream | show): a simulator's runtime has Apple's
-	[ "$SUF" = -iphoneos ] || { echo "oslog: real iOS only (X86SIM_PLATFORM=iphoneos)" >&2; exit 1; }
+	[ -n "$RETAIL" ] || { echo "oslog: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)" >&2; exit 1; }
 	tar cf - -C "$X/host/oslog" log.m | build_exe a64log "$X/host/oslog/arm64$SUF/log" "$CC \
 		-O1 -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o log log.m"
 	devsign exe "$X/host/oslog/arm64$SUF/log" "$X/host/oslog/log.entitlements" ;;
@@ -115,7 +120,7 @@ simax)
 	# the accessibility reader for agents (snapshot / type; libsimshim dlopens it in processes with UIKit)
 	# WebKit where the platform has it (not tvOS / watchOS); the visionOS / watchOS SDKs with headers are the -xcode ones
 	axsdk=; axweb="-framework WebKit"
-	case ${X86SIM_PLATFORM:-ios} in tvos) axweb= ;; watchos) axweb=; axsdk="SDK_WATCHOS=$X/sdks/WatchSimulator-xcode.sdk" ;;
+	case ${X86SIM_PLATFORM:-ios} in tvos|appletvos|watchdevice) axweb= ;; watchos) axweb=; axsdk="SDK_WATCHOS=$X/sdks/WatchSimulator-xcode.sdk" ;;
 		xros) axsdk="SDK_XROS=$X/sdks/XRSimulator-xcode.sdk" ;; esac
 	tar cf - -C "$X/host/simax" simax.h simax.m simax_engines.m simax_unity.m simax_pixels.m simax_actions.m simax_controls.m simax_lists.m | build a64ax "$X/host/simax/arm64$SUF/libsimax.dylib" "$axsdk $CC \
 		-O1 -Wall -Wno-unused-function -Wno-deprecated-declarations -Wno-unguarded-availability-new -fobjc-arc -dynamiclib \
@@ -150,10 +155,17 @@ idroid-installd)
 	# iDroid's app installer for a retail iPhone or iPad (guest/installer of x86Sim's fork, external/idroid), built here
 	# instead of taken from iDroid's APK for the fork's changes (it registers an app alone: core retail/install.rs);
 	# build/retail.sh puts it in the guest's /usr/libexec
-	[ "$SUF" = -iphoneos ] || { echo "idroid-installd: real iOS only (X86SIM_PLATFORM=iphoneos)" >&2; exit 1; }
+	[ -n "$RETAIL" ] || { echo "idroid-installd: a real system only (X86SIM_PLATFORM=iphoneos|appletvos|watchdevice)" >&2; exit 1; }
 	tar cf - -C "$X/external/idroid/guest/installer" . | build_exe a64installd "$X/host/idroid/arm64$SUF/idroid-installd" "$CC \
 		-O1 -Wall -fobjc-arc -framework Foundation -o idroid-installd idroid-installd.m"
 	devsign exe "$X/host/idroid/arm64$SUF/idroid-installd" "$X/external/idroid/guest/installer/entitlements.plist" ;;
+idroid-dns)
+	# iDroid's name lookups through the host's resolver, and the network service configd needs (guest/dns of x86Sim's
+	# fork), for a retail Apple TV and Watch: an iPhone's and a Mac's come with iDroid's APK (build/retail.sh)
+	[ -n "$RETAIL" ] || { echo "idroid-dns: a real system only (X86SIM_PLATFORM=appletvos|watchdevice)" >&2; exit 1; }
+	tar cf - -C "$X/external/idroid/guest/dns" idroid-dns.c | build_exe a64dns "$X/host/idroid/arm64$SUF/idroid-dns" "$CC \
+		-O1 -Wall -fblocks -framework CoreFoundation -framework SystemConfiguration -o idroid-dns idroid-dns.c"
+	devsign exe "$X/host/idroid/arm64$SUF/idroid-dns" "$X/external/idroid/guest/dns/idroid-dns.entitlements" ;;
 idroid-camera)
 	# iDroid's capture provider for a retail iPhone's or iPad's cameracaptured (guest/camera of x86Sim's fork; its own
 	# scripts/build-camera.sh): x86sim camera feeds it (core retail/camera.rs). vImage's headers are the Mac SDK's: the

@@ -32,7 +32,8 @@
 #define __API_UNAVAILABLE_PLATFORM_watchos watchos,introduced=2.0
 #endif
 #import <UIKit/UIKit.h>
-#if __has_include(<WebKit/WebKit.h>)
+// (not on a real Apple TV or Watch: what an SDK made of its firmware has of WebKit does not compile)
+#if __has_include(<WebKit/WebKit.h>) && (TARGET_OS_SIMULATOR || !(TARGET_OS_TV || TARGET_OS_WATCH))
 #import <WebKit/WebKit.h>
 #define SIMAX_WEB 1
 #endif

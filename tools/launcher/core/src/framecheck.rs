@@ -62,9 +62,9 @@ pub fn stats(f: &Frame) -> Option<Stats> {
     Some(Stats { seq: f.seq, dark: dark as f64 / n, bright: bright as f64 / n, sat: sat as f64 / n, grid })
 }
 
-/// Is the device on a tvOS runtime (its `runtime` file)?
+/// Is the device an Apple TV, a simulator's or a retail one?
 pub fn is_tvos(device: &Path) -> bool {
-    std::fs::read_to_string(device.join("runtime")).is_ok_and(|r| r.starts_with("tvos"))
+    crate::instance::load(device).platform == "tvos"
 }
 
 /// A check's verdict and the line it prints: the stats without the grid, floats rounded to 3 places (`diff` added
@@ -101,7 +101,7 @@ pub fn check(st: Option<Stats>, kind: &str, reference: Option<&Value>, tvos: boo
 }
 
 /// A home screen the pixels can't tell: a few icons on black (an iPhone Duo's two: 97% dark, 0.8% bright, saturation
-/// 0.9), for iPhones and iPads. SpringBoard is asked for it (health::at_home), but only once something in colour has
+/// 0.9), or a watch face (86% dark). SpringBoard or Carousel is asked for it (health::at_home), but only once something in colour has
 /// been on screen for SETTLE:
 /// - SpringBoard names its icons while the boot logo is still up (seen for a second); the logo is grey, saturation 0;
 /// - every boot shows its icons on black for about a second before the wallpaper: such a phone passes on its pixels
@@ -119,7 +119,7 @@ impl DarkHome {
 
     /// One poll, after the pixels said no: at home? The boot is then marked so (instance::mark_home).
     pub fn poll(&mut self, inst: &Instance) -> bool {
-        if inst.platform != "ios" {
+        if !matches!(inst.platform.as_str(), "ios" | "watchos") {
             return false;
         }
         let Some(launchd) = crate::devlife::launchd_pid(&inst.dir) else { return false };
