@@ -156,7 +156,7 @@ pub fn app_info(dev: &Dev, bid: &str) -> Result<Value> {
 pub fn oslog_env(dev: &Dev) -> Map<String, Value> {
     // (a retail device's data is its user's home in the device: crate::retail::guest)
     if crate::retail::is_retail(&dev.dir) {
-        return crate::openurl::oslog_env_in(&format!("{}/var/log", crate::retail::guest::HOME));
+        return crate::openurl::oslog_env_in(&format!("{}/var/log", crate::retail::guest::home(&dev.dir)));
     }
     crate::openurl::oslog_env(&dev.data())
 }
@@ -1164,7 +1164,7 @@ fn spawn_retail(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>
     let dir = dev.data().join(&rel);
     std::fs::create_dir_all(&dir)?;
     let r = std::fs::copy(prog, dir.join(&name)).with_context(|| format!("x86sim spawn: {prog}")).and_then(|_| {
-        run_in_device(dev, &format!("{}/{rel}/{name}", crate::retail::guest::HOME), args, env, timeout, out, err)
+        run_in_device(dev, &format!("{}/{rel}/{name}", crate::retail::guest::home(&dev.dir)), args, env, timeout, out, err)
     });
     let _ = std::fs::remove_dir_all(&dir);
     r

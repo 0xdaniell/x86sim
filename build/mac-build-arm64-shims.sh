@@ -10,6 +10,7 @@
 # X86SIM_PLATFORM=iphoneos: for real iOS, a retail device's guest parts (openurl, simax, simnet, simshim's loader part:
 # core retail/guest.rs) and iDroid's app installer from external/idroid (idroid-installd: build/retail.sh), against sdks/iPhoneOS.sdk (x86sim dev setup sdks --firmware), into host/<name>/arm64-iphoneos.
 # X86SIM_PLATFORM=appletvos|watchdevice: the same for a retail Apple TV's tvOS and a Watch's watchOS (openurl, simax, simnet, simshim, oslog, idroid-installd, idroid-dns).
+# X86SIM_PLATFORM=macos: a retail Mac's openurl (sdks/ needs a macOS SDK).
 set -e
 . "$(dirname "$0")/mac-env.sh"
 case ${X86SIM_PLATFORM:-ios} in
@@ -21,10 +22,11 @@ xros) SIMSDK=xrsimulator; T="-target arm64-apple-xros1.0-simulator"; SUF=-xros ;
 iphoneos) SIMSDK=iphoneos; T="-target arm64-apple-ios17.0"; SUF=-iphoneos ;;
 appletvos) SIMSDK=appletvos; T="-target arm64-apple-tvos17.0"; SUF=-appletvos ;;
 watchdevice) SIMSDK=watchos; T="-target arm64-apple-watchos10.0"; SUF=-watchdevice ;;
-*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros, iphoneos, appletvos or watchdevice" >&2; exit 1 ;;
+macos) SIMSDK=macosx; T="-target arm64-apple-macos14.0"; SUF=-macos ;;
+*) echo "X86SIM_PLATFORM: ios, tvos, watchos, xros, iphoneos, appletvos, watchdevice or macos" >&2; exit 1 ;;
 esac
-# a retail device's (real iOS, tvOS or watchOS)
-case $SUF in -iphoneos|-appletvos|-watchdevice) RETAIL=1 ;; *) RETAIL= ;; esac
+# a retail device's (real iOS, tvOS, watchOS or macOS)
+case $SUF in -iphoneos|-appletvos|-watchdevice|-macos) RETAIL=1 ;; *) RETAIL= ;; esac
 W=$(mktemp -d "$X86SIM_SCRATCH/macbuild.XXXXXX"); trap 'rm -rf "$W"' EXIT
 # one run at a time: the build dirs below are fixed (#495)
 exec 9>"$X86SIM_SCRATCH/macbuild.lock"; flock 9
@@ -180,9 +182,9 @@ idroid-camera)
 	devsign lib "$X/host/idroid/arm64$SUF/ISP.mediacapture" ;;
 openurl)
 	# arm64 sim target. Linux inotify via svc #0xfffe.
-	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h applink.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
+	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m mac.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h applink.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations \
-		-fobjc-arc -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m"
+		-fobjc-arc -framework Foundation $([ "$SUF" != -macos ] || echo -framework AppKit -framework CoreServices) -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m"
 	devsign exe "$X/host/openurl/arm64$SUF/openurl" "$X/host/openurl/openurl.entitlements" ;;
 simbridge)
 	# x86Sim's stand-in for Apple's CoreSimulatorBridge (X86SIM_BRIDGE=standin: the com.apple.CoreSimulator.bridge job,

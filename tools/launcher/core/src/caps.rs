@@ -90,9 +90,12 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
 pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     inst.retail.as_ref()?;
     let built = |part: &str| crate::retail::guest::built(&inst.dir, part);
+    let mac = inst.platform == "macos";
     match cap {
-        // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, an Apple TV's and Watch's some, a Mac
-        // or Vision Pro none
+        Cap::Settings if mac => Some("x86Sim's part for the settings is iOS's; a Mac's were not tried"),
+        Cap::Log if mac && built("openurl") => None, // (macOS has its own /usr/bin/log)
+        // x86Sim's guest parts (retail::guest): an iPhone's or iPad's root has them all, an Apple TV's, Watch's and Mac's some,
+        // a Vision Pro none
         Cap::Apps | Cap::Spawn | Cap::Settings if !built("openurl") => Some("x86Sim's part for the app commands (host/openurl) is not built for this system"),
         Cap::Ax if !built("libsimax.dylib") => Some("x86Sim's screen reader (host/simax) is not built for this system"),
         Cap::Network if !built("libsimnet.dylib") => Some("x86Sim's network capture (host/simnet) is not built for this system"),
@@ -210,11 +213,14 @@ mod tests {
     }
 
     #[test]
-    fn a_retail_mac_has_none_of_the_guest_parts_groups() {
+    fn a_retail_mac_has_the_app_commands_alone() {
         let t = crate::dev::testutil::tmp("caps-retail-mac");
         std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
         let mac = crate::instance::load(&t);
-        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::Debug, Cap::Switches, Cap::Log, Cap::Simulate] {
+        for c in [Cap::Apps, Cap::Spawn, Cap::Log] {
+            assert_eq!(lacks(&mac, c), None, "{c:?}");
+        }
+        for c in [Cap::Settings, Cap::Ax, Cap::Network, Cap::Debug, Cap::Switches, Cap::Simulate] {
             assert!(lacks(&mac, c).is_some(), "{c:?}");
         }
         std::fs::remove_dir_all(t).unwrap();

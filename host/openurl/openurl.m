@@ -521,7 +521,7 @@ static void* watchThread(void* arg) {
 
 int main(void) {
 	@autoreleasepool {
-		NSString* home = @(getenv("HOME") ?: "/private/var/tmp");
+		NSString* home = @(getenv("X86SIM_HOME") ?: getenv("HOME") ?: "/private/var/tmp");   // (a retail Mac's job keeps its user's HOME)
 		home_ = home;
 		// x86Sim: diagnosis: this process's os_log into var/log/oslog.openurl.<pid>.log through libsimshim, when <data>/tmp/x86sim-openurl.oslog exists
 		if (access([home stringByAppendingString:@"/tmp/x86sim-openurl.oslog"].UTF8String, F_OK) == 0) {

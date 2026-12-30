@@ -135,6 +135,9 @@ pub fn wait_input(inst: &Instance, max: Duration) -> InputState {
 /// Bridge (applesim::Bridge::None) has none to wait for.
 pub fn apps_answer(inst: &Instance, max: Duration) -> bool {
     use crate::applesim::{recorded, Bridge, BRIDGE_USE};
+    if inst.platform == "macos" {
+        return true; // (a retail Mac's answers once its user has logged in: openurl is an agent of the session)
+    }
     recorded(&inst.dir, BRIDGE_USE).and_then(|r| Bridge::parse(&r)).is_some_and(|b| matches!(b, Bridge::None(_)))
         || crate::simctl::request(&crate::simctl::Dev::new(&inst.dir), "listapps", serde_json::json!({}), max.as_secs().max(1)).is_ok_and(|r| r["ok"] == true)
 }

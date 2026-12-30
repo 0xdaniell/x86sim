@@ -26,6 +26,9 @@ static id ownField(NSDictionary* q, NSString* key, Class c) {
 	return [v isKindOfClass:c] ? v : nil;
 }
 
+#if TARGET_OS_OSX
+#include "mac.m"
+#else
 static NSString* ownAppForURL(NSURL* url) {
 	id w = MSG(id, id, SEL)(NSClassFromString(@"LSApplicationWorkspace"), sel_getUid("defaultWorkspace"));
 	NSArray* apps = MSG(id, id, SEL, id)(w, sel_getUid("applicationsAvailableForHandlingURLScheme:"), url.scheme);
@@ -268,6 +271,8 @@ static NSDictionary* ownLaunch(NSDictionary* q) {
 	}
 }
 
+#endif
+
 // listapps / get_app_container: LaunchServices' records (LSApplicationProxy), with the keys the Bridge's answers have
 // (core simctl.rs reads Path, DataContainer, GroupContainers, CFBundle*, ApplicationType)
 static NSString* urlPath(id u) { return [u isKindOfClass:NSURL.class] ? [[u path] stringByStandardizingPath] : nil; }
@@ -285,6 +290,12 @@ static NSDictionary* ownAppInfo(id proxy) {
 	PUT(@"Path", "bundleURL");
 	PUT(@"DataContainer", "dataContainerURL");
 	#undef PUT
+#if TARGET_OS_OSX
+	// (LaunchServices calls every Mac app a user's: the user's own are in these two, Safari there only by a link)
+	NSString* at = [a[@"Path"] stringByResolvingSymlinksInPath];
+	a[@"ApplicationType"] = [at hasPrefix:@"/Applications/"] || [at hasPrefix:@"/Users/"] ? @"User" : @"System";
+	a[@"CFBundleExecutable"] = [a[@"CFBundleExecutable"] lastPathComponent]; // (there with Contents/MacOS/)
+#endif
 	if (a[@"Path"]) {
 		NSString* name = [NSBundle bundleWithPath:a[@"Path"]].infoDictionary[@"CFBundleName"];
 		if ([name isKindOfClass:NSString.class]) a[@"CFBundleName"] = name;
@@ -317,6 +328,7 @@ static NSDictionary* ownContainer(NSString* bid) {
 	return @{ @"ok": @YES, @"app": a };
 }
 
+#if !TARGET_OS_OSX
 // simctl push, as -[SimDevice sendPushNotificationForBundleID:jsonPayload:error:]: a payload with
 // aps.content-available first launches the app in the background, then the notification:
 // +[UNNotificationRequest requestWithIdentifier:pushPayload:bundleIdentifier:] added through a UNUserNotificationCenter
@@ -342,3 +354,4 @@ static NSDictionary* ownPush(NSString* bid, NSDictionary* payload) {
 	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
 	return r;
 }
+#endif
