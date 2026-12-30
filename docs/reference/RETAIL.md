@@ -583,10 +583,10 @@ with exit 3.
 | `app BUNDLEID` | works | |
 | `crown` | works | a retail Watch: sends what the hub's crown control sends, which is where it was tried |
 | `rotate`, `orientation`, `appswitcher` | works | as on a simulator, the same answers: `orientation` prints the device orientation, `rotate left|right` turns it from the current one by the simulator's tables, through the panel link's orientation sensor (the phone held that way; a simulator's goes through BackBoardServices); `appswitcher` is the home button pressed twice. The hub's Rotate button and its Simulate panel are there too |
-| `shake` | works | the app on screen gets a shaken accelerometer's samples, in which UIKit finds the shake itself (host/simax) |
+| `shake` | works | the simulator's notification: the app on screen sends itself UIKit's shake event, to its key window's first responder (host/simax) |
 | `memwarn` | works | as on a simulator (`x86sim memwarn`, MCP `sim_memory_warning`, hub Simulate panel): the panel link sends `IDMW` to ikernel, which broadcasts `EVFILT_MEMORYSTATUS` (`NOTE_MEMORYSTATUS_PRESSURE_WARN`) to every watching process |
-| `biometric` | works in your apps | `LAContext` in third-party apps, with a prompt of x86Sim's own (simshim_biometric.m): there is no Secure Enclave. Not covered: keychain items behind Face ID, `evaluateAccessControl`, the question at an app's first use, Apple's own apps |
-| `gamepad` | works | as on a simulator; an Xbox Wireless Controller to apps, attached at the first command (which waits 1.5 s: iOS tells apps of it first) |
+| `biometric` | works in your apps | `LAContext` in third-party apps, with a prompt of x86Sim's own (simshim_biometric.m), Face ID or Touch ID as the model has it: there is no Secure Enclave. Not covered: keychain items behind Face ID, `evaluateAccessControl`, the question at an app's first use, Apple's own apps |
+| `gamepad` | works | as on a simulator; an Xbox Wireless Controller to apps. It is connected at the first command, and iOS takes 3 to 10 s to hand it to the app on screen: what is pressed before then is lost, so connect it first (`gamepad stick left 0 0`) |
 | `standby`, `gesture`, `trackpad` | not yet | not on iDroid's panel link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |

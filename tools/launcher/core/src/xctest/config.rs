@@ -179,6 +179,8 @@ pub struct Scheme {
     pub bundle_ids: Vec<String>,
     pub bundle_infos: Vec<BundleInfo>,
     pub automation: Option<String>,
+    /// the device runs a real iOS
+    pub retail: bool,
     /// bundle id -> its build product
     pub app_deps: Vec<(String, String)>,
 }
@@ -287,7 +289,9 @@ pub fn configuration(c: &Config) -> Vec<u8> {
         ("multiDeviceRemoteRunnerPlatformMap", Ns::Null),
         ("multiDeviceRequirementsFilePath", Ns::Null),
         ("performanceTestConfiguration", Ns::Null),
-        ("preferredScreenCaptureFormat", Ns::Int(1)),
+        // (1: a recording, 2: screenshots. A real iOS's testmanagerd records by itself, through a display of its own, and an
+        // iPad's picture stands still from then on with every place halved. The runner has a recording of its own anyway)
+        ("preferredScreenCaptureFormat", Ns::Int(if sc.retail { 2 } else { 1 })),
         ("productModuleName", c.module.into()),
         // a test plan's random order: XCTest's ordering 1 with this run's seed, as Xcode picks one
         ("randomExecutionOrderingSeed", if random { Ns::Num(o.seed) } else { Ns::Null }),

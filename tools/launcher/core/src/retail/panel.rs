@@ -546,8 +546,8 @@ fn gamepad_command(link: &Link, w: &[&str]) -> Result<(), String> {
             rec[at..at + s.len()].copy_from_slice(s.as_bytes());
         }
         link.send(&rec);
-        // (an app hears of it first, then of its buttons)
-        std::thread::sleep(Duration::from_millis(1500));
+        // (iOS hands it to the app three seconds later at best: what is pressed before then is lost)
+        std::thread::sleep(Duration::from_secs(if cfg!(test) { 0 } else { 4 }));
     }
     let state = |pad: &[f32; 16]| {
         let buttons = PAD.iter().zip(pad).filter(|(b, v)| b.1 < 32 && **v > 0.0).fold(0u32, |m, (b, _)| m | 1 << b.1);

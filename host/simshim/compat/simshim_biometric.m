@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <notify.h>
 #include "simshim_log.h"
@@ -27,12 +28,18 @@ static NSError* bio_error(LAError code, NSString* text)
 	return [NSError errorWithDomain:@"com.apple.LocalAuthentication" code:code userInfo:@{ NSLocalizedDescriptionKey: text }];
 }
 
+// The device's own sensor, as LocalAuthentication reads it of MobileGestalt; the firmware's answer may be none here, where
+// there is no sensor. An iPhone that has no answer has Face ID, an iPad Touch ID unless it is said to have Face ID's camera.
 static LABiometryType bio_type(void)
 {
 	Class g = objc_getClass("LACMobileGestalt");
 	SEL s = sel_registerName("builtinBiometryType");
 	long t = [g respondsToSelector:s] ? ((long (*)(id, SEL)) objc_msgSend)(g, s) : 0;
-	return t == LABiometryTypeTouchID ? LABiometryTypeTouchID : LABiometryTypeFaceID;
+	if (t == LABiometryTypeTouchID || t == LABiometryTypeFaceID)
+		return t;
+	bool (*answer)(CFStringRef) = dlsym(RTLD_DEFAULT, "MGGetBoolAnswer");
+	BOOL phone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+	return phone || (answer && answer(CFSTR("PearlIDCapability"))) ? LABiometryTypeFaceID : LABiometryTypeTouchID;
 }
 
 static BOOL bio_enrolled(void)
@@ -128,16 +135,17 @@ static BOOL bio_ours(LAPolicy p)
 - (void)alert:(NSString*)title retry:(BOOL)retry
 {
 	UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:_reason preferredStyle:UIAlertControllerStyleAlert];
-	a.view.accessibilityIdentifier = @"x86sim.biometric";
 	if (retry && _face)
 		[a addAction:[UIAlertAction actionWithTitle:@"Try Face ID Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction* x) { [self show]; }]];
 	if (retry && _fallback.length)
 		[a addAction:[UIAlertAction actionWithTitle:_fallback style:UIAlertActionStyleDefault handler:^(UIAlertAction* x) {
 			[self finish:NO error:bio_error(LAErrorUserFallback, @"Fallback authentication mechanism selected.")];
 		}]];
-	[a addAction:[UIAlertAction actionWithTitle:_cancel style:UIAlertActionStyleCancel handler:^(UIAlertAction* x) {
+	UIAlertAction* cancel = [UIAlertAction actionWithTitle:_cancel style:UIAlertActionStyleCancel handler:^(UIAlertAction* x) {
 		[self finish:NO error:bio_error(LAErrorUserCancel, @"Authentication canceled.")];
-	}]];
+	}];
+	cancel.accessibilityIdentifier = @"x86sim.biometric";   // (the alert's own view is no element of the screen)
+	[a addAction:cancel];
 	[_window.rootViewController presentViewController:a animated:YES completion:nil];
 }
 
