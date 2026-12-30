@@ -11,7 +11,7 @@
 //! - a batch runner (host/xcrt, prebuilt): one spawn into the device runs many calls, several at once
 //!
 //! Its output equals the Mac's byte for byte. The tools live in $XDG_DATA_HOME/x86sim/xcrt (stamp.json: the Xcode build
-//! they came from; check says stale when the Darwin SDK's Xcode differs). They run in a booted device: $X86SIM_XCRT_PHONE,
+//! they came from; check says stale when the Darwin SDK's Xcode differs). They run in a booted simulator: $X86SIM_XCRT_PHONE,
 //! the one `x86sim --phone` names, else the first one running. Xcode's logic-test agents (xctest) come along.
 use super::{dv, PLATFORMS};
 use crate::macho::{arm64_slice, u32le, Fat, MH_MAGIC_64};
@@ -351,7 +351,8 @@ pub fn running_device() -> Option<(PathBuf, String)> {
         .or_else(|| std::env::var("X86SIM_PHONE_GIVEN").ok().filter(|v| !v.is_empty()).and_then(|_| std::env::var("X86SIM_DEVICE").ok()));
     let i = match want {
         Some(w) => crate::instance::pick(&w)?,
-        None => crate::instance::list().into_iter().find(|i| crate::devlife::running(&i.dir))?,
+        // (a simulator's program: a retail device cannot run it)
+        None => crate::instance::list().into_iter().find(|i| !crate::retail::is_retail(&i.dir) && crate::devlife::running(&i.dir))?,
     };
     Some((i.dir.clone(), super::device_platform(&i.dir).0))
 }
@@ -392,7 +393,7 @@ pub fn main(a: Vec<String>) -> Result<i32> {
         }
         _ => {
             let Some((dev, plat)) = running_device() else {
-                eprintln!("x86sim xcresulttool: Apple's xcresulttool runs in a booted device: start one (x86sim boot, the launcher) or name it ($X86SIM_XCRT_PHONE)");
+                eprintln!("x86sim xcresulttool: Apple's xcresulttool runs in a booted simulator: start one (x86sim boot, the launcher) or name it ($X86SIM_XCRT_PHONE)");
                 return Ok(1);
             };
             let (rc, out, err) = Device::new(&dev, &plat, 1)?.many(&[a])?.remove(0);

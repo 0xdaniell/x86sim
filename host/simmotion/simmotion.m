@@ -293,12 +293,28 @@ static float heading_of(const double* q)
 }
 @end
 
+// What a CMGyroData made with 1 reads as, turned round: CoreMotion's gyro path is in degrees a second and the class answers
+// in radians (seen on iOS 27.3.1), which the initializer does not say
+static float gyro_unit(void) {
+	static float unit;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		const double r = [[CMGyroData alloc] initWithRotationRate:(X86F3){1, 0, 0} andTimestamp:0].rotationRate.x;
+		unit = r > 0 ? (float) (1 / r) : 1;
+	});
+	return unit;
+}
+
 static id make(X86Sensor* s, X86Sample x)
 {
 	double ts = uptime();
 	switch (s->kind) {
 	case 0: return [[CMAccelerometerData alloc] initWithAcceleration:f3(x.acc) andTimestamp:ts];
-	case 1: return [[CMGyroData alloc] initWithRotationRate:f3(x.rr) andTimestamp:ts];
+	case 1: {
+		const float u = gyro_unit();
+		X86F3 r = f3(x.rr);
+		return [[CMGyroData alloc] initWithRotationRate:(X86F3){r.x * u, r.y * u, r.z * u} andTimestamp:ts];
+	}
 	case 2: return [[CMMagnetometerData alloc] initWithMagneticField:f3(x.mf) andTimestamp:ts];
 	}
 	CMAttitudeReferenceFrame frame;

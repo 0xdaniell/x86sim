@@ -31,11 +31,24 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
 /// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 4] = [
+const PARTS: [(&str, &str); 7] = [
     ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
     ("host/simnet/arm64-iphoneos/libsimnet.dylib", "/usr/lib/x86sim/libsimnet.dylib"),
+    ("host/simmotion/arm64-iphoneos/libsimmotion.dylib", "/usr/lib/x86sim/libsimmotion.dylib"),
+    ("host/simbg/arm64-iphoneos/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
+    ("host/simshim/arm64-iphoneos/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
+];
+
+/// The parts libsimshim loads into third-party apps for a device feature: the feature, its part, and the environment that
+/// names the part and what it works with (~: [`HOME`]), as crate::mksimdevice's for a simulator
+const APP_PARTS: [(&str, usize, &str, &str, &str); 5] = [
+    ("motion", 4, "X86SIM_MOTION_DYLIB", "X86SIM_MOTION_DIR", "~/x86sim-motion"),
+    ("bgtask", 5, "X86SIM_BG_DYLIB", "X86SIM_BG_DIR", "~/x86sim-bg"),
+    ("haptics", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_HAPTICS_LOG", "~/x86sim-haptics.jsonl"),
+    ("nfc", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_NFC_DIR", "~/x86sim-nfc"),
+    ("arkit", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_ARKIT", "1"),
 ];
 
 /// launchd's job for openurl, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
@@ -117,8 +130,8 @@ fn web_inspector_on(prefs: &Path) -> Result<()> {
 }
 
 /// ikernel's options for ours: the loader into every program, where to find simax and put its sockets, where to find
-/// simnet and its folder, webinspectord's socket
-pub fn ikernel_args(root: &Path, driver: super::Driver) -> Vec<String> {
+/// simnet and its folder, webinspectord's socket, the parts of the device's features
+pub fn ikernel_args(root: &Path, dev: &Path, driver: super::Driver) -> Vec<String> {
     let (loader, ax, net) = (PARTS[1].1, PARTS[2].1, PARTS[3].1);
     if !takes(driver) || !at(root, loader).is_file() {
         return vec![];
@@ -130,7 +143,32 @@ pub fn ikernel_args(root: &Path, driver: super::Driver) -> Vec<String> {
     if at(root, net).is_file() {
         a.extend(["--system-env".into(), format!("X86SIM_NET_DYLIB={net}"), "--system-env".into(), format!("X86SIM_NET_DIR={HOME}/x86sim-net")]);
     }
+    a.extend(app_env(root, dev).into_iter().flat_map(|(k, v)| ["--system-env".into(), format!("{k}={v}")]));
     a
+}
+
+/// The environment of the parts whose device feature is on
+fn app_env(root: &Path, dev: &Path) -> std::collections::BTreeMap<&'static str, String> {
+    let on = crate::features::load(dev);
+    let here = APP_PARTS.iter().filter(|p| on.enabled(p.0) && at(root, PARTS[p.1].1).is_file());
+    here.flat_map(|(_, part, lib, var, value)| [(*lib, PARTS[*part].1.to_string()), (*var, value.replace('~', HOME))]).collect()
+}
+
+/// Notes them in the device's sim.env, as a simulator's boot does: what the commands ask whether this boot has a part
+pub fn note_app_env(root: &Path, dev: &Path) -> Result<()> {
+    let p = dev.join("sim.env");
+    let was = std::fs::read_to_string(&p).unwrap_or_default();
+    let ours = |l: &str| APP_PARTS.iter().any(|a| l.split('=').next().is_some_and(|k| k == a.2 || k == a.3));
+    let mut now: String = was.lines().filter(|l| !ours(l)).map(|l| format!("{l}\n")).collect();
+    now.extend(app_env(root, dev).into_iter().map(|(k, v)| format!("{k}={v}\n")));
+    if now != was {
+        std::fs::write(p, now)?;
+    }
+    // (a tap's folder: the commands and the apps both write there)
+    if let Some(d) = app_env(root, dev).get("X86SIM_NFC_DIR") {
+        std::fs::create_dir_all(at(root, d))?;
+    }
+    Ok(())
 }
 
 /// A path in the device's root as the host reaches it: through the running device's root, or in its overlay's upper

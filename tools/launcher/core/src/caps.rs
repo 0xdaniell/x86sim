@@ -76,9 +76,8 @@ impl Cap {
             Cap::Network => Some("host/simnet is not built for real iOS (host/simnet/arm64-iphoneos)"),
             Cap::WebInspector if built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
             Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
-            Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
-            Cap::Switches | Cap::Simulate => None,
+            Cap::Switches | Cap::Features | Cap::Simulate => None,
             Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
             Cap::Debug => None,
             Cap::Tests if crate::retail::devimage::layer().is_some() => None,
@@ -97,6 +96,8 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
         "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
+        "camera" | "bluetooth" => Some("a real iOS has these from its own daemons, which nothing here feeds yet"),
+        "xcresulttool" => Some("Apple's xcresulttool is a simulator's program: a booted simulator reads a retail device's result bundles too"),
         "profile" => Some("the sampler works through libarm64jit, not ikernel"),
         _ => None,
     }
@@ -108,7 +109,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     match cap {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
-        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Features | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
         Cap::Switches if !crate::retail::guest::serves(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
         // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
         Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),

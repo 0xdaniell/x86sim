@@ -59,16 +59,23 @@ simshim)
 		# a retail device's: the part that loads x86Sim's libraries where they are wanted, the os_log formatter of
 		# `launch --oslog` / `logs --relaunch`, network capture's part and webinspectord's listener (the rest is
 		# Darling's). In every process, launchd too: nothing more than libobjc, which libdispatch loads into each already
-		tar cf - -C "$X/host/simshim/compat" simshim_load.c simshim_net.c simshim_rwi.c simshim_real.h simshim_log.h -C "$X/host/simshim/diag" oslogdiag.m diagpath.h | build a64sh "$X/host/simshim/arm64$SUF/libsimshim.dylib" "$CC \
+		tar cf - -C "$X/host/simshim/compat" simshim_load.c simshim_log.c simshim_net.c simshim_rwi.c simshim_real.h simshim_log.h -C "$X/host/simshim/diag" oslogdiag.m diagpath.h | build a64sh "$X/host/simshim/arm64$SUF/libsimshim.dylib" "$CC \
 			-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimshim.dylib -DSIMSHIM_OSLOG -lobjc -o libsimshim.dylib simshim_load.c simshim_net.c simshim_rwi.c oslogdiag.m"
 		devsign lib "$X/host/simshim/arm64$SUF/libsimshim.dylib"
 		continue
 	fi
-	tar cf - -C "$X/host/simshim/compat" simshim.c simshim_load.c simshim_net.c simshim_abort.c simshim_xct.c simshim_haptics.c simshim_arkit.c simshim_ringtone.c simshim_nfc.c simshim_decmpfs.c simshim_diagd.c simshim_iosurface.c simshim_aps.c simshim_real.h simshim_log.h -C "$X/host/simshim/diag" oslogdiag.m diagpath.h -C "$X/host/simaudio" playing.h -C "$X/host/common" iosurfkeys.h |
+	tar cf - -C "$X/host/simshim/compat" simshim.c simshim_load.c simshim_log.c simshim_net.c simshim_abort.c simshim_xct.c simshim_haptics.c simshim_arkit.c simshim_ringtone.c simshim_nfc.c simshim_decmpfs.c simshim_diagd.c simshim_iosurface.c simshim_aps.c simshim_real.h simshim_log.h -C "$X/host/simshim/diag" oslogdiag.m diagpath.h -C "$X/host/simaudio" playing.h -C "$X/host/common" iosurfkeys.h |
 	build a64sh "$X/host/simshim/arm64$SUF/compat/libsimshim.dylib" "
 		cc() { $CC -O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations \"\$@\"; } &&
 		cc -c -o simshim.o simshim.c && cc -c -o simshim_net.o simshim_net.c && cc -c -o abort.o simshim_abort.c && cc -c -o xct.o simshim_xct.c && cc -c -o haptics.o simshim_haptics.c && cc -c -o arkit.o simshim_arkit.c && cc -c -o ringtone.o simshim_ringtone.c && cc -c -o nfc.o simshim_nfc.c && cc -c -o diagd.o simshim_diagd.c && cc -c -o iosurface.o simshim_iosurface.c && cc -c -o aps.o simshim_aps.c && cc -c -o decmpfs.o simshim_decmpfs.c && cc -c -DSIMSHIM_OSLOG -o oslog.o oslogdiag.m &&
 		cc -dynamiclib -framework IOKit -framework CoreFoundation -lobjc -lsqlite3 -lcompression -Wl,-U,_BSPathExistsOnSystemPartition -Wl,-U,_IOSurfaceLookup -Wl,-U,_IOSurfaceGetID -Wl,-U,_IOSurfaceRemoveValue -o libsimshim.dylib simshim.o simshim_net.o oslog.o abort.o xct.o haptics.o arkit.o ringtone.o nfc.o decmpfs.o diagd.o iosurface.o aps.o" ;;
+simfeatures)
+	# a retail device's haptics, NFC and ARKit parts in third-party apps (loaded by simshim_load.c)
+	[ "$SUF" = -iphoneos ] || { echo "simfeatures: real iOS only (a simulator's libsimshim has them)" >&2; exit 1; }
+	tar cf - -C "$X/host/simshim/compat" simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c simshim_real.h simshim_log.h | build a64feat "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" "$CC \
+		-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimfeatures.dylib -framework CoreFoundation -lobjc \
+		-o libsimfeatures.dylib simshim_haptics.c simshim_nfc.c simshim_arkit.c simshim_log.c"
+	devsign lib "$X/host/simshim/arm64$SUF/libsimfeatures.dylib" ;;
 simnet)
 	# network capture for agents (net_capture / net_log / net_mock): libsimshim dlopens it only into third-party apps
 	# whose capture is on (docs/protocols/NET.md)
@@ -79,9 +86,10 @@ simnet)
 simmotion)
 	# CoreMotion's sensors for apps (x86sim motion; docs/protocols/MOTION.md): libsimshim dlopens it into a third-party
 	# app that has CoreMotion. iOS only: tvOS has no CMMotionManager, and watchOS's is not wired up
-	[ -z "$SUF" ] || { echo "simmotion: iOS only" >&2; exit 1; }
-	tar cf - -C "$X/host/simmotion" simmotion.m | build a64motion "$X/host/simmotion/arm64/libsimmotion.dylib" "$CC \
-		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -framework CoreMotion -o libsimmotion.dylib simmotion.m" ;;
+	case $SUF in ""|-iphoneos) ;; *) echo "simmotion: iOS only" >&2; exit 1 ;; esac
+	tar cf - -C "$X/host/simmotion" simmotion.m | build a64motion "$X/host/simmotion/arm64$SUF/libsimmotion.dylib" "$CC \
+		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -framework CoreMotion -o libsimmotion.dylib simmotion.m"
+	devsign lib "$X/host/simmotion/arm64$SUF/libsimmotion.dylib" ;;
 simcam)
 	# the virtual camera (x86sim camera; docs/protocols/CAMERA.md): libsimshim dlopens it into a third-party app that
 	# loads CMCapture, with the device feature "camera"; frames from the host's x86sim ctl simcam. iOS only, as simmotion
@@ -93,9 +101,10 @@ simcam)
 simbg)
 	# background work for apps (x86sim bgtask; x86sim push's content-available; docs/protocols/BGTASK.md): libsimshim
 	# dlopens it into third-party apps with UIKit. BackgroundTasks and UIKit are looked up at run time. iOS only
-	[ -z "$SUF" ] || { echo "simbg: iOS only" >&2; exit 1; }
-	tar cf - -C "$X/host/simbg" simbg.m | build a64bg "$X/host/simbg/arm64/libsimbg.dylib" "$CC \
-		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -o libsimbg.dylib simbg.m" ;;
+	case $SUF in ""|-iphoneos) ;; *) echo "simbg: iOS only" >&2; exit 1 ;; esac
+	tar cf - -C "$X/host/simbg" simbg.m | build a64bg "$X/host/simbg/arm64$SUF/libsimbg.dylib" "$CC \
+		-O1 -Wall -fobjc-arc -dynamiclib -framework Foundation -o libsimbg.dylib simbg.m"
+	devsign lib "$X/host/simbg/arm64$SUF/libsimbg.dylib" ;;
 simax)
 	# the accessibility reader for agents (snapshot / type; libsimshim dlopens it in processes with UIKit)
 	# WebKit where the platform has it (not tvOS / watchOS); the visionOS / watchOS SDKs with headers are the -xcode ones

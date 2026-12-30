@@ -199,7 +199,8 @@ static quat ar_attitude(void)
 	return q;
 }
 
-// the captured image, one for every frame (ARFrame doesn't release its _capturedImage); made on ar_q
+// the captured image, one for every frame; made on ar_q. Each frame gets a reference: a real iOS's ARFrame releases it, the
+// simulator's does not (it only counts up there)
 static void* ar_image(void)
 {
 	static void* pixels;
@@ -285,6 +286,8 @@ static void ar_tick(ar_run_t* run, id session)
 	void** img = ivar(frame, "_capturedImage");
 	if (img)
 		*img = ar_image();
+	if (img && *img)
+		CFRetain(*img);
 	set_ivar(frame, "_camera", cam);
 	set_ivar(frame, "_anchors", msg0((id) objc_getClass("NSArray"), "array"));
 	long long* wm = ivar(frame, "_worldMappingStatus");
