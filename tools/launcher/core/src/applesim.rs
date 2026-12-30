@@ -287,6 +287,8 @@ fn origin_of(stamp: &[u8]) -> Option<String> {
 /// Under the package's CoreSimulator.framework: its version.plist and Platforms/<platform>/...
 const CS: &str = "Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/";
 const XCODE_VERSION: &str = "Contents/version.plist";
+/// Taken along for retail devices (crate::retail::devimage)
+const DEVELOPER_IMAGE: &str = "iOS_DDI.dmg";
 
 /// stamp.json: where the parts came from (CoreSimulator's and Xcode's versions, the source file)
 #[derive(Serialize)]
@@ -315,6 +317,14 @@ pub fn extract_into(src: &Path, out: &Path, members: &[(String, PathBuf)], say: 
     let r = take(src, &tmp, members, say).and_then(|stamp| {
         if let Some(why) = problem_in(&tmp, None) {
             bail!("{}: {why}", src.display());
+        }
+        let image = tmp.join(DEVELOPER_IMAGE);
+        if image.is_file() {
+            match crate::retail::devimage::unpack(&image, &crate::retail::devimage::beside(out)) {
+                Ok(()) => say("Apple's developer image for real iOS: tests on retail devices (from their next start)"),
+                Err(e) => say(&format!("no developer image for retail devices: {e:#}")),
+            }
+            std::fs::remove_file(&image)?;
         }
         let old = PathBuf::from(format!("{}.old", out.display()));
         if out.exists() {
@@ -351,6 +361,9 @@ fn take(src: &Path, root: &Path, members: &[(String, PathBuf)], say: &mut dyn Fn
     crate::xip::system_resources(
         &pkg,
         &mut |e, r| {
+            if e.name == crate::retail::devimage::MEMBER {
+                std::io::copy(r, &mut std::fs::File::create(root.join(DEVELOPER_IMAGE))?)?;
+            }
             let Some(rel) = e.name.strip_prefix(CS) else { return Ok(true) };
             if rel == "version.plist" {
                 version = Some(plist::from_bytes(&crate::xip::read_all(r)?)?);

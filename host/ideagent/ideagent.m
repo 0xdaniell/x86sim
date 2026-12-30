@@ -1,5 +1,5 @@
 // Prototype: Xcode's side of testmanagerd's IDE link, inside the phone, with Apple's own DTX and XCTest classes.
-//   ideagent <testmanagerd unix socket> <session UUID> <XCTestCore path> <xctestconfiguration> --pidfile <file>
+//   ideagent <testmanagerd unix socket, or service name on real iOS> <session UUID> <XCTestCore path> <xctestconfiguration> --pidfile <file>
 // Opens the session and control connections as Xcode does, logs every message testmanagerd / the runner sends (one
 // line each on stdout, and as JSON in $IDEAGENT_EVENTS), authorizes the runner whose pid the caller writes to <file>,
 // answers _XCT_testRunnerReadyWithCapabilities: with the configuration, starts the test plan, exits when it ends.
@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <TargetConditionals.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -22,6 +23,7 @@ static void say(NSString *fmt, ...) {
 	fflush(stdout);
 }
 
+#if TARGET_OS_SIMULATOR
 static int connect_unix(const char *path) {
 	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	struct sockaddr_un a = {0};
@@ -33,6 +35,38 @@ static int connect_unix(const char *path) {
 	}
 	return fd;
 }
+#define connect_daemon connect_unix
+#else
+// Real iOS (a retail device): testmanagerd has no socket there; its control service hands one end of a pair out
+@protocol XCTestManager_XPCControl <NSObject>
+- (void)_XCT_requestConnectedSocketForTransport:(void (^)(NSFileHandle *, NSError *))reply;
+@end
+
+static int connect_service(const char *name) {
+	// (iOS has it; its SDK marks it unavailable)
+	NSXPCConnection *c = ((id(*)(id, SEL, id, NSUInteger))objc_msgSend)([NSXPCConnection alloc], NSSelectorFromString(@"initWithMachServiceName:options:"), @(name), 0);
+	c.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(XCTestManager_XPCControl)];
+	[c resume];
+	__block int fd = -1;
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	id<XCTestManager_XPCControl> d = [c remoteObjectProxyWithErrorHandler:^(NSError *e) {
+		say(@"%s: %@", name, e);
+		dispatch_semaphore_signal(done);
+	}];
+	[d _XCT_requestConnectedSocketForTransport:^(NSFileHandle *h, NSError *e) {
+		if (h)
+			fd = dup(h.fileDescriptor);
+		else
+			say(@"%s: no socket: %@", name, e);
+		dispatch_semaphore_signal(done);
+	}];
+	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+	if (fd < 0)
+		exit(1);
+	return fd;
+}
+#define connect_daemon connect_service
+#endif
 
 static struct objc_method_description find_method(Protocol *p, SEL sel) {
 	for (int req = 1; req >= 0; req--) {
@@ -490,7 +524,7 @@ int main(int argc, char **argv) {
 
 		// the session connection: the runner's messages arrive here (testmanagerd opens the runner's proxy channel)
 		id t1 = ((id(*)(id, SEL, int, id))objc_msgSend)([T alloc], NSSelectorFromString(@"initWithConnectedSocket:disconnectAction:"),
-		                                               connect_unix(argv[1]), ^{ say(@"session connection closed"); exit(0); });
+		                                               connect_daemon(argv[1]), ^{ say(@"session connection closed"); exit(0); });
 		id c1 = ((id(*)(id, SEL, id))objc_msgSend)([C alloc], NSSelectorFromString(@"initWithTransport:"), t1);
 		Recorder *runner = [[Recorder alloc] initWithProtocol:runnerToIDE label:@"runner"];
 		runner.configuration = config;
@@ -518,7 +552,7 @@ int main(int argc, char **argv) {
 
 		// the control connection: authorizes the runner's pid
 		id t2 = ((id(*)(id, SEL, int, id))objc_msgSend)([T alloc], NSSelectorFromString(@"initWithConnectedSocket:disconnectAction:"),
-		                                               connect_unix(argv[1]), ^{ say(@"control connection closed"); });
+		                                               connect_daemon(argv[1]), ^{ say(@"control connection closed"); });
 		id c2 = ((id(*)(id, SEL, id))objc_msgSend)([C alloc], NSSelectorFromString(@"initWithTransport:"), t2);
 		((void (*)(id, SEL))objc_msgSend)(c2, NSSelectorFromString(@"resume"));
 		id ch2 = ((id(*)(id, SEL, id, id))objc_msgSend)(c2, NSSelectorFromString(@"xct_makeProxyChannelWithRemoteInterface:exportedInterface:"),

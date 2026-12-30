@@ -67,7 +67,8 @@ fn own_group(path: &Path, gid: libc::gid_t, inside: bool) -> Result<()> {
 }
 
 /// The user and mount namespace, and the overlay in it
-fn enter(lower: &Path, upper: &Path, work: &Path, root: &Path) -> Result<()> {
+/// (`developer`: Apple's developer image, a layer over the firmware)
+fn enter(lower: &Path, developer: Option<&Path>, upper: &Path, work: &Path, root: &Path) -> Result<()> {
     // SAFETY: plain libc calls on this (still single-threaded) process
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     sys(unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) }, "unshare (user and mount namespace; kernel.unprivileged_userns_clone, AppArmor's restrict_unprivileged_userns)")?;
@@ -76,8 +77,9 @@ fn enter(lower: &Path, upper: &Path, work: &Path, root: &Path) -> Result<()> {
     write_file("/proc/self/gid_map", &format!("{gid} {gid} 1"))?;
     // SAFETY: mount(2) with NUL-terminated strings that live across the calls
     sys(unsafe { libc::mount(c"none".as_ptr(), c"/".as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) }, "making mounts private")?;
-    let opts = cstr(format!("lowerdir={},upperdir={},workdir={},userxattr", lower.display(), upper.display(), work.display()));
-    for p in [lower, upper, work] {
+    let over = developer.map(|d| format!("{}:", d.display())).unwrap_or_default();
+    let opts = cstr(format!("lowerdir={over}{},upperdir={},workdir={},userxattr", lower.display(), upper.display(), work.display()));
+    for p in [lower, upper, work].into_iter().chain(developer) {
         anyhow::ensure!(!p.as_os_str().as_bytes().iter().any(|b| matches!(b, b',' | b':')), "{}: a comma or colon in the path (overlayfs options)", p.display());
     }
     let target = cstr(root);
@@ -431,7 +433,8 @@ pub fn run(dir: &Path) -> Result<i32> {
     if let Err(e) = share_cache(fw, &inst.dir, &p.upper) {
         eprintln!("retail: the firmware's shared cache: {e:#}");
     }
-    enter(&fw.root(), &p.upper, &p.work, &p.root)?;
+    let developer = super::devimage::layer().filter(|_| fw.driver == super::Driver::Phone);
+    enter(&fw.root(), developer.as_deref(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
     // its first boot: a device identity of its own (ikernel makes one where there is none; the firmware's root has the
     // one fwprep made for it)

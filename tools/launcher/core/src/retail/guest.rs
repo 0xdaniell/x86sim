@@ -81,6 +81,7 @@ pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
         std::fs::create_dir_all(at(root, HOME).join(d))?;
     }
     web_inspector_on(&at(root, WEB_INSPECTOR))?;
+    super::devimage::install_job(root)?;
     let mut env = plist::Dictionary::new();
     env.insert("HOME".into(), HOME.into());
     // x86Sim's own app commands (own.m): Apple's CoreSimulatorBridge is a simulator's
@@ -141,7 +142,31 @@ pub fn at_root(dir: &Path, guest: &str) -> PathBuf {
     }
 }
 
+/// A path here as the retail device it is in has it: None when it is in none's root
+pub fn in_guest(p: &Path) -> Option<String> {
+    let root = p.ancestors().find(|a| a.ends_with("root") && a.with_file_name(super::MARKER).is_file())?;
+    Some(format!("/{}", p.strip_prefix(root).ok()?.display()))
+}
+
 /// openurl's HOME as the host reaches it (crate::devlife::data)
 pub fn data(dir: &Path) -> PathBuf {
     at_root(dir, HOME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path is the guest's only below a retail device's root: not beside it, not in another folder named root
+    #[test]
+    fn paths_of_a_device_as_it_has_them() {
+        let t = crate::dev::testutil::tmp("in-guest");
+        let dev = t.join("root/device");
+        std::fs::create_dir_all(dev.join("root/private/var")).unwrap();
+        std::fs::write(dev.join(crate::retail::MARKER), "{}").unwrap();
+        assert_eq!(in_guest(&dev.join("root/private/var/x")).as_deref(), Some("/private/var/x"));
+        assert_eq!(in_guest(&dev.join("volume/upper/x")), None);
+        assert_eq!(in_guest(&t.join("root/x")), None);
+        std::fs::remove_dir_all(t).unwrap();
+    }
 }

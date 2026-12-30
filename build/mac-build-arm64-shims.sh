@@ -165,7 +165,8 @@ ideagent)
 	# Xcode's side of testmanagerd's IDE session (x86sim test X86SIM_XCTEST_IDE=1): Apple's DTX and XCTest classes,
 	# dlopened in the phone (host/ideagent/DESIGN.md)
 	tar cf - -C "$X/host/ideagent" ideagent.m | build_exe a64ideag "$X/host/ideagent/arm64$SUF/ideagent" "$CC \
-		-O1 -g -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o ideagent ideagent.m" ;;
+		-O1 -g -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o ideagent ideagent.m"
+	devsign exe "$X/host/ideagent/arm64$SUF/ideagent" "$X/host/ideagent/iphoneos.entitlements" ;;
 nisimhost)
 	# the Nearby Interaction host-service stand-in (job com.x86sim.nisimhost, started at an NISession's first lookup)
 	tar cf - -C "$X/host/nisimhost" nisimhost.c | build_exe a64nish "$X/host/nisimhost/arm64$SUF/nisimhost" "$CC \

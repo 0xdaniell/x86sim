@@ -81,7 +81,8 @@ impl Cap {
             Cap::Switches | Cap::Simulate => None,
             Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
             Cap::Debug => None,
-            Cap::Tests => Some("XCTest runs in the simulator runtime; a retail device has none"),
+            Cap::Tests if crate::retail::devimage::layer().is_some() => None,
+            Cap::Tests => Some("XCTest needs Apple's developer image, which x86Sim takes from your Xcode (x86sim account download-xcode, or x86sim ctl xip applesim Xcode.xip)"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
         }
     }
@@ -107,7 +108,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     match cap {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
-        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Debug if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector | Cap::Debug | Cap::Tests if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
         Cap::Switches if !crate::retail::guest::serves(&inst.dir) => Some("the switches are an iPhone's and an iPad's"),
         // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
         Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),

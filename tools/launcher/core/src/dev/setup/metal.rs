@@ -109,7 +109,7 @@ pub fn piece() -> Piece {
     }
 }
 
-fn find_tool(names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn find_tool(names: &[&str]) -> Option<PathBuf> {
     let app_bin = std::fs::canonicalize(repo_root().join("tools")).ok().and_then(|t| t.parent().map(|p| p.join("bin")));
     for n in names {
         let bundled = repo_root().join("bin").join(n);

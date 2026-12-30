@@ -180,8 +180,8 @@ offers.
 
 - **App Store apps.** They are encrypted for the device they were bought on. x86Sim doesn't remove that and refuses them.
   Use a development, ad-hoc or enterprise build.
-- **Retail devices** can't run XCTest. App commands, the screen as text, LLDB and network capture work on the retail
-  iPhone and iPad, not yet on the Mac, Watch, TV and HomeView.
+- **Retail devices:** XCTest, app commands, the screen as text, LLDB and network capture work on the retail iPhone and
+  iPad, not yet on the Mac, Watch, TV and HomeView.
 - **Parts of Instruments:** there is no Allocations, Leaks, memory graph or view debugger.
 - **Apple Pencil, external displays and CarPlay.**
 - **Apple Intelligence** needs a Mac to answer, as in Apple's own Simulator.

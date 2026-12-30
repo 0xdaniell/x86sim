@@ -5,10 +5,9 @@
 XCTest and XCUITest runs, and the Accessibility Inspector (inspection, audit, actions). For driving an app as an
 agent does (snapshots, `expect`, `batch`, flows), see [AGENT-TOOLS.md](AGENT-TOOLS.md).
 
-> **Retail devices:** XCTest and XCUITest run on simulator devices only (retail devices have no XCTest runtime and
-> refuse `x86sim test` with exit 3). The Accessibility Inspector (`ax-inspect`, `ax-audit`, `ax-action`), test
-> environment setup (`x86sim env`), screen comparison (`compare`), saved states (`saved`), captures and flows all
-> work on retail iPhones and iPads too ([RETAIL.md](RETAIL.md#parity)).
+> **Retail devices:** XCTest, Swift Testing and XCUITest run on retail iPhones and iPads too, from bundles built for a real
+> device ([RETAIL.md](RETAIL.md#tests-on-a-retail-device)); so do screen comparison, flows, accessibility checks and the
+> other tools of this page ([RETAIL.md](RETAIL.md#parity)). Retail Mac, Apple TV, Apple Watch and HomeView have none of them.
 
 ## Tests (XCTest, XCUITest)
 

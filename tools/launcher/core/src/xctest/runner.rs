@@ -11,7 +11,7 @@ use super::report::{self, Console};
 use super::symbols::{self, Llvm};
 use super::targets::Spec;
 use super::{dv, file_name, safe_name, undv, Platform, DV};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -320,7 +320,7 @@ impl IdeLaunches {
         let (s2, l2) = (stop.clone(), launches.clone());
         let thread = std::thread::spawn(move || {
             let d = crate::simctl::Dev::new(&dev);
-            let data = dev.join("data");
+            let data = crate::devlife::data(&dev);
             let note = |s: String| {
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
@@ -341,7 +341,11 @@ impl IdeLaunches {
                     None => kw["terminate"] = true.into(),
                 }
                 let r = crate::simctl::request_launch(&d, kw).unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}));
-                let pid = if r["ok"] == true { r["pid"].as_i64().unwrap_or(0) } else { 0 };
+                let mut pid = if r["ok"] == true { r["pid"].as_i64().unwrap_or(0) } else { 0 };
+                if pid < 0 {
+                    // (FrontBoard answered before the process was there, as simctl::launch finds it)
+                    pid = crate::simctl::pidof(&d, &bid, 20.0).ok().flatten().map_or(0, i64::from);
+                }
                 note(format!("launch {bid}{}: {r}", url.map(|u| format!(" with {u}")).unwrap_or_default()));
                 if pid > 0 {
                     apps.insert(pid, bid.clone());
@@ -445,6 +449,8 @@ pub struct Runner<'c> {
     insert: String,
     root: PathBuf,
     platforms: PathBuf,
+    /// a retail device's copy of the products its tests load (it sees no file of this machine)
+    staged: Option<PathBuf>,
     pdev: PathBuf,
     swt: Option<PathBuf>,
     names: BTreeSet<String>,
@@ -486,7 +492,8 @@ fn listing_error<'a>(error: Option<&'a str>, xctest: &Path, swt: Option<&Path>) 
 impl<'c> Runner<'c> {
     pub fn new(a: &Args, dev: &Path, con: &'c Console) -> Result<Runner<'c>> {
         let (plat, rt) = super::device_platform(dev);
-        let data = dev.join("data");
+        let data = crate::devlife::data(dev);
+        let retail = crate::retail::of_dir(dev);
         let work = super::work_root(&data).join(crate::simctl::rand_hex(8));
         std::fs::create_dir_all(&work)?;
         let phone = super::device_name(dev);
@@ -499,7 +506,8 @@ impl<'c> Runner<'c> {
             d: crate::simctl::Dev::new(dev),
             dev: dev.into(),
             p: super::platform(&plat),
-            rtroot: runtime_root(&rt)?,
+            rtroot: retail.map_or_else(|| runtime_root(&rt), |fw| Ok(fw.root()))?,
+            staged: retail.map(|_| work.join("products")),
             plat,
             rt,
             phone,
@@ -569,6 +577,7 @@ impl<'c> Runner<'c> {
             bail!("install {} failed: {}", app.display(), &t[t.floor_char_boundary(t.len().saturating_sub(500))..]);
         }
         let path = crate::simctl::app_info(&self.d, &bid).map_err(|e| anyhow!(NoAnswer(format!("{e:#}"))))?["Path"].as_str().unwrap_or("").to_string();
+        let path = crate::retail::guest::in_guest(Path::new(&path)).unwrap_or(path);
         self.installed.lock().unwrap().insert(app.clone(), (bid.clone(), path.clone()));
         self.install_times.lock().unwrap().insert(app, (t0, crate::now()));
         Ok((bid, path))
@@ -677,7 +686,8 @@ impl<'c> Runner<'c> {
     }
 
     fn subst(&self, s: &str, host: Option<&str>) -> String {
-        let s = s.replace("__TESTROOT__", &dv(&self.root)).replace("__PLATFORMS__", &dv(&self.platforms));
+        let s = s.replace(&format!("__PLATFORMS__/{}.platform/Developer", self.p.name), &dv(&self.pdev));
+        let s = s.replace("__TESTROOT__", &dv(self.staged.as_ref().unwrap_or(&self.root))).replace("__PLATFORMS__", &dv(&self.platforms));
         match host {
             Some(h) => s.replace("__TESTHOST__", h),
             None => s,
@@ -689,9 +699,17 @@ impl<'c> Runner<'c> {
         crate::devlife::realpath(Path::new(&s.replace("__TESTROOT__", &self.root.display().to_string()).replace("__PLATFORMS__", &self.platforms.display().to_string())))
     }
 
+    /// A path of the .xctestrun, its __TESTROOT__ and the like replaced, as the device has it
+    fn in_device(&self, p: &str) -> String {
+        if self.staged.is_some() { p.into() } else { super::targets::in_device(p) }
+    }
+
     fn exists_in_device(&self, p: &str) -> bool {
         if p.starts_with(&format!("{DV}/")) {
             return Path::new(undv(p)).exists();
+        }
+        if self.staged.is_some() {
+            return crate::devlife::host_path(&self.dev, p).exists();
         }
         Path::new(&format!("{}{p}", self.rtroot.display())).exists() || Path::new(p).exists()
     }
@@ -836,6 +854,9 @@ impl<'c> Runner<'c> {
 
     /// testmanagerd's IDE socket in the device (launchctl getenv TESTMANAGERD_SIM_SOCK), asked again until `wait` s
     fn testmanagerd_socket(&self, wait: f64) -> Result<Option<String>> {
+        if self.staged.is_some() {
+            return Ok(Some("com.apple.dt.testmanagerd.control".into())); // (real iOS: a service that hands sockets out)
+        }
         let lc = self.rtroot.join("bin/launchctl");
         let end = Instant::now() + Duration::from_secs_f64(wait);
         for n in 1.. {
@@ -884,12 +905,23 @@ impl<'c> Runner<'c> {
         let ldir = self.work.join(format!("{stem}.ide-launch"));
         let _ = std::fs::remove_dir_all(&ldir);
         std::fs::create_dir_all(&ldir)?;
-        let events = self.out.join(format!("{stem}.ide.jsonl"));
+        // (a retail device writes only its own files: run_target takes them out)
+        let events = if self.staged.is_some() { &self.work } else { &self.out }.join(format!("{stem}.ide.jsonl"));
         let pidfile = self.work.join(format!("{stem}.ide.pid"));
         let alog = self.work.join(format!("{stem}.ide.log"));
         let _ = std::fs::remove_file(&events);
         let _ = std::fs::remove_file(&pidfile);
         std::fs::write(&alog, "")?;
+        let agent = match &self.staged {
+            Some(_) => {
+                let own = self.work.join("ideagent");
+                if !own.exists() {
+                    std::fs::copy(&agent, &own)?;
+                }
+                own
+            }
+            None => agent,
+        };
         let core = self.pdev.join("Library/PrivateFrameworks/XCTestCore.framework/XCTestCore");
         let fw = [dv(self.pdev.join("Library/Frameworks")), dv(self.pdev.join("Library/PrivateFrameworks"))].join(":");
         let mut env = json!({"DYLD_FRAMEWORK_PATH": fw, "IDEAGENT_EVENTS": dv(&events), "IDEAGENT_LAUNCH": dv(&ldir)});
@@ -899,7 +931,7 @@ impl<'c> Runner<'c> {
         if std::env::var_os("IDEAGENT_DEBUG").is_some() {
             env["IDEAGENT_DEBUG"] = "1".into();
         }
-        let cfg = if config.starts_with(DV) { config.to_string() } else { dv(config) };
+        let cfg = if config.starts_with(DV) || self.staged.is_some() { config.to_string() } else { dv(config) };
         self.checked("spawn", json!({"path": dv(&agent), "args": [sock, sid, dv(&core), cfg, "--pidfile", dv(&pidfile)], "env": env, "stdout": rel(&alog, &self.data)}), 60, "spawn IDE agent")?;
         let end = Instant::now() + Duration::from_secs(30);
         while Instant::now() < end {
@@ -1174,8 +1206,11 @@ impl<'c> Runner<'c> {
         let mut main_exe: Option<String> = None;
         let mut pid: Option<i64> = None;
         let body = (|| -> Result<Option<()>> {
-            let products = self.root.clone();
+            let products = self.staged.clone().unwrap_or(self.root.clone());
             let base_env = |env: &mut Env| {
+                if self.staged.is_some() {
+                    return; // (libsimshim's and libsimswt's records: a simulator's)
+                }
                 env.insert("X86SIM_XCTEST_ATTACHMENTS".into(), dv(&att));
                 env.insert("X86SIM_SWT_EVENTS".into(), dv(&swt_events));
                 env.insert("X86SIM_SWT_ISSUES".into(), dv(&swt_issues));
@@ -1186,8 +1221,8 @@ impl<'c> Runner<'c> {
             let (alive, bid): (Box<dyn Fn() -> Result<bool>>, Option<String>);
             let ide;
             if kind == "logic" {
-                let bundle = super::targets::in_device(&self.subst(&t.s("TestBundlePath").unwrap_or_default(), None));
-                let agent = self.pdev.join("Library/Xcode/Agents/xctest");
+                let bundle = self.in_device(&self.subst(&t.s("TestBundlePath").unwrap_or_default(), None));
+                let agent = if self.staged.is_some() { self.work.join("xctest") } else { self.pdev.join("Library/Xcode/Agents/xctest") };
                 let agent = if agent.exists() { dv(&agent) } else { dv(self.rtroot.join("Developer/usr/bin/xctest")) };
                 let mut env = self.environment(t, None, &products);
                 base_env(&mut env);
@@ -1243,7 +1278,7 @@ impl<'c> Runner<'c> {
                 // launch apps by bundle id
                 let target = t.s("UITargetAppPath").filter(|p| kind == "ui" && !p.is_empty());
                 if kind == "ui" {
-                    anyhow::ensure!(self.dev.join("LaunchDaemons/com.apple.testmanagerd.plist").exists(),
+                    anyhow::ensure!(self.staged.is_some() || self.dev.join("LaunchDaemons/com.apple.testmanagerd.plist").exists(),
                         "UI tests need testmanagerd, which this device was not booted with: turn on its xctest feature (x86sim aot --device {} features set xctest on, or MCP feature_set id=xctest) and restart it", self.phone);
                 }
                 if let Some(p) = &target {
@@ -1260,7 +1295,7 @@ impl<'c> Runner<'c> {
                 res.process = Some(file_name(&exe));
                 res.runnable = Some(host_local.display().to_string());
                 main_exe = Some(format!("/{}/{}", file_name(&host_local), file_name(&exe)));
-                let bundle = super::targets::in_device(&self.subst(&t.s("TestBundlePath").unwrap_or_default(), Some(&host)));
+                let bundle = self.in_device(&self.subst(&t.s("TestBundlePath").unwrap_or_default(), Some(&host)));
                 let mut env = self.environment(t, Some(&host), &products);
                 base_env(&mut env);
                 let baseline = self.baseline(&bundle);
@@ -1566,6 +1601,11 @@ impl<'c> Runner<'c> {
         let _ = std::fs::write(&session_log, text);
         let _ = std::fs::remove_file(&sess);
         res.session_log = Some(session_log.display().to_string());
+        if let (Some(ev), true) = (&mut res.ide_events, self.staged.is_some()) {
+            let kept = self.out.join(file_name(&*ev));
+            let _ = std::fs::copy(&*ev, &kept);
+            *ev = kept.display().to_string();
+        }
         if let Some(ev) = &res.ide_events {
             // (IDE mode: the IDE's messages, not libsimshim's records)
             parser::ide_records(Path::new(ev), &att);
@@ -2137,12 +2177,56 @@ impl<'c> Runner<'c> {
     }
 
     /// The run of the targets on this device: its summary
-    pub fn run(&mut self, root: &Path, mut targets: Vec<Spec>) -> Result<Summary> {
+    pub fn run(&mut self, root: &Path, targets: Vec<Spec>) -> Result<Summary> {
         self.root = root.into();
+        if self.staged.is_some() {
+            self.pdev = crate::retail::guest::at_root(&self.dev, crate::retail::devimage::AT);
+            anyhow::ensure!(self.exists_in_device(&format!("{}/usr/libexec/testmanagerd", crate::retail::devimage::AT)), "{} was started without Apple's developer image: restart it", self.phone);
+            self.stage(&targets)?;
+            return self.run_targets(targets);
+        }
         let src = super::targets::find_platform(self.p.name, self.a.platform.as_deref())?;
         self.platforms = super::targets::thin_platform(&src, self.p)?;
         self.pdev = self.platforms.join(format!("{}.platform/Developer", self.p.name));
         self.swt = if std::env::var_os("X86SIM_XCTEST_NO_SWT").is_some() { None } else { super::targets::simswt(&src, self.p) };
+        self.run_targets(targets)
+    }
+
+    /// A retail device's logic tests: their bundles and the frameworks beside them copied into the device and signed
+    /// (real iOS loads no code without a signature), with Xcode's xctest agent (its arm64 part, as the bundles are).
+    /// Hosted tests come with their app.
+    fn stage(&self, targets: &[Spec]) -> Result<()> {
+        let Some(staged) = &self.staged else { return Ok(()) };
+        for t in targets.iter().filter(|t| t.kind() == "logic") {
+            let b = self.local(&t.s("TestBundlePath").unwrap_or_default());
+            let dir = b.parent().unwrap_or(&self.root).to_path_buf();
+            let beside = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "framework" || e == "dylib"));
+            for p in beside.chain([b]) {
+                let to = staged.join(p.strip_prefix(&self.root).unwrap_or(&p));
+                if to.exists() {
+                    continue;
+                }
+                std::fs::create_dir_all(to.parent().unwrap_or(staged))?;
+                crate::fsx::copy_tree(&p, &to, Default::default())?;
+                let tool = crate::retail::bin("rcodesign");
+                let o = std::process::Command::new(&tool).arg("sign").arg(&to).output().with_context(|| tool.display().to_string())?;
+                anyhow::ensure!(o.status.success(), "signing {}: {}", file_name(&p), String::from_utf8_lossy(&o.stderr).trim());
+            }
+            let agent = self.work.join("xctest");
+            if !agent.exists() {
+                let from = super::xcrt::agent(self.p.id).ok_or_else(|| crate::exit::fail(2, "x86sim test: no xctest agent for real iOS: run x86sim dev setup sdk --xip Xcode.xip again"))?;
+                let mut code = std::fs::read(&from)?;
+                if let Some((off, size)) = crate::macho::arm64_slice(&code) {
+                    code = code[off..off + size].to_vec();
+                }
+                std::fs::write(&agent, code)?;
+                std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run_targets(&mut self, mut targets: Vec<Spec>) -> Result<Summary> {
         if !self.a.target.is_empty() {
             targets.retain(|t| self.a.target.contains(&t.name));
             anyhow::ensure!(!targets.is_empty(), crate::exit::fail(2, format!("x86sim test: no test target named {}", self.a.target.join(", "))));
