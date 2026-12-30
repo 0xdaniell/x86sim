@@ -601,7 +601,7 @@ with exit 3.
 | `motion` | works | as on a simulator: accelerometer, gyro, magnetometer and device motion in third-party apps (host/simmotion, loaded by libsimshim) |
 | `bgtask` | works | as on a simulator: an app's BGTaskScheduler tasks, run now or expired (host/simbg; openurl wakes the app, as real iOS has no `notifyutil`) |
 | `camera` | not yet | a simulator's replaces parts of CMCapture that only the simulator has; a real iOS's cameras are cameracaptured's |
-| `haptics`, `nfc`, `arkit` | works | as on a simulator: what an app plays in `haptics log`, tags held up with `nfc tap`, ARKit world tracking whose camera turns with `motion` (simshim_haptics.c, simshim_nfc.c and simshim_arkit.c, in libsimfeatures) |
+| `haptics`, `nfc`, `arkit` | works | as on a simulator: what an app plays in `haptics log`, tags held up with `nfc tap`, ARKit world tracking whose camera turns with `motion` (simshim_haptics.c, simshim_nfc.c and simshim_arkit.c, in libsimfeatures, which `X86SIM_FEATURES_DYLIB` names to the loader in an app) |
 | `bluetooth` | not yet | a simulator's stands in for bluetoothd's service; a real iOS runs bluetoothd itself |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
