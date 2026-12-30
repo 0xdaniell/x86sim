@@ -349,8 +349,8 @@ They apply at the next start and can be switched back at any time; nothing in th
 - **What a switch does:** its services (`retail` in `cli/libexec/arm64/features-def.json`) go into launchd's own list of
   disabled services before launchd starts (core `retail/services.rs`). A service that two features need stays until
   both are off. It goes in after `fwprep job`, which puts services back on that iDroid's device runs. The boot notes what it added in `<device>/services-off.json` and takes back only that.
-- **Not a retail device's:** switches for what x86Sim adds to a simulator only (camera, Bluetooth and the like; motion and background tasks are
-  there, off until asked for), and for
+- **Not a retail device's:** switches for what x86Sim adds to a simulator only (camera and Bluetooth; motion, background tasks, haptics, NFC and
+  ARKit are there, off until asked for), and for
   what a real iOS doesn't do without or has in another form (location, keyboard, wallpaper).
 - **Only a retail device's:** iCloud, App Store and push, Mail/Calendar/Contacts, Messages and FaceTime, AirDrop and
   nearby devices, Screen Time and Family, News/Weather/Tips, device management, analytics and updates. A simulator's
@@ -601,7 +601,8 @@ with exit 3.
 | `motion` | works | as on a simulator: accelerometer, gyro, magnetometer and device motion in third-party apps (host/simmotion, loaded by libsimshim) |
 | `bgtask` | works | as on a simulator: an app's BGTaskScheduler tasks, run now or expired (host/simbg; openurl wakes the app, as real iOS has no `notifyutil`) |
 | `camera` | not yet | a simulator's replaces parts of CMCapture that only the simulator has; a real iOS's cameras are cameracaptured's |
-| `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
+| `haptics`, `nfc`, `arkit` | works | as on a simulator: what an app plays in `haptics log`, tags held up with `nfc tap`, ARKit world tracking whose camera turns with `motion` (simshim_haptics.c, simshim_nfc.c and simshim_arkit.c, in libsimfeatures) |
+| `bluetooth` | not yet | a simulator's stands in for bluetoothd's service; a real iOS runs bluetoothd itself |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
 | `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device composes a program's own messages since ikernel answers `p_uuid` (iDroid#9), but not those from the shared cache's images, two thirds of them (`<compose failure [shared UUID]>`): its format strings, `/private/var/db/uuidtext/dsc/<UUID>`, are never made; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |

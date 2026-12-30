@@ -242,7 +242,7 @@ mod tests {
         assert!(ids(&retail).contains(&"icloud".into()) && !ids(&retail).contains(&"camera".into()));
         assert!(ids(&sim).contains(&"camera".into()) && !ids(&sim).contains(&"icloud".into()));
         // (iOS's own parts are on, x86Sim's off until asked for)
-        assert!(list(&retail).iter().all(|f| f.enabled == f.default && f.default != ["motion", "bgtask"].contains(&f.id.as_str())));
+        assert!(list(&retail).iter().all(|f| f.enabled == f.default && f.default != ["motion", "bgtask", "haptics", "nfc", "arkit"].contains(&f.id.as_str())));
         assert!(set(&retail, "camera", false).is_err() && set(&sim, "icloud", false).is_err());
         for (d, off) in [(&sim, "widgets"), (&retail, "icloud")] {
             assert_eq!(preset_of(&load(d)).as_deref(), Some("full"));

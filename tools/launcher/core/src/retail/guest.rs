@@ -31,19 +31,25 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
 /// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 6] = [
+const PARTS: [(&str, &str); 7] = [
     ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
     ("host/simnet/arm64-iphoneos/libsimnet.dylib", "/usr/lib/x86sim/libsimnet.dylib"),
     ("host/simmotion/arm64-iphoneos/libsimmotion.dylib", "/usr/lib/x86sim/libsimmotion.dylib"),
     ("host/simbg/arm64-iphoneos/libsimbg.dylib", "/usr/lib/x86sim/libsimbg.dylib"),
+    ("host/simshim/arm64-iphoneos/libsimfeatures.dylib", "/usr/lib/x86sim/libsimfeatures.dylib"),
 ];
 
-/// The parts libsimshim loads into third-party apps for a device feature: the feature, its part, and the environment
-/// that names the part and its folder below [`HOME`] (crate::mksimdevice's, for a simulator)
-const APP_PARTS: [(&str, usize, &str, &str, &str); 2] =
-    [("motion", 4, "X86SIM_MOTION_DYLIB", "X86SIM_MOTION_DIR", "x86sim-motion"), ("bgtask", 5, "X86SIM_BG_DYLIB", "X86SIM_BG_DIR", "x86sim-bg")];
+/// The parts libsimshim loads into third-party apps for a device feature: the feature, its part, and the environment that
+/// names the part and what it works with (~: [`HOME`]), as crate::mksimdevice's for a simulator
+const APP_PARTS: [(&str, usize, &str, &str, &str); 5] = [
+    ("motion", 4, "X86SIM_MOTION_DYLIB", "X86SIM_MOTION_DIR", "~/x86sim-motion"),
+    ("bgtask", 5, "X86SIM_BG_DYLIB", "X86SIM_BG_DIR", "~/x86sim-bg"),
+    ("haptics", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_HAPTICS_LOG", "~/x86sim-haptics.jsonl"),
+    ("nfc", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_NFC_DIR", "~/x86sim-nfc"),
+    ("arkit", 6, "X86SIM_FEATURES_DYLIB", "X86SIM_ARKIT", "1"),
+];
 
 /// launchd's job for openurl, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
 const JOB: &str = "/private/var/idroid/LaunchDaemons/com.x86sim.openurl.plist";
@@ -142,10 +148,10 @@ pub fn ikernel_args(root: &Path, dev: &Path, driver: super::Driver) -> Vec<Strin
 }
 
 /// The environment of the parts whose device feature is on
-fn app_env(root: &Path, dev: &Path) -> Vec<(&'static str, String)> {
+fn app_env(root: &Path, dev: &Path) -> std::collections::BTreeMap<&'static str, String> {
     let on = crate::features::load(dev);
     let here = APP_PARTS.iter().filter(|p| on.enabled(p.0) && at(root, PARTS[p.1].1).is_file());
-    here.flat_map(|(_, part, lib, dir, folder)| [(*lib, PARTS[*part].1.to_string()), (*dir, format!("{HOME}/{folder}"))]).collect()
+    here.flat_map(|(_, part, lib, var, value)| [(*lib, PARTS[*part].1.to_string()), (*var, value.replace('~', HOME))]).collect()
 }
 
 /// Notes them in the device's sim.env, as a simulator's boot does: what the commands ask whether this boot has a part
@@ -157,6 +163,10 @@ pub fn note_app_env(root: &Path, dev: &Path) -> Result<()> {
     now.extend(app_env(root, dev).into_iter().map(|(k, v)| format!("{k}={v}\n")));
     if now != was {
         std::fs::write(p, now)?;
+    }
+    // (a tap's folder: the commands and the apps both write there)
+    if let Some(d) = app_env(root, dev).get("X86SIM_NFC_DIR") {
+        std::fs::create_dir_all(at(root, d))?;
     }
     Ok(())
 }

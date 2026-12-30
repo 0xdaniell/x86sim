@@ -15,55 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// simshim_log.h: the translator's log of this process (the file libarm64jit names <exe>.<pid>.log), else stderr
-void shim_log(const char* line, size_t n)
-{
-	const char* dir = getenv("X86SIM_A64_LOG");
-	char exe[1024], path[1536];
-	uint32_t len = sizeof(exe);
-	int fd = -1;
-	if (dir && *dir && _NSGetExecutablePath(exe, &len) == 0) {
-		static int made;
-		if (!made) {
-			made = 1;
-			mkdir(dir, 0777);
-		}
-		const char* b = strrchr(exe, '/');
-		snprintf(path, sizeof(path), "%s/%s.%d.log", dir, b ? b + 1 : exe, (int) getpid());
-		fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
-	}
-	if (fd < 0) {
-		write(2, line, n);
-		return;
-	}
-	write(fd, line, n);
-	close(fd);
-}
-
-void shim_logf(const char* fmt, ...)
-{
-	char line[1024];
-	va_list ap;
-	va_start(ap, fmt);
-	int n = vsnprintf(line, sizeof(line), fmt, ap);
-	va_end(ap);
-	if (n > 0)
-		shim_log(line, (size_t) n < sizeof(line) ? (size_t) n : sizeof(line) - 1);
-}
-
-// The executable's path when this process is a third-party app or one of its extensions, else NULL: those are the
-// code developers test, where x86Sim's per-app parts load; system processes keep Apple's behaviour. Their executables
-// are in a container of Bundle/Application: a simulator's data/Containers/..., a real iOS's /private/var/containers/...
-const char* shim_app_exe(void)
-{
-	static char exe[1024];
-	static int known; // 1: an app, 2: not
-	if (!known) {
-		uint32_t n = sizeof exe;
-		known = _NSGetExecutablePath(exe, &n) == 0 && strcasestr(exe, "/containers/Bundle/Application/") ? 1 : 2;
-	}
-	return known == 1 ? exe : NULL;
-}
+#include "simshim_log.c"
 
 // x86Sim (agents): host/simax, the accessibility reader agents read the screen through (x86sim snapshot, the MCP
 // server's snapshot / tap tools), runs in every process with UIKit: apps, SpringBoard, view services. It links UIKit
@@ -123,6 +75,9 @@ __attribute__((constructor)) static void shim_ax_init(void)
 //   - libsimcam (X86SIM_CAMERA_DYLIB, feature "camera", with CMCapture, which AVFoundation's capture classes load; apps
 //     and their extensions): a virtual camera (`x86sim camera`, host/simcam). Apple's simulator CMCapture lists no
 //     capture device and its capture session never runs (simcam.m says why).
+//   - libsimfeatures (X86SIM_FEATURES_DYLIB, a retail device's alone, with UIKit): simshim_haptics.c, simshim_nfc.c and
+//     simshim_arkit.c, which a simulator's libsimshim has in itself; a retail device's is in every program of Apple's
+//     and links nothing but libobjc. Each does nothing without its own feature's variable.
 static struct shim_applib {
 	const char *env, *image, *name;
 	int no_extensions, wanted, loaded;
@@ -130,7 +85,18 @@ static struct shim_applib {
 	{ "X86SIM_MOTION_DYLIB", "/CoreMotion.framework/CoreMotion", "simmotion", 0, -1, 0 },
 	{ "X86SIM_BG_DYLIB", "/UIKitCore", "simbg", 1, -1, 0 },
 	{ "X86SIM_CAMERA_DYLIB", "/CMCapture", "simcam", 0, -1, 0 },
+	{ "X86SIM_FEATURES_DYLIB", "/UIKitCore", "simfeatures", 0, -1, 0 },
 };
+
+// One of Apple's own apps: on a real iOS those a user may delete (Weather, Notes) are in containers too, as an installed one
+// (launchd's name of the process: "UIKitApplication:<bundle id>[...]", an extension's its bundle id)
+static int shim_apples_app(void)
+{
+	const char* n = getenv("XPC_SERVICE_NAME");
+	if (n && !strncmp(n, "UIKitApplication:", 17))
+		n += 17;
+	return n && !strncmp(n, "com.apple.", 10);
+}
 
 static int shim_has_image(const char* suffix)
 {
@@ -150,7 +116,7 @@ static void shim_applibs_load(void)
 		struct shim_applib* a = &shim_applibs[i];
 		if (a->wanted < 0) {
 			const char *lib = getenv(a->env), *exe = shim_app_exe();
-			a->wanted = lib && *lib && exe && !(a->no_extensions && strstr(exe, ".appex/"));
+			a->wanted = lib && *lib && exe && !shim_apples_app() && !(a->no_extensions && strstr(exe, ".appex/"));
 		}
 		if (!a->wanted || __atomic_load_n(&a->loaded, __ATOMIC_ACQUIRE) || !shim_has_image(a->image) ||
 		    __atomic_exchange_n(&a->loaded, 1, __ATOMIC_ACQ_REL))

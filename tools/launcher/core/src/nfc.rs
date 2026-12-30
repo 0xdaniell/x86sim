@@ -22,7 +22,7 @@ const URI_PREFIXES: [&str; 36] = [
 
 /// The folder apps read (`X86SIM_NFC_DIR` inside the device)
 pub fn dir(dev: &Path) -> PathBuf {
-    dev.join("data/x86sim-nfc")
+    crate::devlife::data(dev).join("x86sim-nfc")
 }
 
 /// What apps did, one JSON object per line (written by libsimshim)

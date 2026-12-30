@@ -96,7 +96,7 @@ fn retail_lacks_command(c: &str) -> Option<&'static str> {
         "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
-        "camera" | "nfc" | "haptics" | "arkit" | "bluetooth" => Some("its part in the apps is not built for real iOS yet (motion's and bgtask's are)"),
+        "camera" | "bluetooth" => Some("a real iOS has these from its own daemons, which nothing here feeds yet"),
         "profile" => Some("the sampler works through libarm64jit, not ikernel"),
         _ => None,
     }
