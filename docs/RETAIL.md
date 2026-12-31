@@ -99,7 +99,8 @@ erase them, install and start your apps, and read the screen as text.
 
 **A Watch pairs with an iPhone**, as on a simulator: `x86sim pair my-watch my-iphone`, then start both (`x86sim device
 create --retail` makes one of each). Install an app on the iPhone and its Watch app follows by itself. The two can talk to
-each other with WatchConnectivity.
+each other with WatchConnectivity. The first sync takes about half a minute. After it the iPhone's own Watch app shows the
+Watch with its faces, settings and the Face Gallery, and notifications of a locked iPhone appear on the Watch.
 
 ## What doesn't work yet
 

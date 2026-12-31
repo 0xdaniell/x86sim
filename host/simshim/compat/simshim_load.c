@@ -64,20 +64,24 @@ __attribute__((constructor)) static void shim_ax_init(void)
 }
 
 #if !TARGET_OS_SIMULATOR && (TARGET_OS_IOS || TARGET_OS_WATCH)
-// A retail iPhone or Watch paired with another one (x86sim pair): libsimpair (host/simpair) in the daemons that talk to the
-// paired device, before their main() makes their IDS services
+// A retail iPhone or Watch paired with another one (x86sim pair): libsimpair (host/simpair) in Apple's daemons that talk to
+// the paired device, which are those that have IDS, before their main() makes their IDS services; and in the Watch's
+// installd, for the apps the iPhone sends. (Of the apps only Carousel, which has the Watch's end of the notifications)
 __attribute__((constructor)) static void shim_pair_init(void)
 {
-	static const char* const daemons[] = { "nanoregistryd", "wcd", "appconduitd", "pairedsyncd", "companionappd",
-#if TARGET_OS_WATCH
-		"installd", // (of an app the iPhone sends)
-#endif
-	};
-	const char *lib = getenv("X86SIM_PAIR_DYLIB"), *me = getprogname();
-	for (size_t i = 0; lib && *lib && me && i < sizeof daemons / sizeof *daemons; i++)
-		if (!strcmp(me, daemons[i]) && !dlopen(lib, RTLD_NOW | RTLD_LOCAL)) {
-			char b[512]; int k = snprintf(b, sizeof b, "simshim: simpair: %s\n", dlerror() ?: "dlopen failed"); shim_log(b, k);
-		}
+	const char* lib = getenv("X86SIM_PAIR_DYLIB");
+	char exe[1024]; uint32_t z = sizeof exe; // (image 0 is this library)
+	if (!lib || !*lib || _NSGetExecutablePath(exe, &z) || (strstr(exe, ".app/") && !strstr(exe, "/Carousel.app/")) || (strncmp(exe, "/usr/libexec/", 13) && strncmp(exe, "/System/Library/", 16)))
+		return;
+	int want = !strcmp(exe, "/usr/libexec/installd") && TARGET_OS_WATCH;
+	for (uint32_t i = 0; !want && i < _dyld_image_count(); i++) {
+		const char* n = _dyld_get_image_name(i);
+		size_t l = n ? strlen(n) : 0;
+		want = l > 4 && !strcmp(n + l - 4, "/IDS");
+	}
+	if (want && !dlopen(lib, RTLD_NOW | RTLD_LOCAL)) {
+		char b[512]; int k = snprintf(b, sizeof b, "simshim: simpair: %s\n", dlerror() ?: "dlopen failed"); shim_log(b, k);
+	}
 }
 #endif
 

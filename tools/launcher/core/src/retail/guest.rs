@@ -36,8 +36,12 @@ pub const RWI: &str = "/private/var/x86sim/rwi.sock";
 const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
 
 /// Carousel's settings (the Watch's home screen): without its welcome tour ("hello", Start), which watchOS 27 begins at the
-/// first start after the setup, and which lets no app open while it is up
+/// first start after the setup, and which lets no app open while it is up; and always on a wrist, as a simulator's is: a
+/// Watch that is not worn shows no notification
 const CAROUSEL: &str = "/private/var/mobile/Library/Preferences/com.apple.Carousel.plist";
+
+/// The iPhone's Watch app: without its "Get Connected" alert, which asks for the Wi-Fi and Bluetooth a pair here does not need
+const BRIDGE: &str = "/private/var/mobile/Library/Preferences/com.apple.Bridge.plist";
 
 /// (the build, relative to the checkout, OS being the system's ([`os`]); where it goes in the guest)
 const PARTS: [(&str, &str); 13] = [
@@ -170,10 +174,11 @@ pub fn install(root: &Path, dev: &Path, driver: super::Driver) -> Result<()> {
         std::fs::create_dir_all(at(root, HOME).join(d))?;
     }
     if driver == super::Driver::Watch {
-        prefs(&at(root, CAROUSEL), &[("TMTourModeShouldBeSuppressed", true.into())])?;
+        prefs(&at(root, CAROUSEL), &[("TMTourModeShouldBeSuppressed", true.into()), ("FakeAlwaysOnWrist", true.into())])?;
     }
     if driver == super::Driver::Phone {
         prefs(&at(root, WEB_INSPECTOR), &[("RemoteInspectorEnabled", true.into())])?;
+        prefs(&at(root, BRIDGE), &[("DisableGetConnectedAlert", true.into())])?;
         super::devimage::install_job(root)?;
     }
     // x86Sim's own app commands (own.m): Apple's CoreSimulatorBridge is a simulator's
