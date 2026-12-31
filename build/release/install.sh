@@ -16,6 +16,11 @@ die() {
 	exit 1
 }
 
+# the AppImage $name is here and is the release's (Ubuntu 26.04's sha256sum prints with --status too)
+matches() {
+	[ -f "$name" ] && echo "$sum" | sha256sum -c > /dev/null 2>&1
+}
+
 # everything is in a function called on the last line: a download cut short by the network runs nothing
 main() {
 	[ "$(uname -s) $(uname -m)" = "Linux x86_64" ] || die "x86Sim needs Linux on an x86-64 computer, this is $(uname -s) $(uname -m)"
@@ -39,11 +44,11 @@ main() {
 		mkdir -p "$data"
 		cd "$data"
 		# the file keeps the release's name: x86sim.AppImage is a link that AppRun makes
-		if ! echo "$sum" | sha256sum -c --status 2> /dev/null; then
+		if ! matches; then
 			echo "Downloading x86Sim $version"
 			curl -fL --progress-bar --retry 3 -o "$name.part" "$RELEASES/download/v$version/$name" || die "the download failed, run this again"
 			mv "$name.part" "$name"
-			echo "$sum" | sha256sum -c --status || { rm -f "$name"; die "the download doesn't match the release's checksum, run this again"; }
+			matches || { rm -f "$name"; die "the download doesn't match the release's checksum, run this again"; }
 		fi
 		chmod +x "$name"
 		"./$name" version < /dev/null || die "the AppImage doesn't start. If FUSE is missing, install the package fuse3 and run this again, or see $GUIDE#when-something-doesnt-work"
