@@ -193,6 +193,11 @@ static id peer_device(void) {
 			@"isNearby": near, @"isConnected": near, @"isDefaultPairedDevice": yes, @"isLocallyPaired": yes, @"isActive": yes,
 			@"nsuuid": ^id(id self) { return [[NSUUID alloc] initWithUUIDString:peer[@"uuid"]]; }, @"uniqueID": uuid, @"uniqueIDOverride": uuid,
 			@"name": ^id(id self) { return peer[@"name"]; }, @"modelIdentifier": ^id(id self) { return peer[@"model"]; },
+			@"productName": ^id(id self) { return [peer[@"model"] hasPrefix:@"Watch"] ? @"Watch OS" : @"iPhone OS"; }, @"service": ^id(id self) { return @"com.apple.private.alloy.local"; }, @"identities": ^id(id self) { return @[]; },
+			@"operatingSystemVersion": ^NSOperatingSystemVersion(id self) {
+				NSArray<NSString*>* v = [[peer[@"os"] stringByAppendingString:@".0.0"] componentsSeparatedByString:@"."];
+				return (NSOperatingSystemVersion){ v[0].integerValue, v[1].integerValue, v[2].integerValue };
+			},
 			@"productVersion": ^id(id self) { return peer[@"os"]; }, @"productBuildVersion": ^id(id self) { return peer[@"build"]; },
 			// (the pairing protocol's versions: a pairing request that names others is not answered)
 			@"pairingProtocolVersion": ^unsigned long(id self) { return [peer[@"pcv"] unsignedLongValue]; },
@@ -410,6 +415,15 @@ static void hook_apps(void) {
 	}; });
 }
 
+// pairedsyncd looks for a faster link to the Watch (Wi-Fi instead of Bluetooth) at terminusd, which has none, and ends
+// itself over that: the one there is stays
+static void hook_sync(void) {
+	Class c = objc_getClass("PSYLinkUpgradeMonitor");
+	if (!c) return;
+	hook(c, "createNetworkRelayDeviceMonitor", ^id(IMP was, SEL s) { return ^id(id self) { return nil; }; });
+	hook(c, "_updateCompanionLinkPreferenceToAWDLforBTUUID:", ^id(IMP was, SEL s) { return ^(id self, id bt) {}; });
+}
+
 // The Watch's installd, which takes the Watch app the iPhone sends: one signed ad hoc too (built without a developer's
 // profile), as x86sim install and a simulator do
 static void hook_installer(void) {
@@ -431,6 +445,10 @@ static BOOL pairing; // it is about to pair the two, and to start again then
 static NSString* ready_mark(void) { return [@(getenv("X86SIM_PAIR_DIR")) stringByAppendingPathComponent:@"ready"]; }
 
 static void wait_ready(void) {
+	static const char* const readers[] = { "wcd", "appconduitd", "pairedsyncd", "companionappd", "nanoprefsyncd", "nanotimekitd", "nanotimekitcompaniond" };
+	size_t n = 0;
+	while (n < sizeof readers / sizeof *readers && strcmp(getprogname(), readers[n])) n++;
+	if (n == sizeof readers / sizeof *readers) return; // (iOS starts with some of the rest: not held up)
 	for (int i = 0; i < 250 && access(ready_mark().fileSystemRepresentation, F_OK); i++) usleep(100000);
 }
 
@@ -480,7 +498,9 @@ static void pair_registry(void) {
 				@try { MSG(void, id, SEL, id)(c, sel_getUid("setActiveDeviceID:"), u); } @catch (NSException* e) { LOG(@"setActiveDeviceID: %@", e); }
 				LOG(@"active");
 				dispatch_async(dispatch_get_global_queue(0, 0), ^{
-					set_props(u, @{ @"NRDevicePropertyIsPaired": @YES, @"NRDevicePropertyPairedDate": NSDate.date, @"NRDevicePropertyIsSetup": @YES, @"NRDevicePropertyIsSecurePaired": @YES }, NO, ^{
+					set_props(u, @{ @"NRDevicePropertyIsPaired": @YES, @"NRDevicePropertyPairedDate": NSDate.date, @"NRDevicePropertyIsSetup": @YES, @"NRDevicePropertyIsSecurePaired": @YES,
+						// (the steps of the Watch app's setup as passed: activation, Apple Account, app choice, Apple Pay. The first sync stops at them)
+						@"NRDevicePropertyWatchBuddyStage": @15 }, NO, ^{
 						LOG(@"paired");
 						// (it opens the services its properties go through only when it starts with a paired device; launchd starts it again)
 						dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{ exit(0); });
@@ -588,10 +608,13 @@ __attribute__((constructor)) static void simpair_init(void) {
 		}
 		if (!strcmp(getprogname(), "nanoregistryd")) unlink(ready_mark().fileSystemRepresentation);
 		else wait_ready();
+		peer = [NSDictionary dictionaryWithContentsOfFile:[@(dir) stringByAppendingPathComponent:@"peer.plist"]];
+		up = [peer[@"up"] boolValue];
 		hook_ids();
 		hook_registry();
 		hook_sockets();
 		hook_apps();
+		hook_sync();
 		struct sockaddr_un a = { .sun_family = AF_UNIX };
 		strlcpy(a.sun_path, [base stringByAppendingString:@".sock"].UTF8String, sizeof a.sun_path);
 		int s = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -600,6 +623,6 @@ __attribute__((constructor)) static void simpair_init(void) {
 		chmod(a.sun_path, 0777);
 		pthread_t t;
 		pthread_create(&t, NULL, serve, (void*)(intptr_t)s);
-		LOG(@"loaded in %s", getprogname());
+		LOG(@"loaded in %s, peer %@", getprogname(), peer[@"uuid"]);
 	}
 }

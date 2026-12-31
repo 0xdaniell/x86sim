@@ -168,12 +168,17 @@ impl State {
         }
     }
 
-    /// The peer, to one daemon or all of them
-    fn tell(&self, only: Option<&str>) {
+    /// The peer, to one daemon or all of them; and for those that start later, a file they read first (`dir`): a sync can
+    /// ask a new daemon for the peer before this has seen its socket
+    fn tell(&self, only: Option<&str>, dir: &Path) {
         if self.peer.is_empty() {
             return;
         }
         let b = encode("peer", &self.peer, &[("up", self.link.is_some().into())]);
+        if only.is_none() {
+            let new = dir.join("peer.new");
+            let _ = std::fs::write(&new, &b).and_then(|()| std::fs::rename(new, dir.join("peer.plist")));
+        }
         for (_, d) in self.daemons.iter().filter(|d| only.is_none_or(|n| n == d.0)) {
             d.0.send(&b);
         }
@@ -188,6 +193,10 @@ struct Join {
 }
 
 impl Join {
+    fn dir(&self) -> PathBuf {
+        self.root.join(DIR.trim_start_matches('/'))
+    }
+
     /// One daemon's frames, until it is gone
     fn daemon(&self, name: &str, mut s: UnixStream) {
         while let Ok(b) = read_frame(&mut s) {
@@ -217,7 +226,8 @@ impl Join {
 
     /// The daemons' sockets as they come; what waits for a daemon wakes it (every 10 s until it is there)
     fn daemons(self: &Arc<Self>, alive: &AtomicBool) {
-        let dir = self.root.join(DIR.trim_start_matches('/'));
+        let dir = self.dir();
+        self.s.lock().unwrap().tell(None, &dir);
         while alive.load(Ordering::SeqCst) {
             for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -234,7 +244,7 @@ impl Join {
                 let Ok(r) = s.try_clone() else { continue };
                 let mut st = self.s.lock().unwrap();
                 st.daemons.insert(name.clone(), (Out::new(s), HashSet::new()));
-                st.tell(Some(&name));
+                st.tell(Some(&name), &dir);
                 drop(st);
                 let me = self.clone();
                 std::thread::spawn(move || me.daemon(&name, r));
@@ -281,7 +291,7 @@ impl Join {
                     for b in std::mem::take(&mut st.out) {
                         st.send("msg", b);
                     }
-                    st.tell(None);
+                    st.tell(None, &self.dir());
                 }
                 "msg" => {
                     if !st.deliver(&service, &b) {
@@ -296,7 +306,7 @@ impl Join {
         let mut st = self.s.lock().unwrap();
         if st.link.as_ref().is_some_and(|l| l.0 == link) {
             st.link = None;
-            st.tell(None);
+            st.tell(None, &self.dir());
         }
     }
 }
