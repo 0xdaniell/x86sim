@@ -24,7 +24,7 @@
      "tech": "Campo (the Siri UI angel) and assistantd. Off: the Siri app does nothing.",
      "jobs": ["com.apple.campo", "com.apple.assistantd", "com.apple.corespeechd", "com.apple.sirittsd", "com.apple.siriinferenced",
               "com.apple.siriknowledged", "com.apple.siriactionsd", "com.apple.assistant_cdmd", "com.apple.assetsubscriptiond",
-              "com.apple.mobileassetd", "com.apple.generativeexperiencesd"],
+              "com.apple.mobileassetd"],
      "chunks": ["Campo.app"], "cost_mb": 60, "when": "use",
      "retail_mb": 32,
      "retail": ["com.apple.assistant_cdmd", "com.apple.assistant_service", "com.apple.siriactionsd", "com.apple.siriinferenced",

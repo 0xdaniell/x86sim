@@ -355,9 +355,10 @@ They apply at the next start and can be switched back at any time; nothing in th
 - **Off until asked for:** what x86Sim adds: camera, Bluetooth, motion, background tasks, haptics, NFC, ARKit and the slowed clock.
 - **Not a retail device's:** switches for what a real iOS doesn't do without or has in another form
   (location, keyboard, wallpaper).
-- **Only a retail device's:** iCloud, App Store and push, Mail/Calendar/Contacts, Messages and FaceTime, AirDrop and
-  nearby devices, Screen Time and Family, News/Weather/Tips, device management, analytics and updates. A simulator's
-  iOS starts none of these by itself.
+- **Only a retail device's:** News/Weather/Tips and device management. A simulator's iOS runs neither.
+- **More behind them than on a simulator:** iCloud, App Store and push, Mail/Calendar/Contacts, Messages and FaceTime,
+  AirDrop and nearby devices, Screen Time and Family, analytics and updates. A simulator's iOS has only some of their
+  services ([USAGE.md](USAGE.md#device-pool) lists them).
 
 An iPhone 14 (27.3.1) on a laptop (WSL, Intel GPU), 2026-12-29, one run of each, after a boot with saved translations:
 
@@ -366,6 +367,8 @@ An iPhone 14 (27.3.1) on a laptop (WSL, Intel GPU), 2026-12-29, one run of each,
 | full | 35 s | 6.3 GB | 8.1 GB | 168 |
 | lean | 26 s | 4.7 GB | 6.3 GB | 128 |
 | minimal | 23 s | 4.3 GB | 6.0 GB | 122 |
+
+Measured with Wallet still on in lean and minimal; since then both turn it off too.
 
 Two services stay on in every set, because iOS does not run well without them: `mobileassetd` (duetexpertd crashed every
 10 s) and `nanoregistryd` (Photos stayed white, and apps launched after it hung).

@@ -662,13 +662,14 @@ mod tests {
         for j in ["com.apple.homed", "com.apple.gamed", "com.apple.managedappdistributiond", "com.apple.PosterBoard", "com.apple.campo",
                   "com.apple.WebBookmarks.webbookmarksd", "com.apple.mobileassetd", "com.apple.accessibility.axassetsd",
                   "com.apple.financed", "com.apple.passd", "com.apple.syncdefaultsd", "com.apple.amsaccountsd",
-                  "com.apple.rapportd", "com.apple.UsageTrackingAgent", "com.apple.devicecheckd", "com.apple.biomed",
-                  "com.apple.generativeexperiencesd"] {
+                  "com.apple.rapportd", "com.apple.UsageTrackingAgent", "com.apple.devicecheckd", "com.apple.biomed"] {
             assert!(f.drop.contains(&j.to_string()), "{j} {:?}", f.drop);
         }
         // assistantd: the keyboard's (dictation availability); searchd: Files' (still on); cloudd (MIN), sharingd,
-        // iconservicesagent, diagnosticd: never dropped; homekit back on keeps rapportd
-        for j in ["com.apple.assistantd", "com.apple.searchd", "com.apple.cloudd", "com.apple.sharingd", "com.apple.iconservices.iconservicesagent", "com.apple.diagnosticd"] {
+        // iconservicesagent, diagnosticd: never dropped; generativeexperiencesd: Settings > Siri spins without it (#725);
+        // homekit back on keeps rapportd
+        for j in ["com.apple.assistantd", "com.apple.searchd", "com.apple.cloudd", "com.apple.sharingd", "com.apple.iconservices.iconservicesagent", "com.apple.diagnosticd",
+                  "com.apple.generativeexperiencesd"] {
             assert!(!f.drop.contains(&j.to_string()), "{j}");
         }
         crate::features::set(&dev, "homekit", true).unwrap();

@@ -503,27 +503,37 @@ does the same).
   | Wallpaper (PosterBoard, MercuryPoster) | off | off | off | a still snapshot of the wallpaper |
   | Widgets (chronod) | off | off | off | no widgets (home screen, Lock Screen, the gallery lists none of an app's) and no Live Activities (`Activity.request` succeeds, nothing draws it; AlarmKit's alerts still show); `x86sim install` says so for an app with a WidgetKit extension |
   | Search (the Spotlight UI; its index, searchd and corespotlightservice, stays while Files is on: off only in minimal) | on | off | off | search shows nothing |
-  | Siri (Campo, Siri's daemons; not assistantd) | on | off | off | Siri doesn't open |
-  | Home (homed) | on | off | off | HMHomeManager never reports its homes |
-  | Game Center (gamed) | on | off | off | GKLocalPlayer sign-in fails at once (GKError 6) |
+  | Siri (Campo, Siri's daemons; not assistantd or generativeexperiencesd) | on | off | off | Siri doesn't open |
+  | Home (homed, rapportd; rapportd stays while AirDrop and nearby devices is on) | on | off | off | HMHomeManager never reports its homes |
+  | Game Center (gamed, gamesaved) | on | off | off | GKLocalPlayer sign-in fails at once (GKError 6) |
+  | Wallet (financed, passd) | on | off | off | Wallet doesn't open |
+  | iCloud (syncdefaultsd, amsaccountsd; not cloudd) | on | off | off | NSUbiquitousKeyValueStore.synchronize() is false |
+  | App Store and push (appstored, storekitd, itunescloudd, amsaccountsd, videosubscriptionsd, merchantd) | on | off | off | StoreKit, MusicKit, VideoSubscriberAccount and ProximityReader requests fail (`x86sim push` works) |
+  | Messages and FaceTime (callservicesd) | on | off | off | CallKit calls fail (CXProvider's com.apple.CallKit.error 0) |
+  | AirDrop and nearby devices (wcd, rapportd; not sharingd) | on | off | off | WCSession.activate() never calls back |
+  | Screen Time and Family (ScreenTimeAgent, UsageTrackingAgent, dmd) | on | off | off | DeviceActivity and STWebHistory fail (4099), Settings doesn't open its Screen Time page |
+  | Analytics and updates (devicecheckd, biomed) | on | off | off | DeviceCheck and App Attest fail (DCError 0), App Intents' RelevantEntities can't be updated |
   | App marketplaces (managedappdistributiond) | on | off | off | AppDistributor fails at once |
   | Safari services (webbookmarksd, SafariBookmarksSyncAgent) | on | off | off | SafariServices' extension state and Reading List never answer |
   | Downloadable assets (mobileassetd, axassetsd; mobileassetd stays while Siri is on) | on | off | off | no speech voices: AVSpeechSynthesizer says nothing |
   | Maps, Photos, Files, Location | on | on | off | those apps and services fail |
+  | Mail, Calendar and Contacts (contactsd, calaccessd, remindd) | on | on | off | CNContactStore and EventKit fail |
 
   A retail iPhone or iPad has the same sets over a real iOS's services, more of them, and with widgets on in full
   ([RETAIL.md](RETAIL.md#switching-parts-of-ios-off)).
 
   Lean is meant for headless test pools: what it turns off is either UI a test of another app never sees, or a
-  service only its own API asks for (HomeKit, Game Center, MarketplaceKit, SafariServices, speech voices: Apple's
-  simulator answers them, x86Sim without them answers an error or nothing). Safari services and downloadable assets
+  service only its own API asks for (HomeKit, Game Center, MarketplaceKit, SafariServices, speech voices, StoreKit, CallKit,
+  WatchConnectivity, DeviceCheck: Apple's simulator answers them, x86Sim without them answers an error or nothing). Safari services and downloadable assets
   came from comparing the services a booted phone runs at idle with simslim's list of services a test can do without
   (github.com/mobai-app/simslim): together ~140 MB RSS a lean phone (iOS 27.2). A test that needs one of them takes
-  its phone with it: `pool take --needs assets,safari` (MCP `phone_take needs`) gets a free phone that has them on,
+  its phone with it: `pool take --needs assets,store` (MCP `phone_take needs`) gets a free phone that has them on,
   else one is restarted with them on (seconds to a minute or two); they stay on after the lease, and a reset `erase`
   brings back the pool's set. Kept on in every set, on purpose:
   - **assistantd**: the keyboard's (dictation availability). Without it the app's main thread spins at the first
     text field tap and no keyboard comes up, so UI tests that type would hang.
+  - **generativeexperiencesd**: Settings > Siri looks its service up. Without it Settings retries ~1000 times a second
+    for as long as it runs (~2.4 cores more on a lean phone, #725).
   - **sharingd**: the share sheet (UIActivityViewController's activities). Started at boot to prime its extension
     cache; without it the sheet is an empty card. Its idle cost is small (~41 MB, ~0.006 core a phone measured).
   - **iconservicesagent, diagnosticd**: part of the minimal job set every boot needs. Icons (SpringBoard, Settings,
