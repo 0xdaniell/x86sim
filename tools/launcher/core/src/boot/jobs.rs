@@ -658,16 +658,23 @@ mod tests {
         std::fs::create_dir_all(&dev).unwrap();
         crate::features::apply_preset(&dev, "lean").unwrap();
         let f = features(&dev);
-        // and simslim's idle services (webbookmarksd, mobileassetd, axassetsd: ~140 MB RSS a phone)
+        // and simslim's idle services (webbookmarksd, mobileassetd, axassetsd, wallet, icloud/store/sharing/family/telemetry)
         for j in ["com.apple.homed", "com.apple.gamed", "com.apple.managedappdistributiond", "com.apple.PosterBoard", "com.apple.campo",
-                  "com.apple.WebBookmarks.webbookmarksd", "com.apple.mobileassetd", "com.apple.accessibility.axassetsd"] {
+                  "com.apple.WebBookmarks.webbookmarksd", "com.apple.mobileassetd", "com.apple.accessibility.axassetsd",
+                  "com.apple.financed", "com.apple.passd", "com.apple.syncdefaultsd", "com.apple.amsaccountsd",
+                  "com.apple.rapportd", "com.apple.UsageTrackingAgent", "com.apple.devicecheckd", "com.apple.biomed"] {
             assert!(f.drop.contains(&j.to_string()), "{j} {:?}", f.drop);
         }
-        // assistantd: the keyboard's (dictation availability); searchd: Files' (still on); sharingd, iconservicesagent,
-        // diagnosticd: no feature's
-        for j in ["com.apple.assistantd", "com.apple.searchd", "com.apple.sharingd", "com.apple.iconservices.iconservicesagent", "com.apple.diagnosticd"] {
+        // assistantd: the keyboard's (dictation availability); searchd: Files' (still on); cloudd (MIN), sharingd,
+        // iconservicesagent, diagnosticd: never dropped; generativeexperiencesd: Settings > Siri spins without it (#725);
+        // homekit back on keeps rapportd
+        for j in ["com.apple.assistantd", "com.apple.searchd", "com.apple.cloudd", "com.apple.sharingd", "com.apple.iconservices.iconservicesagent", "com.apple.diagnosticd",
+                  "com.apple.generativeexperiencesd"] {
             assert!(!f.drop.contains(&j.to_string()), "{j}");
         }
+        crate::features::set(&dev, "homekit", true).unwrap();
+        assert!(!features(&dev).drop.iter().any(|j| j == "com.apple.rapportd"), "homekit on must keep rapportd");
+        crate::features::apply_preset(&dev, "lean").unwrap();
         assert_eq!(crate::features::preset_of(&crate::features::load(&dev)).as_deref(), Some("lean"));
         // pool take --needs: assets back on keeps mobileassetd, which Siri (still off) also lists
         let needs = vec!["assets".to_string()];
