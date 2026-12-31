@@ -100,11 +100,13 @@ The guides write `x86sim` for this command.
 
 ## Windows
 
-x86Sim runs in WSL 2. Start the hub there and open it in your Windows browser:
+x86Sim runs in WSL 2. [Install it](#your-first-iphone) in your Linux distribution there, then start the hub:
 
 ```sh
-x86sim serve --bg        # then open http://127.0.0.1:7380 in Windows
+x86sim serve --bg
 ```
+
+Open the first `local` link it prints in your Windows browser. The link carries a token, which the hub asks for there.
 
 Devices draw on the CPU. Drawing on the GPU needs x86Sim's own build of a graphics driver; see
 [Windows (WSL 2)](reference/USAGE.md#windows-wsl-2).

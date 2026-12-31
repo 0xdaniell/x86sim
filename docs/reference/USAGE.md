@@ -638,8 +638,10 @@ AI agents on other machines get the MCP tools at `/mcp` of the same addresses, w
 
 x86Sim runs on Windows inside WSL 2, as on any other Linux. Two things differ:
 
-- **Open the hub in a Windows browser.** The hub is a web page: start its server with `x86sim serve --bg` and open
-  `http://127.0.0.1:7380` in Windows (WSL 2 passes localhost through).
+- **Open the hub in a Windows browser, with its token.** The hub is a web page: `x86sim serve --bg` starts its server and
+  prints links. Open the `local` one under "control" in Windows (WSL 2 passes localhost through). The plain
+  `http://127.0.0.1:7380` asks for a token there, because through WSL's relay the hub can't tell whose connection it is.
+  `x86sim serve status` prints the links again.
 - **The GPU needs x86Sim's build of Mesa's Dozen.** WSL 2's only GPU Vulkan driver is Dozen (Vulkan on Windows'
   Direct3D 12). Distributions' Mesa leaves it out, and upstream Dozen lacks features x86Sim's GPU helper needs, so
   out of the box devices render on the CPU with the vrooom that comes with x86Sim (`auto` picks it by itself).
