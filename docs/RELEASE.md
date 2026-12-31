@@ -110,6 +110,13 @@ FUSE server (#296). The setup wizard's copy of Darling out of the mount mounts t
 /opt/x86sim/                  system mode only: darling-<id>/ (root-owned, bin/darling setuid), darling -> darling-<id>
 ```
 
+**The install script** (`build/release/install.sh`, piped from `main` by the README's command, so a change to it is live
+once merged) puts the latest full release into the data dir under its versioned name, checked against `SHA256SUMS`,
+starts it once so that AppRun makes the links above, and adds `~/.local/bin/x86sim` and the app menu entry. Where
+`x86sim.AppImage` works already it runs `x86sim update` instead, wherever that AppImage is. It refuses what cannot work
+before it downloads: another CPU or C library, a glibc older than 2.39, NixOS (needs `appimage-run`), sudo. Never store an
+AppImage under the name `x86sim.AppImage` in the data dir: `install-desktop` makes a link of that name.
+
 AppRun sets `X86SIM_ROOT`, `X86SIM_SCRATCH`, `PATH` (bundled ipsw/7z), `A64_PREFIX_HEAL=0` (no
 Darling build tree to heal from). Subcommands: `x86sim.AppImage
 [open|aot|mcp|dev|serve|x86sim|<command>|shell|install-desktop|uninstall-desktop|version]`; CLI subcommands and flags

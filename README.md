@@ -34,15 +34,17 @@ them with your mouse, type on your keyboard, drop an app on one to install it.
 
 ## Get started
 
-**1. [Download the AppImage](https://github.com/x86sim/x86sim/releases/latest).** One file, for any recent Linux. It
-updates itself.
-
-**2. Run it.**
+**1. Install it.** On any recent Linux, without root:
 
 ```sh
-chmod +x x86sim-*-x86_64.AppImage
-./x86sim-*-x86_64.AppImage
+curl -fsSL https://raw.githubusercontent.com/x86sim/x86sim/main/build/release/install.sh | sh
 ```
+
+It adds x86Sim to your app menu and the `x86sim` command to your terminal, and x86Sim updates itself from then on. You
+can [read the script](build/release/install.sh) first, or
+[download the AppImage](https://github.com/x86sim/x86sim/releases/latest) and run it yourself: it is one file.
+
+**2. Open x86Sim** from the app menu, or type `x86sim`.
 
 **3. Follow Setup.** It checks your computer, downloads iOS from Apple (about 8 GB, no Apple ID), and makes your first
 iPhone.

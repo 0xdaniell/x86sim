@@ -25,20 +25,30 @@ From the download to a running iPhone takes three steps, and a Mac takes one mor
 
 ## Your first iPhone
 
-**1. Download x86Sim.** Take `x86sim-*-x86_64.AppImage` from the
-[latest release](https://github.com/x86sim/x86sim/releases/latest). It is one file, and it updates itself.
-
-**2. Run it.**
+**1. Install x86Sim.**
 
 ```sh
-chmod +x x86sim-*-x86_64.AppImage
-./x86sim-*-x86_64.AppImage
+curl -fsSL https://raw.githubusercontent.com/x86sim/x86sim/main/build/release/install.sh | sh
 ```
+
+The [script](../build/release/install.sh) downloads the latest release, checks it, and adds x86Sim to your app menu and
+the `x86sim` command to your terminal. It needs no root and stays in your home folder. x86Sim updates itself afterwards;
+running the script again updates it too.
+
+**2. Open it** from the app menu, or type `x86sim`.
 
 x86Sim's window opens: the **hub**, where your devices live.
 
 **3. Follow Setup.** It checks your computer, downloads iOS 27.2 from Apple (about 8 GB), prepares it and makes your
 first iPhone. When the iPhone reaches its home screen, click it as you would tap it.
+
+**Without the script:** x86Sim is one file. Take `x86sim-*-x86_64.AppImage` from the
+[latest release](https://github.com/x86sim/x86sim/releases/latest), then:
+
+```sh
+chmod +x x86sim-*-x86_64.AppImage
+./x86sim-*-x86_64.AppImage
+```
 
 Nearly everything goes into your home folder. If your system blocks the sandboxing x86Sim uses (Ubuntu does by default),
 Setup asks for your password once.
@@ -74,8 +84,11 @@ keyboard work as on a Mac, with the left Ctrl key as Command.
 
 ## A command for your terminal
 
-Everything the hub does, a command does too. This makes `x86sim` available in every terminal, and it stays right when
-x86Sim updates itself:
+Everything the hub does, a command does too. The install script adds `x86sim` to `~/.local/bin`. If your terminal doesn't
+find it, log in again or add that folder to your `PATH`.
+
+If you downloaded the AppImage yourself, start it once and then add the command. It stays right when x86Sim updates
+itself:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -125,7 +138,7 @@ The hub shows the same on its **Setup** page, and its **Install** button adds mi
 
 | What you see | What to do |
 |---|---|
-| The AppImage doesn't start | Without FUSE, unpack it: `./x86sim-*.AppImage --appimage-extract`, then run `squashfs-root/AppRun` |
+| The AppImage doesn't start | Install FUSE (the package `fuse3`). Where there is none, unpack the AppImage: `./x86sim-*.AppImage --appimage-extract`, then run `squashfs-root/AppRun` |
 | `GLIBC_2.39 not found` | Your system is older than x86Sim supports. Use a newer one, or a container with one |
 | The device is slow, or says it draws on the CPU | Install your GPU's Vulkan driver, then see `x86sim gpu` |
 | Slow drawing on an AMD GPU | Give your user access to `/dev/udmabuf`. Setup checks this |
