@@ -523,19 +523,24 @@ fn mouse_button(name: Option<&str>) -> Result<u32, String> {
     })
 }
 
-/// A darwin notification in the device, posted by host/openurl
-fn notify(link: &Link, name: &str, state: Option<u64>) -> Result<(), String> {
+/// A request to host/openurl in the device; `what`: its name in an error
+fn ask(link: &Link, cmd: &str, what: &str, q: &serde_json::Value) -> Result<(), String> {
     // (kb_state is <device>/data/hwkeyboard; openurl's requests are in the device's own data)
     let data = crate::devlife::data(link.kb_state.ancestors().nth(2).unwrap_or(Path::new("")));
+    match crate::openurl::request(&data, cmd, q, Duration::from_secs(10)) {
+        Ok(Some(r)) if r["ok"] == true => Ok(()),
+        Ok(r) => Err(format!("{what}: {}", r.as_ref().and_then(|r| r["error"].as_str()).unwrap_or("no answer"))),
+        Err(e) => Err(format!("{what}: {e}")),
+    }
+}
+
+/// A darwin notification in the device, posted by host/openurl
+fn notify(link: &Link, name: &str, state: Option<u64>) -> Result<(), String> {
     let mut q = serde_json::json!({"name": name});
     if let Some(s) = state {
         q["state"] = s.into();
     }
-    match crate::openurl::request(&data, "notify", &q, Duration::from_secs(10)) {
-        Ok(Some(r)) if r["ok"] == true => Ok(()),
-        Ok(r) => Err(format!("{name}: {}", r.as_ref().and_then(|r| r["error"].as_str()).unwrap_or("no answer"))),
-        Err(e) => Err(format!("{name}: {e}")),
-    }
+    ask(link, "notify", name, &q)
 }
 
 /// The controller's buttons as `x86sim gamepad` names them, each with its bit in the link's record (the triggers: axes)
@@ -780,7 +785,16 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
             _ => return Err("standby: show or hide".into()),
         },
         "gamepad" => gamepad_command(link, &w.collect::<Vec<_>>())?,
-        // the rest of simhid's (hinge, gestures, ...): not on this link (caps.rs refuses those commands)
+        // a Watch's hand gestures, by host/indigohid's names and numbers
+        "gesture" => {
+            let kind = match w.next() {
+                Some("doubletap") => 0,
+                Some("wristflick") => 1,
+                n => num(n).ok_or("gesture: doubletap or wristflick")?,
+            };
+            ask(link, "gesture", "gesture", &serde_json::json!({"type": kind}))?;
+        }
+        // the rest of simhid's (hinge, ...): not on this link (caps.rs refuses those commands)
         "" => {}
         c => return Err(format!("{c}: not supported on a retail device")),
     }

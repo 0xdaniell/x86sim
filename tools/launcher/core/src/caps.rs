@@ -77,7 +77,7 @@ impl Cap {
 /// Why a retail device cannot do this command or MCP tool of a group it has: None when it can
 fn retail_lacks_command(c: &str) -> Option<&'static str> {
     match c {
-        "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
+        "trackpad" => Some("not on iDroid's panel link yet"),
         "getenv" => Some("it reads launchd_sim's environment; a real iOS has no launchd_sim"),
         "logverbose" => Some("it is CoreSimulator's own logging; ikernel's: X86SIM_RETAIL_ARGS=\"--log ...\""),
         "xcresulttool" => Some("Apple's xcresulttool is a simulator's program: a booted simulator reads a retail device's result bundles too"),
@@ -141,7 +141,7 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "motion" | "camera" | "bgtask" | "nfc" | "haptics" | "arkit" | "bluetooth" => Cap::Features,
         "features" => Cap::Switches,
         "clock" | "catchup" => Cap::Clock,
-        "shake" | "rotate" | "orientation" | "memwarn" | "biometric" | "gamepad" | "keyboard" | "appswitcher" | "standby" | "gesture" | "trackpad" => Cap::Simulate,
+        "shake" | "rotate" | "orientation" | "memwarn" | "biometric" | "gamepad" | "keyboard" | "appswitcher" | "standby" | "trackpad" => Cap::Simulate,
         // (--app: the app's os_log through libsimshim's formatter, as on a simulator)
         "log" if !a.iter().any(|x| x == "--app") => Cap::Log,
         "debug" | "profile" => Cap::Debug,
@@ -201,6 +201,8 @@ mod tests {
         assert_eq!(of_command("log", &v("show --last 5m")), Some(Cap::Log));
         assert_eq!(of_command("type", &v("hello --into id:name")), Some(Cap::Ax));
         assert_eq!(of_command("device", &v("list")), None);
+        // (a Watch's, which has the rest of that group not)
+        assert_eq!(of_command("gesture", &v("doubletap")), None);
     }
 
     /// A retail device has the simulate group, but refuses its commands the panel link cannot do yet, CLI and MCP alike
@@ -209,7 +211,7 @@ mod tests {
         for c in ["rotate", "orientation", "appswitcher", "keyboard", "memwarn", "shake", "biometric", "gamepad", "standby", "sim_orientation", "sim_keyboard", "sim_memory_warning", "sim_shake", "sim_biometric"] {
             assert_eq!(retail_lacks_command(c), None, "{c}");
         }
-        for c in ["getenv", "logverbose", "gesture", "trackpad"] {
+        for c in ["getenv", "logverbose", "trackpad"] {
             assert!(retail_lacks_command(c).is_some(), "{c}");
         }
     }

@@ -702,7 +702,7 @@ fn ToolColumn(vertical: bool, #[props(default, into)] class: String, onwidth: Op
         vec![]
     } else if platform == "ios" && rotates {
         vec![("rotate-left", "rotate-ccw", "Rotate left", json!({"t": "rotate", "dir": "left"})), ("rotate-right", "rotate-cw", "Rotate right", json!({"t": "rotate", "dir": "right"}))]
-    } else if platform == "watchos" && rotates {
+    } else if platform == "watchos" {
         vec![("double-tap", "hand", "Double tap (hand gesture)", json!({"t": "sys", "a": "double_tap"})), ("wrist-flick", "waves-horizontal", "Wrist flick (hand gesture)", json!({"t": "sys", "a": "wrist_flick"}))]
     } else {
         vec![]

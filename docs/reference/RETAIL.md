@@ -71,14 +71,12 @@ In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS
 stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the
 first tap, which ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows
 the panels of the groups of commands it
-has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Features, Simulate and Location, not yet watch
-pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
-firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
+has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Features, Simulate and Location.
+`x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
 touchscreen without a Siri Remote). The page's controls follow it, as for a simulator of that platform: an Apple TV's
 Siri Remote panel and remote buttons (TV, volume, mute, Back, Play/Pause), a watch's Digital Crown (press and turn) and
-side button; a Mac and HomeView have no device buttons there (a Mac's keyboard and mouse, HomeView's screen). What only a
-simulator can do (a watch's hand gestures: the simulate group) is left out. The app commands and the agents'
-commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
+side button; a Mac and HomeView have no device buttons there (a Mac's keyboard and mouse, HomeView's screen). The app
+commands and the agents' commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
 
 ```sh
 x86sim --phone phone1 launch com.apple.Preferences
@@ -635,7 +633,8 @@ refuses with exit 3.
 | `biometric` | works in your apps | `LAContext` in third-party apps, with a prompt of x86Sim's own (simshim_biometric.m), Face ID or Touch ID as the model has it: there is no Secure Enclave. Not covered: keychain items behind Face ID, `evaluateAccessControl`, the question at an app's first use, Apple's own apps |
 | `gamepad` | works | as on a simulator; an Xbox Wireless Controller to apps. It is connected at the first command, and iOS takes 3 to 10 s to hand it to the app on screen: what is pressed before then is lost, so connect it first (`gamepad stick left 0 0`) |
 | `standby show\|hide` | works | an iPhone in landscape and locked, as on a simulator (`orientation landscapeleft`, `lock`; `lock` again turns the screen off). The phone says it is charging; libsimax tells SpringBoard's CoreMotion that it stands on a charger. The first time iOS shows its welcome to StandBy |
-| `gesture`, `trackpad` | not yet | not on iDroid's panel link |
+| `gesture` | works | a Watch's double tap and wrist flick, as on a simulator: openurl hands them to Apple's `watchgesturesd`, whose own recognizer (motion sensors) libsimshim leaves out |
+| `trackpad` | not yet | not on iDroid's panel link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |

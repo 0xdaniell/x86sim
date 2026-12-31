@@ -384,6 +384,9 @@ static NSDictionary* dispatchRequest(NSDictionary* q) {
 	else if ([c isEqual:@"spawn"]) r = spawnProgram(q);
 	else if ([c isEqual:@"bridge"]) r = bridgeCall(q);
 	else if ([c isEqual:@"canopen"]) r = ownCanOpen(q[@"bundle"], [q[@"wait"] doubleValue]);
+#if TARGET_OS_WATCH && !TARGET_OS_SIMULATOR
+	else if ([c isEqual:@"gesture"]) r = ownGesture([q[@"type"] intValue]);
+#endif
 	else if ([c isEqual:@"notify"]) {   // x86Sim: {name, state?}: a darwin notification (real iOS has no notifyutil)
 		NSString* name = [q[@"name"] description] ?: @"";
 		uint32_t st = 0;
