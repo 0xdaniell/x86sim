@@ -44,6 +44,22 @@ static NSString* ownAppForURL(NSURL* url) {
 	return nil;
 }
 
+#if TARGET_OS_WATCH && !TARGET_OS_SIMULATOR
+// x86sim gesture on a retail Watch: 0 double tap, 1 wrist flick. watchgesturesd has the simulator's way in there too: what
+// host/simhid's watch_gesture hands a simulator's
+static NSDictionary* ownGesture(int type) {
+	static id wag;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		dlopen("/System/Library/PrivateFrameworks/WatchGestures.framework/WatchGestures", RTLD_NOW);
+		wag = [NSClassFromString(@"WAGSimulatorServerInterface") new];
+	});
+	if (!wag) return @{ @"ok": @NO, @"error": @"this watchOS has no simulated gestures" };
+	MSG(void, id, SEL, long)(wag, sel_getUid("handleGestureType:"), type);
+	return @{ @"ok": @YES };
+}
+#endif
+
 // FrontBoard's open-application service (SpringBoard's; what lsd uses once it has picked the app). `d`: the
 // FBSOpenApplicationOptions dictionary. Answer: {ok, pid} or the error.
 static NSDictionary* ownOpenApp(NSString* bid, NSDictionary* d, int secs) {

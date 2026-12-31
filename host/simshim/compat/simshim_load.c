@@ -63,6 +63,36 @@ __attribute__((constructor)) static void shim_ax_init(void)
 	_dyld_register_func_for_add_image(shim_ax_added);
 }
 
+#if !TARGET_OS_SIMULATOR && TARGET_OS_WATCH
+#include <objc/message.h>
+#include <objc/runtime.h>
+// A retail Watch's hand gestures (x86sim gesture: host/openurl's ownGesture hands them to watchgesturesd, which takes a
+// simulator's too): the daemon first makes and starts its recognizer, which finds no motion sensors and no way to run its
+// model here and ends the process over that. Here it gets one that "starts" at once, takes every other message and
+// recognizes nothing.
+static id gesture_nothing(id self, SEL s) { return NULL; }
+
+__attribute__((constructor)) static void shim_gesture_init(void)
+{
+	Method init;
+	if (strcmp(getprogname(), "watchgesturesd") ||
+	    !(init = class_getInstanceMethod(objc_getClass("GEGestureRecognizerManager"), sel_registerName("initWithSupportedFeatures:delegateQueue:"))))
+		return;
+	Class none = objc_allocateClassPair(objc_getClass("NSObject"), "X86SimNoRecognizer", 0);
+	class_addMethod(object_getClass((id) none), sel_registerName("resolveInstanceMethod:"), imp_implementationWithBlock((id) ^(Class self, SEL s) {
+		return class_addMethod(self, s, (IMP) gesture_nothing, "@@:");
+	}), "B@::");
+	class_addMethod(none, sel_registerName("startWithCompletionHandler:withWakeEvent:"), imp_implementationWithBlock((id) ^(id self, void (^started)(void), void* wake) {
+		if (started)
+			dispatch_async(((dispatch_queue_t (*)(Class, SEL)) objc_msgSend)(objc_getClass("WAGQueues"), sel_registerName("defaultDaemonQueue")), started);
+	}), "v@:@?@");
+	objc_registerClassPair(none);
+	method_setImplementation(init, imp_implementationWithBlock((id) ^(id self, long features, dispatch_queue_t queue) {
+		return class_createInstance(none, 0);
+	}));
+}
+#endif
+
 #if !TARGET_OS_SIMULATOR && (TARGET_OS_IOS || TARGET_OS_WATCH)
 // A retail iPhone or Watch paired with another one (x86sim pair): libsimpair (host/simpair) in Apple's daemons that talk to
 // the paired device, which are those that have IDS, before their main() makes their IDS services; and in the Watch's
