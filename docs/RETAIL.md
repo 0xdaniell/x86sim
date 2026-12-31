@@ -107,11 +107,13 @@ Watch with its faces, settings and the Face Gallery, and notifications of a lock
 - **The App Store and protected video.** They need keys that only Apple's hardware has. For the same reason the Weather
   widget stays empty.
 - **Tests, Web Inspector and virtual hardware** (camera, Bluetooth, motion and so on) work on the iPhone and iPad only.
-- **Apple Vision Pro** needs a GPU, shows one flat picture and has no sound or camera image. A click is a look
-  and a pinch, `button home` the crown. The first start takes some minutes. Whenever something is drawn for the first
-  time, the picture stands still for up to half a minute while its shaders are compiled, and clicks go nowhere until then.
-  Press the crown once and wait: three quick presses turn VoiceOver on, as on the real one, and then a click only
-  selects. Three more turn it off. It needs about 6 GB of memory.
+- **Apple Vision Pro** needs a GPU, shows one flat picture and has no sound or camera image. A click is a look and a
+  pinch, `button home` the crown. The first start takes some minutes. The Home View opens by itself: wait for its icons.
+  The crown opens and closes it, so a press before they are there closes it again. Three quick presses turn VoiceOver
+  on, as on the real one, and then a click only selects; three more turn it off. Whenever something is drawn for the
+  first time, the picture stands still for some seconds while its shaders are compiled. A click in that time can get
+  lost or count as a long press, which lets you move the icons: click Done and try again. On WSL 2 the pause takes up to
+  half a minute with a Dozen without x86sim/mesa#19. It needs about 6 GB of memory.
 
 A command that isn't available says so at once.
 
