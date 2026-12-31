@@ -81,8 +81,9 @@ running; `x86sim serve stop` stops the hub.
 ## Command line
 
 `x86sim` follows `xcrun simctl` where there is an equivalent. From the AppImage it is
-`./x86sim-*.AppImage <command>` (or `./x86sim-*.AppImage x86sim <command>`); in a checkout it is `cli/x86sim`. For a plain
-`x86sim` on PATH, link the stable name the AppImage keeps pointed at itself, so updates do not break it:
+`./x86sim-*.AppImage <command>` (or `./x86sim-*.AppImage x86sim <command>`); in a checkout it is `cli/x86sim`. A plain
+`x86sim` on PATH, which the install script (`build/release/install.sh`) makes, is a link to the stable name the AppImage
+keeps pointed at itself, so updates do not break it:
 `ln -s ~/.local/share/x86sim/x86sim.AppImage ~/.local/bin/x86sim`.
 
 ```sh
